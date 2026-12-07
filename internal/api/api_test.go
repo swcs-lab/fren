@@ -855,3 +855,40 @@ func TestDatatableToolbarBeforeSearch(t *testing.T) {
 		t.Fatal("dt-tools harus dirender sebelum dt-search (ikon di kiri search)")
 	}
 }
+
+// Pesan sukses dan error form dirender sebagai toast reusable, bukan teks di halaman.
+func TestFlashAndErrorBecomeToast(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	client := loginSession(t, srv)
+
+	resp, err := client.Get(srv.URL + "/setting?saved=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	text := string(body)
+	if !strings.Contains(text, `id="toast-stack"`) || !strings.Contains(text, "toast toast-ok") {
+		t.Fatal("sukses save tidak memakai toast")
+	}
+	if strings.Contains(text, `class="flash"`) {
+		t.Fatal("masih ada div.flash lama")
+	}
+	if !strings.Contains(text, "Settings saved") {
+		t.Fatal("pesan sukses hilang")
+	}
+
+	resp, err = client.Get(srv.URL + "/setting?error=password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	text = string(body)
+	if !strings.Contains(text, "toast toast-error") {
+		t.Fatal("error form tidak memakai toast")
+	}
+	if strings.Contains(text, `<p class="error">`) {
+		t.Fatal("masih ada pesan error inline di halaman")
+	}
+}

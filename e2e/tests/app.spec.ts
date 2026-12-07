@@ -188,7 +188,18 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await page.goto("/setting");
     await page.fill('input[name="threshold"]', "0.5");
     await page.click('button:has-text("Save")');
-    await expect(page.locator(".flash")).toContainText("saved");
+    const toast = page.locator("#toast-stack .toast-ok");
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText("Settings saved");
+    // toast sukses hilang sendiri
+    await expect(toast).toHaveCount(0, { timeout: 8000 });
+
+    // error form juga jadi toast
+    await page.goto("/setting");
+    await page.fill('input[name="new"]', "123");
+    await page.fill('input[name="confirm"]', "123");
+    await page.click('section.card:has-text("Change password") button:has-text("Change")');
+    await expect(page.locator("#toast-stack .toast-error")).toBeVisible();
 
     // origins
     await page.goto("/origins");

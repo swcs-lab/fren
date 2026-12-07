@@ -1173,3 +1173,44 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada.
 
+
+---
+
+## 2026-12-07T12:30:39Z — PLAN — toast reusable untuk pesan form
+
+# PLAN — toast reusable untuk pesan form
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Pesan sukses ("Settings saved") dan error form tampil sebagai kotak/paragraf di dalam halaman, mendorong tata letak dan mudah terlewat.
+- Gaya pesan berbeda-beda per halaman (`.flash`, `<p class="error">`).
+
+## 2. Tujuan
+- Satu komponen toast reusable untuk semua pesan sukses/error form.
+- Sukses hilang otomatis; error bertahan sampai ditutup; bisa ditutup manual.
+
+## 3. Perubahan
+- `web/public/templates/components/toast.html` (baru): stack `#toast-stack` + varian `toast-ok` / `toast-error`.
+- `web/public/templates/layouts/app.html`: render komponen toast sekali per halaman, hapus `div.flash`.
+- `internal/api/handlers.go`: `render()` memetakan `Error` → `ToastError`; registrasi template toast.
+- `web/public/templates/views/app/*.html`: hapus `<p class="error">` inline (setting, dataset-new, dataset-edit, vector-new, playground).
+- `web/src/ui.js`: `initToasts()` (animasi GSAP masuk, auto-dismiss 5s untuk sukses, tombol tutup) + `toast()` untuk dipanggil dari JS.
+- `web/src/main.js`: inisialisasi toast.
+- `web/src/app.css`: gaya toast light + dark, responsif di layar kecil.
+- Test: `TestFlashAndErrorBecomeToast`; E2E memeriksa toast sukses muncul lalu hilang dan toast error muncul.
+
+## 4. Fase
+- [x] Komponen toast + render di layout
+- [x] Sukses & error form jadi toast (semua halaman)
+- [x] Animasi + auto-dismiss + tombol tutup (reduced-motion aman)
+- [x] Test Go + E2E hijau, `./test.sh` 9/9
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- Toast fixed di kanan atas bisa menutupi chip model; lebar dibatasi 360px dan tidak menangkap klik di luar dirinya.
+- Pesan error yang butuh konteks panjang tetap terbaca karena tidak auto-dismiss.
+
+## 6. Pertanyaan terbuka
+- Tidak ada.
+

@@ -1,7 +1,6 @@
 {{define "content"}}
 {{template "pageheader" .}}
 <section class="card">
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
   <form method="post" action="{{.Action}}" class="stack">
     <label for="name">Nama person
       <input id="name" name="name" value="{{.Name}}" required maxlength="64" autofocus>

@@ -11,6 +11,7 @@
 </head>
 <body class="app">
 {{template "confirm" .}}
+{{template "toast" .}}
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-head">
@@ -82,7 +83,6 @@
         </button>
       </div>
     </header>
-    {{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
     <div id="page">{{template "content" .}}</div>
   </main>
 </div>

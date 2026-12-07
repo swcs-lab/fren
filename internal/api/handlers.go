@@ -385,6 +385,10 @@ func (s *Server) base(title, menu string) pageData {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, data pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Semua pesan error form tampil sebagai toast (komponen "toast"), bukan teks di halaman.
+	if e, ok := data["Error"].(string); ok && e != "" {
+		data["ToastError"] = e
+	}
 	if r.Header.Get("HX-Request") == "true" {
 		t, err := template.ParseFS(web.Dist, "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
 		if err != nil {
@@ -396,7 +400,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		}
 		return
 	}
-	t, err := template.ParseFS(web.Dist, "dist/templates/layouts/app.html", "dist/templates/components/confirm-dialog.html", "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
+	t, err := template.ParseFS(web.Dist, "dist/templates/layouts/app.html", "dist/templates/components/confirm-dialog.html", "dist/templates/components/toast.html", "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
 	if err != nil {
 		http.Error(w, "template: "+err.Error(), http.StatusInternalServerError)
 		return

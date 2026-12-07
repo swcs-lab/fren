@@ -111,3 +111,76 @@ export function initTheme() {
       .to(veil, { opacity: 0, duration: 0.22, ease: "power1.in", onComplete: () => veil.remove() });
   });
 }
+
+// Toast reusable: muncul dari kanan, auto-dismiss 5s (error tetap sampai ditutup),
+// tombol x untuk menutup. Dipakai untuk semua pesan sukses/error form.
+export function initToasts() {
+  const stack = document.getElementById("toast-stack");
+  if (!stack) return;
+
+  const dismiss = (el) => {
+    if (el.dataset.leaving === "1") return;
+    el.dataset.leaving = "1";
+    if (reduce()) {
+      el.remove();
+      return;
+    }
+    gsap.to(el, {
+      opacity: 0,
+      x: 24,
+      height: 0,
+      marginBottom: -8,
+      duration: 0.22,
+      ease: "power2.in",
+      onComplete: () => el.remove(),
+    });
+  };
+
+  const show = (el, autoDismiss) => {
+    if (reduce()) {
+      if (autoDismiss) setTimeout(() => dismiss(el), autoDismiss);
+      return;
+    }
+    gsap.fromTo(el, { opacity: 0, x: 28 }, { opacity: 1, x: 0, duration: 0.26, ease: "power2.out" });
+    if (autoDismiss) setTimeout(() => dismiss(el), autoDismiss);
+  };
+
+  stack.querySelectorAll("[data-toast]").forEach((el) => {
+    // Pesan sukses hilang sendiri; error dibiarkan agar terbaca.
+    const auto = el.classList.contains("toast-ok") ? 5000 : 0;
+    show(el, auto);
+  });
+
+  stack.addEventListener("click", (event) => {
+    const btn = event.target.closest && event.target.closest("[data-toast-close]");
+    if (!btn) return;
+    dismiss(btn.closest("[data-toast]"));
+  });
+}
+
+// API untuk memunculkan toast dari JS (mis. setelah operasi htmx).
+export function toast(message, kind = "ok") {
+  const stack = document.getElementById("toast-stack");
+  if (!stack || !message) return;
+  const el = document.createElement("div");
+  el.className = "toast toast-" + (kind === "error" ? "error" : "ok");
+  el.setAttribute("role", kind === "error" ? "alert" : "status");
+  el.dataset.toast = "";
+  const text = document.createElement("span");
+  text.className = "toast-text";
+  text.textContent = message;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "toast-close";
+  close.setAttribute("aria-label", "Tutup notifikasi");
+  close.dataset.toastClose = "";
+  close.textContent = "×";
+  el.append(text, close);
+  stack.append(el);
+  if (reduce()) {
+    if (kind !== "error") setTimeout(() => el.remove(), 5000);
+    return;
+  }
+  gsap.fromTo(el, { opacity: 0, x: 28 }, { opacity: 1, x: 0, duration: 0.26, ease: "power2.out" });
+  if (kind !== "error") setTimeout(() => el.remove(), 5000);
+}

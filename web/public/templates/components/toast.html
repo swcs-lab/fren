@@ -1,0 +1,14 @@
+{{define "toast"}}
+<div class="toast-stack" id="toast-stack" role="region" aria-label="Notifikasi" aria-live="polite">
+  {{if .Flash}}<div class="toast toast-ok" role="status" data-toast>
+    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+    <span class="toast-text">{{.Flash}}</span>
+    <button class="toast-close" type="button" data-toast-close aria-label="Tutup notifikasi">&times;</button>
+  </div>{{end}}
+  {{if .ToastError}}<div class="toast toast-error" role="alert" data-toast>
+    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M236.8,188.09,149.35,36.22a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z"/></svg>
+    <span class="toast-text">{{.ToastError}}</span>
+    <button class="toast-close" type="button" data-toast-close aria-label="Tutup notifikasi">&times;</button>
+  </div>{{end}}
+</div>
+{{end}}

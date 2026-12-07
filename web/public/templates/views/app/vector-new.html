@@ -1,7 +1,6 @@
 {{define "content"}}
 {{template "pageheader" .}}
 <section class="card">
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
   <form method="post" action="{{.Action}}" enctype="multipart/form-data" class="stack">
     <label for="image">Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)
       <input id="image" type="file" name="image" accept="image/png,image/jpeg" multiple required>

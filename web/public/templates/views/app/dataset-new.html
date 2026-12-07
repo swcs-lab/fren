@@ -1,7 +1,6 @@
 {{define "content"}}
 {{template "pageheader" .}}
 <section class="card">
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
   <form method="post" action="{{.Action}}" enctype="multipart/form-data" class="stack">
     <label for="name">Nama person
       <input id="name" name="name" required maxlength="64" placeholder="misal maudy-ayunda">

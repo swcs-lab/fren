@@ -78,7 +78,18 @@ body.sidebar-collapsed .logout-form{width:100%}
 .search input{border:0;background:transparent;flex:1;height:100%;font:500 14px Poppins,system-ui,sans-serif;color:var(--text);outline:none}
 .top-actions{display:flex;align-items:center;gap:12px;margin-left:auto}
 .chip{font-size:12px;padding:8px 12px;border-radius:999px;background:#fff;border:1px solid #e3eff8;color:#3c5f7d}
-.flash{padding:10px 14px;border:1px solid #cfe6f7;background:#eef8ff;border-radius:12px;margin-bottom:16px;font-size:13px}
+/* toast reusable: dipakai untuk pesan sukses & error form */
+.toast-stack{position:fixed;top:18px;right:18px;z-index:95;display:flex;flex-direction:column;gap:8px;max-width:min(360px,calc(100vw - 36px));pointer-events:none}
+.toast{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid #cfe6f7;background:#eef8ff;color:#14314b;font-size:13px;line-height:1.45;box-shadow:0 12px 28px rgba(20,49,75,.16);pointer-events:auto}
+.toast svg{width:18px;height:18px;flex:0 0 18px;margin-top:1px}
+.toast-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.toast-close{flex:0 0 auto;margin-left:4px;border:0;background:transparent;color:inherit;font-size:16px;line-height:1;cursor:pointer;padding:0 2px;height:auto;opacity:.65}
+.toast-close:hover{opacity:1}
+.toast-ok{border-color:#bfe3cd;background:#e9f8ef;color:#17603a}
+.toast-ok svg{color:#1f9d55}
+.toast-error{border-color:#f5c9c9;background:#fdecec;color:#8f2b2b}
+.toast-error svg{color:#e05252}
+@media(max-width:600px){.toast-stack{left:12px;right:12px;max-width:none}}
 .error{color:var(--danger)}
 
 /* cards */
@@ -279,7 +290,9 @@ html.dark .pill.blue{background:#163252;color:#8fb4ff}
 html.dark .pill.green{background:#123326;color:#7fe0ab}
 html.dark .pill.amber{background:#382b16;color:#f0c27a}
 html.dark .dot{background:#16304a;color:#8fb4ff}
-html.dark .flash{background:#122a3b;border-color:#1f4056;color:#cfe4f4}
+html.dark .toast{background:#122a3b;border-color:#1f4056;color:#cfe4f4}
+html.dark .toast-ok{background:#112c1f;border-color:#1f4735;color:#a8e8c4}
+html.dark .toast-error{background:#341818;border-color:#5a2a2a;color:#ffb4b4}
 html.dark .error{background:#341818;border-color:#5a2a2a;color:#ffb4b4}
 html.dark .btn-ghost{background:#132434;border-color:#22384a;color:#c5d9ea}
 html.dark .dlg{background:#101d2a;border-color:#1f3243}

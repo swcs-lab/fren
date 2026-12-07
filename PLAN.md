@@ -230,3 +230,10 @@ flowchart TD
 
 ## 6. Pertanyaan terbuka
 Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (§2) serta bagian teknis.
+
+## 7. Perubahan WALKTHROUGHS
+- [API key: switch dan delete berdampingan] ganti "- Kolom Action memuat keduanya: switch dan tombol delete." → "- Kolom Action memuat switch **dan** tombol delete: delete = hapus baris (`DELETE`), switch = `revoked_at` (bisa dinyalakan lagi)."
+- [toast reusable untuk pesan form] ganti "- Toast fixed di kanan atas bisa menutupi chip model;" → "- Toast fixed di kanan atas bisa menutupi kontrol topbar (chip model sudah dihapus);"
+- [sawang-face-recognition] tandai "CREATE TABLE models (" sebagai dihapus
+- [sawang-face-recognition] tandai "CREATE UNIQUE INDEX models_one_active" sebagai dihapus
+- [sawang-face-recognition] ganti "| Embed model `models/` + ekstraksi `storage/models/_embedded` | selesai |" → "| Embed model `models/` + ekstraksi `storage/models/_embedded` (file dlib, bukan tabel `models`) | selesai |"

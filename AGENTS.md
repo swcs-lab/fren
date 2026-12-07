@@ -29,6 +29,25 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   - Baca `WALKTHROUGHS.md` sebelum menyusun PLAN baru, supaya pekerjaan lama tidak terlupa/terulang.
 - Script menolak arsip kalau masih ada `- [ ]` (belum selesai) atau PLAN masih template kosong.
 
+### PLAN dianggap BENAR; WALKTHROUGHS ikut direvisi saat join (CRITICAL)
+
+- Saat arsip, **`PLAN.md` adalah sumber kebenaran**. Jangan menyalin apa adanya lalu membiarkan riwayat lama bertentangan dengannya.
+- `archive_plan.sh` **wajib** menulis entri baru (append) **dan** menyelaraskan entri lama yang kini salah, dalam satu kali jalan:
+  1. **Tambahkan** bagian `## 7. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
+  2. **Terapkan** butir-butir di bagian itu ke entri lama `WALKTHROUGHS.md` — mis. mengganti "chip model v0" menjadi "chip dihapus", menandai tabel `models` sebagai dihapus, memperbaiki path/route/port yang sudah berubah.
+  3. **Jangan pernah** menghapus, memendekkan, atau menulis ulang entri lama secara keseluruhan; koreksi bersifat **minimal dan bersifat penyesuaian** (ganti frasa usang/tambahkan catatan `> Diperbarui: …`).
+  4. Setiap koreksi harus tercatat pada entri baru (bagian 7), sehingga jejak "apa yang dianggap benar sekarang" jelas dan tidak hilang.
+- Script menolak arsip bila bagian 7 kosong/template, atau bila daftar koreksinya menunjuk entri yang tidak ada. Pelanggaran aturan ini = CRITICAL, sama beratnya dengan menulis `WALKTHROUGHS.md` manual.
+
+Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
+
+```markdown
+## 7. Perubahan WALKTHROUGHS
+- [<judul entri lama / kata kunci>] ganti "<frasa lama>" → "<frasa baru>"
+- [<judul entri lama>] tandai <tabel/fitur> sebagai dihapus
+- Tidak ada perubahan bila semua entri lama masih akurat.
+```
+
 ### Bagian "Pertanyaan terbuka" di PLAN
 
 - **Satu pertanyaan hanya boleh muncul sekali.** Sebelum menambah pertanyaan baru, baca ulang bagian itu dan jangan menduplikasi yang sudah ada.

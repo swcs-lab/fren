@@ -1,0 +1,13 @@
+{{define "content"}}
+{{template "pageheader" .}}
+<section class="card">
+  <form method="post" action="/origins" class="row">
+    <input name="origin" placeholder="https://app.example.com" required>
+    <button class="primary">Add</button>
+  </form>
+  <p class="muted">Same-origin is always allowed. CORS_ORIGINS is used when this list is empty.</p>
+</section>
+<section class="card">
+  {{template "datatable" .DT}}
+</section>
+{{end}}

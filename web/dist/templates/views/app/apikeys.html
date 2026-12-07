@@ -1,0 +1,13 @@
+{{define "content"}}
+{{template "pageheader" .}}
+<section class="card">
+  <form method="post" action="/api-keys" class="row">
+    <input name="name" placeholder="key name" required>
+    <button class="primary">Create key</button>
+  </form>
+  {{if .NewKey}}<p class="flash">New key (save it now): <code>{{.NewKey}}</code></p>{{end}}
+</section>
+<section class="card">
+  {{template "datatable" .DT}}
+</section>
+{{end}}

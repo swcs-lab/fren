@@ -14,7 +14,9 @@ node_modules/
 .deno/
 coverage/
 /web/coverage/
-/web/dist/
+/web/node_modules/
+# build frontend di-commit: dibutuhkan go:embed saat fresh clone
+/web/dist/*.map
 *.tsbuildinfo
 
 # e2e artifacts

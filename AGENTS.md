@@ -9,12 +9,13 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - State runtime **hanya** di `storage/` (`storage/database/face.db`, `storage/photos/`, `storage/models/`).
 - Konfigurasi runtime di tabel `settings` (key/value); **env hanya bootstrap**. `.env` opsional (dotenv), precedence: env proses > `.env` > default kode. Commit hanya `.env.example`.
 - Path state **fix** di `./storage` relatif cwd (tidak bisa diubah env). Env hanya `IS_DOCKER` dan `JWT_SECRET` (opsional).
-- Frontend: sumber di `web/` (Vite), hasil build `internal/dashboard/dist/` (di-commit, di-`embed`). `dist/` jangan diedit manual.
+- Frontend: sumber di `web/` (Vite), hasil build `web/dist/` (di-`go:embed` lewat `web/embed.go`). `dist/` jangan diedit manual.
 - Aset UI di-`go:embed` (`templates/`, `static/`), tanpa CDN dan tanpa font eksternal.
 - Dataset contoh: `dataset/` (10 foto/orang), uji: `uji/` (3 foto/orang).
 - API developer: prefix **`/api/v1/*`**, collection plural (`/persons`, `/models`), item singular (`/person/{id}`, `/model/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
 - Model versioning: tabel `models` dengan soft delete (`deleted_at`); file dihapus, baris tetap.
-- Env backend: `PORT` (default **5000**), `IS_DOCKER`, `JWT_SECRET`, `API_KEY`, `APP_ENV`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS` (dipisah koma). Ada di `.env.example`; konfigurasi lain di tabel `settings`.
+- Env backend: `PORT` (default **5000**), `IS_DOCKER`, `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma). Ada di `.env.example`; konfigurasi lain di tabel `settings`.
+- `APP_ENV` dan `API_KEY` **tidak** disetup di `.env`; keduanya env proses saja (deploy/CI/E2E). Kosong = `APP_ENV=development`, tanpa bootstrap API key (buat key dari dashboard menu **API Keys**).
 
 ## Siklus PLAN → WALKTHROUGHS (CRITICAL)
 
@@ -40,10 +41,11 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 8. **Konfigurasi tooling**: `.golangci.yml` jangan diubah; `.air.toml` hanya diubah kalau struktur folder berubah.
 9. **Lint wajib hijau**: `golangci-lint run ./...` bagian dari `make test`.
 10. **Security dulu, baru fitur**: default aman (cookie HttpOnly, CSP ketat, rate limit, pagination wajib); longgar harus opt-in.
-11. **Jangan hardcode secret produksi**: `JWT_SECRET` wajib env saat `APP_ENV=production`.
-12. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
-13. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
-14. **Training dari vektor, bukan folder foto**; yang dihasilkan head classifier, bukan CNN baru.
+11. **Jangan hardcode secret produksi**: `JWT_SECRET` wajib env proses saat `APP_ENV=production` (production juga menolak password default `12345678`).
+12. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/rules/workflow.md`.
+13. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
+14. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
+15. **Training dari vektor, bukan folder foto**; yang dihasilkan head classifier, bukan CNN baru.
 
 ## Mode aplikasi
 
@@ -67,6 +69,16 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - `internal/store`, `internal/face/*`, `internal/auth`, `internal/media`, `internal/config` = adapter.
 - Dilarang: handler memanggil `store` langsung, use-case memanggil `net/http`, adapter mengimpor handler.
 
+## Git & commit
+
+- **Commit setiap pekerjaan selesai** — begitu Definition of done terpenuhi, jangan tunda. Jangan biarkan perubahan menggantung di working tree.
+- Satu commit = satu pekerjaan utuh (kode + test + dokumen yang berubah karenanya). Pisahkan kalau memang tidak berhubungan.
+- Stage eksplisit per grup file; **jangan** `git add .` buta. Cek dulu: `git add -A -n` lalu pastikan tidak ada `storage/`, `.env`, `node_modules/`, `bin/`, `tmp/`, secret.
+- Pesan commit: `type(scope): ringkasan` (feat/fix/refactor/test/docs/chore) + body poin-poin alasan, bukan daftar file.
+- Commit hanya setelah verifikasi yang relevan hijau; kalau ada yang merah, laporkan di jawaban, jangan commit diam-diam.
+- **Jangan** push, force-push, amend commit lama, atau tag tanpa diminta user.
+- Detail alur: `.agents/rules/workflow.md`.
+
 ## Perintah
 
 ```
@@ -77,7 +89,7 @@ make check        # make lint + make test
 make test         # golangci-lint + gofmt + vet + go test
 make trigger      # sentuh file pemicu agar air restart backend
 make web          # deno install && deno task build -> web/dist (di-embed)
-make e2e          # Playwright (reset storage, port 5050)
+make e2e          # Playwright (reset storage, port 5051)
 make swagger      # swag init -> docs/ (/swagger/)
 make verify       # make test && make e2e
 .agents/scripts/archive_plan.sh   # arsip PLAN yang sudah 100% ke WALKTHROUGHS
@@ -90,7 +102,7 @@ docker compose up --build   # app di :5000, volume ./storage
 
 - Perubahan logika (branch, loop, parser, threshold, auth, settings) wajib punya test kecil.
 - Urutan wajib: unit backend → unit frontend (Vitest) → E2E. E2E merah = perbaiki, ulangi sampai hijau.
-- E2E Playwright mereset `./storage` dan memakai port 5050; jangan arahkan ke volume produksi.
+- E2E Playwright mereset `./storage` dan memakai port 5051 (AirPlay macOS memakai 5000); jangan arahkan ke volume produksi.
 - Swagger punya switch di tabel `settings` (`swagger_enabled`, default nyala); jangan hardcode mati/nyala.
 - Handler diuji dengan `httptest`: 401 tanpa key, 409 nama duplikat, 422 wajah ≠ 1, MATCH/UNKNOWN, JWT kedaluwarsa.
 - Regresi wajib: `learn.sh` + `test.sh` → minimal hasil terakhir (9/9) atau penurunan dilaporkan + dianalisis.
@@ -115,10 +127,11 @@ docker compose up --build   # app di :5000, volume ./storage
 - [ ] `make build` sukses (`CGO_ENABLED=1`, dlib tersedia)
 - [ ] `make test` hijau (golangci-lint + gofmt/vet + unit/integration backend + unit frontend)
 - [ ] `./test.sh` memenuhi target regresi
-- [ ] `make e2e` hijau dari `storage/` kosong (Playwright, port 5050)
+- [ ] `make e2e` hijau dari `storage/` kosong (Playwright, port 5051)
 - [ ] `make swagger` jalan dan `/swagger/index.html` terbuka (switch di Setting berfungsi)
 - [ ] Setting tersimpan di tabel `settings`, bukan `.env`
 - [ ] UI sesuai `DESIGN.md`, tanpa pelanggaran daftar anti-slop
 - [ ] Loop Engineering: checklist `PLAN.md` + `DESIGN.md` 100%, tanpa deviasi
 - [ ] PLAN yang sudah selesai diarsipkan via `archive_plan.sh` (`WALKTHROUGHS.md` tidak diedit manual)
+- [ ] Semua perubahan sudah di-commit dengan pesan jelas (working tree bersih), sesuai `.agents/rules/workflow.md`
 - [ ] Tidak ada secret/data baru yang ter-commit (`storage/` tidak ikut)

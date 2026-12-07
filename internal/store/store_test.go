@@ -161,3 +161,28 @@ func TestRenamePerson(t *testing.T) {
 		t.Fatalf("rename id tak dikenal = %v", err)
 	}
 }
+
+func TestDeleteVector(t *testing.T) {
+	st := openTest(t)
+	id, err := st.CreatePerson("alice", "", [][]byte{enc(t, 1), enc(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vecs, err := st.PersonVectors(id)
+	if err != nil || len(vecs) != 2 {
+		t.Fatalf("vectors = %d, %v", len(vecs), err)
+	}
+	if err := st.DeleteVector(id, vecs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if rest, _ := st.PersonVectors(id); len(rest) != 1 {
+		t.Fatalf("sisa vektor = %d", len(rest))
+	}
+	// person lain tidak boleh menghapus vektor ini
+	if err := st.DeleteVector(uuid.NewString(), vecs[1].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("hapus lintas person = %v", err)
+	}
+	if err := st.DeleteVector(id, uuid.NewString()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("hapus id tak dikenal = %v", err)
+	}
+}

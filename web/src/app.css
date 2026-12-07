@@ -198,6 +198,14 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 .dt-page.disabled{opacity:.45;pointer-events:none}
 .dt-gap{color:var(--muted);padding:0 2px}
 
+/* dialog konfirmasi reusable (komponen "confirm") */
+.dlg{width:min(420px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);color:var(--text);box-shadow:0 24px 60px rgba(20,49,75,.22)}
+.dlg::backdrop{background:rgba(11,21,32,.45);backdrop-filter:blur(2px)}
+.dlg-form{display:flex;flex-direction:column;gap:12px;padding:22px}
+.dlg-form h2{font-size:17px}
+.dlg-text{margin:0;color:var(--muted);font-size:13.5px;line-height:1.5}
+.dlg-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+
 /* page header */
 .page-header{margin:2px 0 18px}
 .breadcrumbs{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:10px;flex-wrap:wrap}
@@ -258,6 +266,8 @@ html.dark .dot{background:#16304a;color:#8fb4ff}
 html.dark .flash{background:#122a3b;border-color:#1f4056;color:#cfe4f4}
 html.dark .error{background:#341818;border-color:#5a2a2a;color:#ffb4b4}
 html.dark .btn-ghost{background:#132434;border-color:#22384a;color:#c5d9ea}
+html.dark .dlg{background:#101d2a;border-color:#1f3243}
+html.dark .dlg::backdrop{background:rgba(4,10,17,.6)}
 html.dark .dt-size{background:#0e1c29;border-color:#22384a;color:var(--text)}
 html.dark .dt-icon-btn{background:#132434;border-color:#22384a;color:#b9cfe2}
 html.dark .dt-icon-btn:hover{background:#173048;color:var(--accent)}

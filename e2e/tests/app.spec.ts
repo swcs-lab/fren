@@ -152,6 +152,27 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await page.goto("/training");
     await expect(page.locator("table")).toContainText("ready");
 
+    // hapus vektor: dialog konfirmasi reusable (bukan window.confirm) wajib muncul.
+    // Ditaruh setelah training agar jumlah vektor masih memenuhi syarat minimum.
+    await page.goto("/dataset");
+    await page.click('tr:has-text("raffi-baru") a:has-text("Vectors")');
+    await expect(page.locator("h2").filter({ hasText: "raffi-baru" })).toBeVisible();
+    await expect(page.locator("section.card").first().locator('button:has-text("Delete")')).toHaveCount(0);
+    const vectorRows = page.locator(".dt-table tbody tr");
+    const beforeVectors = await vectorRows.count();
+    await vectorRows.first().locator('button:has-text("Delete")').click();
+    const dialog = page.locator("dialog#dlg-confirm");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("[data-dlg-title]")).toHaveText("Hapus vektor?");
+    await dialog.locator("[data-dlg-cancel]").click();
+    await expect(dialog).not.toBeVisible();
+    await expect(vectorRows).toHaveCount(beforeVectors);
+    await vectorRows.first().locator('button:has-text("Delete")').click();
+    await dialog.locator("[data-dlg-ok]").click();
+    await expect(page).toHaveURL(/\/dataset\/.+/);
+    await expect(vectorRows).toHaveCount(beforeVectors - 1);
+    await page.goto("/dataset");
+
     // playground: uji gambar yang bukan enrollment
     await page.goto("/playground");
     await page.setInputFiles('input[type="file"]', path.join(root, "uji", "raffi-ahmad-3.jpg"));

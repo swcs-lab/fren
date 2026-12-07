@@ -185,6 +185,19 @@ func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 //nolint:gosec // input sudah di-escape sebelum dipanggil
 func safeHTML(s string) template.HTML { return template.HTML(s) }
 
+// confirmForm membuat form delete yang memicu dialog konfirmasi reusable (#dlg-confirm).
+// Wajib untuk semua aksi hapus: tanpa ini dialog tidak muncul.
+func confirmForm(action, title, text, label string, hidden ...string) template.HTML {
+	var b strings.Builder
+	b.WriteString(`<form method="post" action="` + stdhtml.EscapeString(action) + `" data-confirm-title="` + stdhtml.EscapeString(title) +
+		`" data-confirm-text="` + stdhtml.EscapeString(text) + `">`)
+	for i := 0; i+1 < len(hidden); i += 2 {
+		b.WriteString(`<input type="hidden" name="` + stdhtml.EscapeString(hidden[i]) + `" value="` + stdhtml.EscapeString(hidden[i+1]) + `">`)
+	}
+	b.WriteString(`<button class="danger">` + stdhtml.EscapeString(label) + `</button></form>`)
+	return safeHTML(b.String())
+}
+
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, code int, title, message string) {
 	home, label := "/login", "Back to login"
 	if s.hasSession(r) {
@@ -268,7 +281,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		}
 		return
 	}
-	t, err := template.ParseFS(web.Dist, "dist/templates/layouts/app.html", "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
+	t, err := template.ParseFS(web.Dist, "dist/templates/layouts/app.html", "dist/templates/components/confirm-dialog.html", "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
 	if err != nil {
 		http.Error(w, "template: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -376,6 +389,8 @@ func (s *Server) pageDataset(w http.ResponseWriter, r *http.Request) {
 		id := url.PathEscape(p.ID)
 		action := safeHTML(`<a class="pill blue" href="/dataset/` + id + `" hx-get="/dataset/` + id + `" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Vectors</a>` + //nolint:gosec // id sudah di-escape
 			`<a class="pill" href="/dataset/` + id + `/edit" hx-get="/dataset/` + id + `/edit" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Edit</a>`) //nolint:gosec // id sudah di-escape
+		action += confirmForm("/dataset/"+id+"/delete", "Hapus person?",
+			"\""+p.Name+"\" beserta "+strconv.Itoa(p.Vectors)+" vektor dan fotonya akan dihapus permanen.", "Delete")
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(p.Name)),            //nolint:gosec // escaped
 			safeHTML(strconv.Itoa(p.Vectors)),                 //nolint:gosec // angka
@@ -398,6 +413,16 @@ func (s *Server) deletePersonDash(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notifyDashboard()
 	http.Redirect(w, r, "/dataset", http.StatusSeeOther)
+}
+
+func (s *Server) deleteVectorDash(w http.ResponseWriter, r *http.Request) {
+	personID := r.PathValue("id")
+	if err := s.st.DeleteVector(personID, r.PathValue("vectorID")); err != nil && !errors.Is(err, store.ErrNotFound) {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.notifyDashboard()
+	http.Redirect(w, r, "/dataset/"+url.PathEscape(personID), http.StatusSeeOther)
 }
 
 func (s *Server) pageDatasetNew(w http.ResponseWriter, r *http.Request) {
@@ -549,10 +574,12 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 		if q != "" && !strings.Contains(v.ID, q) && !strings.Contains(values, q) {
 			continue
 		}
-		all = append(all, dtRow{Action: safeHTML("—"), Cells: []template.HTML{
-			safeHTML(stdhtml.EscapeString(v.ID)),   //nolint:gosec // escaped
-			safeHTML(stdhtml.EscapeString(values)), //nolint:gosec // escaped
-		}})
+		all = append(all, dtRow{Action: confirmForm("/dataset/"+url.PathEscape(p.ID)+"/vectors/"+url.PathEscape(v.ID)+"/delete",
+			"Hapus vektor?", "Satu vektor referensi akan dihapus permanen. Person dan vektor lain tidak berubah.", "Delete"),
+			Cells: []template.HTML{
+				safeHTML(stdhtml.EscapeString(v.ID)),   //nolint:gosec // escaped
+				safeHTML(stdhtml.EscapeString(values)), //nolint:gosec // escaped
+			}})
 	}
 	items, total := paginate(all, page, size)
 	photo := ""
@@ -592,7 +619,8 @@ func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
 			action += safeHTML(`<form method="post" action="/training/model/` + id + `/activate"><button class="ghost">Activate</button></form>`)
 		}
 		if !m.Active {
-			action += safeHTML(`<form method="post" action="/training/model/` + id + `/delete" data-confirm="Delete this model version?"><button class="danger">Delete</button></form>`)
+			action += confirmForm("/training/model/"+id+"/delete", "Hapus model?",
+				"Model "+m.Version+" akan dihapus (soft delete); file-nya ikut dibuang.", "Delete")
 		}
 		action += safeHTML(`</span>`)
 		active := "-"
@@ -645,7 +673,8 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 		id := stdhtml.EscapeString(k.ID)
 		action := safeHTML("—")
 		if status == "active" {
-			action = safeHTML(`<form method="post" action="/api-keys/` + id + `/revoke"><button class="danger">Revoke</button></form>`)
+			action = confirmForm("/api-keys/"+id+"/revoke", "Revoke API key?",
+				"Key \""+k.Name+"\" langsung berhenti bekerja. Integrasi yang memakainya akan 401.", "Revoke")
 		}
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(k.Name)),
@@ -674,7 +703,8 @@ func (s *Server) pageOrigins(w http.ResponseWriter, r *http.Request) {
 		if q != "" && !strings.Contains(o, q) {
 			continue
 		}
-		all = append(all, dtRow{Action: safeHTML(`<form method="post" action="/origins/delete"><input type="hidden" name="origin" value="` + stdhtml.EscapeString(o) + `"><button class="danger">Delete</button></form>`),
+		all = append(all, dtRow{Action: confirmForm("/origins/delete", "Hapus origin?",
+			"Origin "+o+" tidak lagi diizinkan memanggil API.", "Delete", "origin", o),
 			Cells: []template.HTML{safeHTML(stdhtml.EscapeString(o))}})
 	}
 	items, total := paginate(all, page, size)

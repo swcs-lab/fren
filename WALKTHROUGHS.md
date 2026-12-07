@@ -1081,3 +1081,48 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada; pilihan statistik jatuh ke Matches (jumlah pengenalan yang benar-benar cocok).
 
+
+---
+
+## 2026-12-07T10:35:54Z — PLAN — dialog konfirmasi reusable & relokasi aksi hapus
+
+# PLAN — dialog konfirmasi reusable & relokasi aksi hapus
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Tombol delete di card person duplikatif; aksi hapus seharusnya berada di baris tabel.
+- Semua aksi hapus (person, model, origin, API key) masih memakai `window.confirm` bawaan browser, tidak konsisten dengan UI.
+- `.agents/rules/workflow.md` terlalu sempit namanya dan tidak punya diagram alur.
+
+## 2. Tujuan
+- Satu dialog konfirmasi reusable untuk semua aksi hapus, dipakai wajib.
+- Aksi hapus pindah ke baris datatable; card person bersih.
+- Workflow pindah ke `.agents/workflows/development.md` + diagram mermaid.
+
+## 3. Perubahan
+- `web/public/templates/components/confirm-dialog.html` (baru): `<dialog id="dlg-confirm">` + judul/teks/tombol.
+- `web/public/templates/layouts/app.html`: render dialog sekali per halaman.
+- `internal/api/handlers.go`: `confirmForm()` membangun form `data-confirm-title`/`data-confirm-text`; dipakai dataset, origin, training, API key, dan vektor.
+- `internal/api/handlers.go` + `internal/store/store.go` + `internal/api/api.go`: hapus satu vektor (`POST /dataset/{id}/vectors/{vectorID}/delete`).
+- `web/src/legacy.js`: handler submit → `showModal()`, fallback `window.confirm` kalau `<dialog>` tidak didukung.
+- `web/src/app.css`: gaya dialog + backdrop, light & dark.
+- `window/public/templates/views/app/person.html`: tombol delete dihapus.
+- `.agents/workflows/development.md`: rename + mermaid; `AGENTS.md` menunjuk ke sana.
+- Test: `TestDeleteVector`, `TestDeleteVectorDash`, `TestDeleteActionsUseConfirmDialog`, E2E alur dialog.
+
+## 4. Fase
+- [x] Komponen dialog reusable + render di layout
+- [x] Semua aksi hapus memakai dialog (dataset, vektor, model, origin, API key)
+- [x] Tombol delete card person dihapus, aksi pindah ke datatable vektor
+- [x] Workflow pindah ke `.agents/workflows/development.md` + mermaid
+- [x] `make test`, `./test.sh` 9/9, `make e2e` hijau
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- Hapus vektor mengubah data referensi; person dengan <5 vektor membuat training gagal sampai vektor ditambah.
+- `<dialog>` butuh browser modern; fallback `window.confirm` menjaga kompatibilitas.
+
+## 6. Pertanyaan terbuka
+- Tidak ada.
+

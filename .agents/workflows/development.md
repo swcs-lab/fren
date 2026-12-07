@@ -1,7 +1,50 @@
-# Rule: alur kerja & commit
+# Workflow: development
 
 Alur yang dipakai setiap kali mengubah repo ini. Ringkasnya: pahami → rencanakan → ubah
 minimum → verifikasi → arsipkan → commit. Jangan lompat langkah.
+
+Workflow lain ada di folder ini (satu file per topik, mis. `datatable.md`).
+
+```mermaid
+flowchart TD
+    A([Mulai]) --> B[Baca AGENTS.md<br/>+ DESIGN.md kalau UI]
+    B --> C[Baca WALKTHROUGHS.md<br/>jangan ulangi kerja lama]
+    C --> D{Pekerjaan lebih<br/>dari satu baris?}
+    D -- ya --> E[Tulis PLAN.md<br/>konteks · tujuan · fase checklist]
+    D -- tidak --> F[Langsung ubah]
+    E --> G[Petakan dampak:<br/>rg pemanggil + test + fixture]
+    G --> H[Ubah minimum<br/>+ test kecil]
+    F --> H
+    H --> I{make build<br/>hijau?}
+    I -- tidak --> H
+    I -- ya --> J{make test<br/>hijau?}
+    J -- tidak --> H
+    J -- ya --> K{./test.sh<br/>9/9?}
+    K -- tidak --> H
+    K -- ya --> L{UI / template<br/>berubah?}
+    L -- ya --> M[make web + screenshot<br/>1280 & 390]
+    L -- tidak --> N{API berubah?}
+    M --> N
+    N -- ya --> O[make swagger]
+    N -- tidak --> P{PLAN.md<br/>100%?}
+    O --> P
+    P -- tidak --> H
+    P -- ya --> Q[archive_plan.sh]
+    Q --> R[Commit eksplisit:<br/>stage grup file + pesan]
+    R --> S([Selesai<br/>working tree bersih])
+```
+
+```mermaid
+flowchart LR
+    subgraph Gerbang verifikasi
+        V1[make build] --> V2[make test]
+        V2 --> V3[test.sh 9/9]
+        V3 --> V4[make e2e]
+        V4 --> V5[make swagger]
+    end
+    V1 -.gagal.-> X[Perbaiki lalu ulang dari awal]
+    X --> V1
+```
 
 ## 0. Sebelum menyentuh kode
 
@@ -53,6 +96,18 @@ Hanya kalau semua fase selesai. Script menolak kalau masih ada `- [ ]`.
 
 Commit adalah bagian Definition of done, bukan langkah opsional. Jangan biarkan perubahan
 menggantung di working tree.
+
+```mermaid
+flowchart TD
+    A[git status --short] --> B[git add -A -n<br/>DRY RUN cek file terlarang]
+    B --> C{Ada storage/ .env<br/>bin/ node_modules?}
+    C -- ya --> D[Jangan stage<br/>perbaiki .gitignore / buang file]
+    D --> B
+    C -- tidak --> E[git add grup-file<br/>eksplisit, bukan git add .]
+    E --> F[git diff --cached --stat<br/>cek ukuran]
+    F --> G[git commit<br/>type(scope): ringkasan + body]
+    G --> H([git status bersih<br/>laporkan hash di jawaban])
+```
 
 ```bash
 git status --short           # lihat apa yang berubah

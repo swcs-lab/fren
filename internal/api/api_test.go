@@ -698,3 +698,78 @@ func TestDatasetRowColumns(t *testing.T) {
 		t.Fatal("nama person hilang")
 	}
 }
+
+func TestDeleteVectorDash(t *testing.T) {
+	srv, st, _, _ := testServer(t)
+	client := loginSession(t, srv)
+	emb, err := store.EncodeEmbedding([]float32{1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreatePerson("alice", "", [][]byte{emb, emb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vecs, _ := st.PersonVectors(id)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/dataset/"+id+"/vectors/"+vecs[0].ID+"/delete", http.NoBody)
+	req.Header.Set("Origin", srv.URL)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/dataset/"+id {
+		t.Fatalf("hapus vektor = %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if rest, _ := st.PersonVectors(id); len(rest) != 1 {
+		t.Fatalf("sisa vektor = %d", len(rest))
+	}
+}
+
+// Semua aksi hapus wajib memakai dialog reusable (data-confirm-title), bukan window.confirm.
+func TestDeleteActionsUseConfirmDialog(t *testing.T) {
+	srv, st, _, app := testServer(t)
+	client := loginSession(t, srv)
+	emb, err := store.EncodeEmbedding([]float32{1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreatePerson("alice", "", [][]byte{emb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertAPIKey("k", "abcdefgh", auth.HashAPIKey("abcdefgh1234")); err != nil {
+		t.Fatal(err)
+	}
+	// lewat cache server: halaman membaca settingsCache, bukan DB langsung
+	if err := app.settings.set("allowed_origins", "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	// model non-aktif supaya tombol delete muncul di /training
+	mid, err := st.CreateTrainingModel("v9", "models/v9", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishTraining(mid, 0.9, "abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{"/dataset", "/dataset/" + id, "/api-keys", "/origins", "/training"} {
+		resp, err := client.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		text := string(body)
+		if !strings.Contains(text, "dlg-confirm") {
+			t.Fatalf("%s tidak memuat dialog konfirmasi", p)
+		}
+		if !strings.Contains(text, "data-confirm-title=") {
+			t.Fatalf("%s tidak punya aksi hapus lewat dialog", p)
+		}
+		if strings.Contains(text, `data-confirm="`) {
+			t.Fatalf("%s masih memakai window.confirm", p)
+		}
+	}
+}

@@ -236,6 +236,18 @@ func (s *Store) DeletePerson(id string) (photo string, err error) {
 	return photo, err
 }
 
+// DeleteVector menghapus satu vektor milik person tertentu.
+func (s *Store) DeleteVector(personID, vectorID string) error {
+	res, err := s.db.Exec(`DELETE FROM vectors WHERE id=? AND person_id=?`, vectorID, personID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) ListPersons(page, size int, q string) ([]Person, int, error) {
 	where, args := "", []any{}
 	if q != "" {

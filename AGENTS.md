@@ -42,7 +42,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 9. **Lint wajib hijau**: `golangci-lint run ./...` bagian dari `make test`.
 10. **Security dulu, baru fitur**: default aman (cookie HttpOnly, CSP ketat, rate limit, pagination wajib); longgar harus opt-in.
 11. **Jangan hardcode secret produksi**: `JWT_SECRET` wajib env proses saat `APP_ENV=production` (production juga menolak password default `12345678`).
-12. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/rules/workflow.md`.
+12. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/workflows/development.md`.
 13. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
 14. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
 15. **Training dari vektor, bukan folder foto**; yang dihasilkan head classifier, bukan CNN baru.
@@ -77,7 +77,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - Pesan commit: `type(scope): ringkasan` (feat/fix/refactor/test/docs/chore) + body poin-poin alasan, bukan daftar file.
 - Commit hanya setelah verifikasi yang relevan hijau; kalau ada yang merah, laporkan di jawaban, jangan commit diam-diam.
 - **Jangan** push, force-push, amend commit lama, atau tag tanpa diminta user.
-- Detail alur: `.agents/rules/workflow.md`.
+- Detail alur: `.agents/workflows/development.md`.
 
 ## Perintah
 
@@ -133,5 +133,5 @@ docker compose up --build   # app di :5000, volume ./storage
 - [ ] UI sesuai `DESIGN.md`, tanpa pelanggaran daftar anti-slop
 - [ ] Loop Engineering: checklist `PLAN.md` + `DESIGN.md` 100%, tanpa deviasi
 - [ ] PLAN yang sudah selesai diarsipkan via `archive_plan.sh` (`WALKTHROUGHS.md` tidak diedit manual)
-- [ ] Semua perubahan sudah di-commit dengan pesan jelas (working tree bersih), sesuai `.agents/rules/workflow.md`
+- [ ] Semua perubahan sudah di-commit dengan pesan jelas (working tree bersih), sesuai `.agents/workflows/development.md`
 - [ ] Tidak ada secret/data baru yang ter-commit (`storage/` tidak ikut)

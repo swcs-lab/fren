@@ -10,9 +10,6 @@
     </div>
     <div class="row">
       <a class="btn-ghost" href="/dataset/{{.Person.ID}}/edit" hx-get="/dataset/{{.Person.ID}}/edit" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Edit name</a>
-      <form method="post" action="/dataset/{{.Person.ID}}/delete" data-confirm="Delete this person?">
-        <button class="danger">Delete</button>
-      </form>
     </div>
   </div>
 </section>

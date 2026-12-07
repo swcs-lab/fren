@@ -113,11 +113,65 @@
     }
   });
 
-  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-    form.addEventListener("submit", function (event) {
-      if (!window.confirm(form.getAttribute("data-confirm"))) event.preventDefault();
+  // Dialog konfirmasi reusable: semua form destructive wajib lewat sini.
+  // Form menandai dirinya dengan data-confirm-title / data-confirm-text.
+  var dlg = document.getElementById("dlg-confirm");
+  var pending = null;
+
+  function openConfirm(form) {
+    if (!dlg || typeof dlg.showModal !== "function") return false;
+    pending = form;
+    var title = dlg.querySelector("[data-dlg-title]");
+    var text = dlg.querySelector("[data-dlg-text]");
+    var ok = dlg.querySelector("[data-dlg-ok]");
+    if (title) title.textContent = form.getAttribute("data-confirm-title") || "Konfirmasi";
+    if (text) text.textContent = form.getAttribute("data-confirm-text") || "Lanjutkan?";
+    if (ok) ok.textContent = form.getAttribute("data-confirm-ok") || "Hapus";
+    dlg.showModal();
+    return true;
+  }
+
+  if (dlg) {
+    dlg.addEventListener("close", function () {
+      if (dlg.returnValue !== "ok" || !pending) return;
+      var form = pending;
+      pending = null;
+      form.dataset.confirmed = "1";
+      form.requestSubmit();
     });
-  });
+  }
+
+  // Form yang dirender ulang htmx juga tertangkap karena listener di body.
+  document.body.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form.matches || !form.matches("form[data-confirm-title]")) return;
+    if (form.dataset.confirmed === "1") {
+      delete form.dataset.confirmed;
+      return;
+    }
+    event.preventDefault();
+    if (!openConfirm(form)) {
+      if (window.confirm(form.getAttribute("data-confirm-text") || "Lanjutkan?")) {
+        form.dataset.confirmed = "1";
+        form.requestSubmit();
+      }
+    }
+  }, true);
+
+  // Fallback untuk dialog statis lama (data-confirm tanpa judul).
+  document.body.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form.matches || !form.matches("form[data-confirm]")) return;
+    if (form.dataset.confirmed === "1") {
+      delete form.dataset.confirmed;
+      return;
+    }
+    event.preventDefault();
+    if (window.confirm(form.getAttribute("data-confirm"))) {
+      form.dataset.confirmed = "1";
+      form.requestSubmit();
+    }
+  }, true);
 })();
 
 // WebSocket dashboard: hanya terhubung saat halaman /dashboard aktif.

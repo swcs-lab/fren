@@ -1214,3 +1214,41 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada.
 
+
+---
+
+## 2026-12-07T12:43:32Z — PLAN — animasi hover button & focus input
+
+# PLAN — animasi hover button & focus input
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Button dan input berganti warna mendadak saat hover/focus; terasa kaku dibanding bagian lain yang sudah beranimasi (sidebar, toast, tema).
+
+## 2. Tujuan
+- Semua button punya transisi hover/active yang halus (warna, shadow, angkat 1px).
+- Semua input punya transisi border/shadow saat hover dan focus, konsisten light & dark.
+- `prefers-reduced-motion` tetap dihormati.
+
+## 3. Perubahan
+- `web/src/app.css`:
+  - `button`: transisi `background-color/border-color/color/box-shadow/transform` 160ms; hover angkat 1px + shadow; active kembali turun.
+  - `button.primary:hover`: shadow aksen; `button.danger:hover`: merah (sudah ada, ditambah transisi).
+  - `input`: transisi border/shadow/background 160ms; hover border lebih gelap (kecuali sedang focus); focus border aksen + ring.
+  - `html.dark input…:focus-visible`: border aksen terang + ring, menimpa aturan dark dasar.
+  - `.dt-icon`, `.dt-icon-btn`, `.dt-page`, `.pill`, `.dt-size`: transisi + efek hover seragam.
+
+## 4. Fase
+- [x] Transisi hover/active semua button (termasuk ikon datatable)
+- [x] Transisi hover/focus semua input (light + dark)
+- [x] Cek visual light & dark, `make test`, `make e2e`, `./test.sh` hijau
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- `transform` pada button bisa memicu pergeseran 1px; dibatasi dan dimatikan saat reduced-motion tidak berpengaruh karena hanya transisi visual.
+- Selector focus input diperketat agar hover tidak menimpa state focus saat keyboard.
+
+## 6. Pertanyaan terbuka
+- Tidak ada.
+

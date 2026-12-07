@@ -255,6 +255,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /dataset/{id}/edit", s.requireSession(http.HandlerFunc(s.renamePersonDash)))
 	mux.Handle("POST /dataset/{id}/delete", s.requireSession(http.HandlerFunc(s.deletePersonDash)))
 	mux.Handle("POST /dataset/{id}/vectors/{vectorID}/delete", s.requireSession(http.HandlerFunc(s.deleteVectorDash)))
+	mux.Handle("GET /dataset/{id}/vectors/new", s.requireSession(http.HandlerFunc(s.pageVectorNew)))
+	mux.Handle("POST /dataset/{id}/vectors/new", s.requireSession(http.HandlerFunc(s.createVectorDash)))
 	mux.Handle("GET /training", s.requireSession(http.HandlerFunc(s.pageTraining)))
 	mux.Handle("POST /training/train", s.requireSession(http.HandlerFunc(s.dashTrain)))
 	mux.Handle("GET /training/status/{id}", s.requireSession(http.HandlerFunc(s.trainStatus)))

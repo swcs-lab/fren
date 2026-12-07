@@ -169,8 +169,8 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 }
 
 /* reusable data table */
-.dt-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
-.dt-tools{display:flex;align-items:center;gap:8px}
+.dt-head{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.dt-tools{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .dt-icon-btn{width:40px;height:40px;padding:0;border:1px solid #dbeaf6;border-radius:12px;background:#fff;color:#4a6b86;display:grid;place-items:center;cursor:pointer;text-decoration:none}
 .dt-icon-btn svg{width:18px;height:18px}
 .dt-icon-btn:hover{background:#eef7ff;color:var(--accent);border-color:#c7e0f5}
@@ -185,12 +185,18 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 .dt-table tbody tr:nth-child(odd) td{background:#ffffff}
 .dt-table tbody tr:nth-child(even) td{background:#f5faff}
 .dt-table tbody tr:hover td{background:#eef7ff}
-.dt-table .col-action{width:120px;white-space:nowrap}
-.dt-table .col-action form{display:inline-block;margin:0 4px 0 0}
-.dt-table .col-action .row{display:inline-flex;gap:6px}
+.dt-table .col-action{white-space:nowrap;width:1%}
+.dt-action{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:8px;vertical-align:middle}
+.dt-action form{display:inline-flex;margin:0}
+.dt-icon{width:34px;height:34px;padding:0;border-radius:10px;border:1px solid #dbeaf6;background:#fff;color:#4a6b86;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none;flex:0 0 34px}
+.dt-icon svg{width:17px;height:17px}
+.dt-icon:hover{background:#eef7ff;color:var(--accent);border-color:#c7e0f5}
+.dt-icon.danger{color:#8aa3b8;border-color:#dbeaf6;background:#fff}
+.dt-icon.danger:hover{color:#fff;background:var(--danger);border-color:var(--danger)}
+.dt-icon.danger:focus-visible{box-shadow:0 0 0 3px rgba(224,82,82,.3)}
 .dt-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
 .dt-left{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-.dt-size{height:34px;border:1px solid #dbeaf6;border-radius:9px;background:#fff;color:var(--text);font:500 12px Poppins,system-ui,sans-serif;padding:0 8px}
+.dt-size{height:34px;border:1px solid #dbeaf6;border-radius:9px;background-color:#fff;color:var(--text);font:500 12px Poppins,system-ui,sans-serif;padding:0 30px 0 10px;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%236f8ca4'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,48,88H208a8,8,0,0,1,5.66,13.66Z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:12px 12px;cursor:pointer}
 .dt-pager{display:flex;align-items:center;gap:6px}
 .dt-page{min-width:32px;height:32px;padding:0 8px;border:1px solid #dbeaf6;border-radius:9px;background:#fff;color:#3c5f7d;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;text-decoration:none}
 .dt-page:hover{background:#eef7ff}
@@ -268,9 +274,12 @@ html.dark .error{background:#341818;border-color:#5a2a2a;color:#ffb4b4}
 html.dark .btn-ghost{background:#132434;border-color:#22384a;color:#c5d9ea}
 html.dark .dlg{background:#101d2a;border-color:#1f3243}
 html.dark .dlg::backdrop{background:rgba(4,10,17,.6)}
-html.dark .dt-size{background:#0e1c29;border-color:#22384a;color:var(--text)}
+html.dark .dt-size{background-color:#0e1c29;border-color:#22384a;color:var(--text);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%2393a8bb'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,48,88H208a8,8,0,0,1,5.66,13.66Z'/%3E%3C/svg%3E")}
 html.dark .dt-icon-btn{background:#132434;border-color:#22384a;color:#b9cfe2}
 html.dark .dt-icon-btn:hover{background:#173048;color:var(--accent)}
+html.dark .dt-icon{background:#132434;border-color:#22384a;color:#b9cfe2}
+html.dark .dt-icon:hover{background:#173048;color:var(--accent)}
+html.dark .dt-icon.danger:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
 html.dark .dt-page{background:#101f2d;border-color:#22384a;color:#b9cfe2}
 html.dark .dt-page:hover{background:#173048}
 html.dark .dt-page.active{background:var(--accent);border-color:var(--accent);color:#07131f}

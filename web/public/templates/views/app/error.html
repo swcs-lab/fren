@@ -1,0 +1,7 @@
+{{define "content"}}
+{{template "pageheader" .}}
+<section class="card">
+  <p class="muted">{{.Message}}</p>
+  <p><a class="btn-ghost" href="{{.BackURL}}" hx-get="{{.BackURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">{{.BackLabel}}</a></p>
+</section>
+{{end}}

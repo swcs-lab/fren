@@ -170,7 +170,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
-		s.renderError(w, r, http.StatusNotFound, "Page not found", "The page you are looking for does not exist.")
+		s.notFound(w, r, "Halaman yang dituju tidak ada.", "/dashboard", "Kembali ke dashboard")
 		return
 	}
 	target := "/login"
@@ -185,7 +185,7 @@ func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 //nolint:gosec // input sudah di-escape sebelum dipanggil
 func safeHTML(s string) template.HTML { return template.HTML(s) }
 
-// confirmForm membuat form delete yang memicu dialog konfirmasi reusable (#dlg-confirm).
+// confirmForm membuat form hapus dengan ikon (dialog konfirmasi reusable #dlg-confirm).
 // Wajib untuk semua aksi hapus: tanpa ini dialog tidak muncul.
 func confirmForm(action, title, text, label string, hidden ...string) template.HTML {
 	var b strings.Builder
@@ -194,8 +194,72 @@ func confirmForm(action, title, text, label string, hidden ...string) template.H
 	for i := 0; i+1 < len(hidden); i += 2 {
 		b.WriteString(`<input type="hidden" name="` + stdhtml.EscapeString(hidden[i]) + `" value="` + stdhtml.EscapeString(hidden[i+1]) + `">`)
 	}
-	b.WriteString(`<button class="danger">` + stdhtml.EscapeString(label) + `</button></form>`)
+	b.WriteString(`<button class="dt-icon danger" type="submit" title="` + stdhtml.EscapeString(label) + `" aria-label="` + stdhtml.EscapeString(label) + `">` + iconTrash + `</button></form>`)
 	return safeHTML(b.String())
+}
+
+// Ikon Phosphor (inline, tanpa CDN).
+const (
+	iconTrash   = `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>`
+	iconPencil  = `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>`
+	iconVectors = `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,36H40a8,8,0,0,0-8,8V84a8,8,0,0,0,16,0V52H208V84a8,8,0,0,0,16,0V44A8,8,0,0,0,216,36ZM216,172a8,8,0,0,0-8,8v32H48V180a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H216a8,8,0,0,0,8-8V180A8,8,0,0,0,216,172ZM88,96a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V104A8,8,0,0,0,88,96Zm40-16a8,8,0,0,0-8,8v80a8,8,0,0,0,16,0V88A8,8,0,0,0,128,80Zm40,32a8,8,0,0,0-8,8v32a8,8,0,0,0,16,0V120A8,8,0,0,0,168,112Z"/></svg>`
+	iconCheck   = `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>`
+)
+
+// actionLink membuat tombol ikon untuk aksi non-destructive.
+func actionLink(url, label, icon, extraClass string) string {
+	return `<a class="dt-icon ` + extraClass + `" href="` + stdhtml.EscapeString(url) + `" hx-get="` + stdhtml.EscapeString(url) +
+		`" hx-target="#page" hx-swap="innerHTML" hx-push-url="true" title="` + stdhtml.EscapeString(label) + `" aria-label="` + stdhtml.EscapeString(label) + `">` + icon + `</a>`
+}
+
+// actionRow membungkus semua aksi satu baris tabel jadi satu flex row.
+// Jangan pernah menaruh form/aksi di luar sini: tombol akan turun ke bawah.
+func actionRow(items ...string) template.HTML {
+	return safeHTML(`<span class="dt-action">` + strings.Join(items, "") + `</span>`)
+}
+
+// notFound merender halaman 404 di dalam app. Untuk request htmx dikirim fragmen
+// supaya tetap masuk ke #page, bukan layout penuh di dalam layout.
+// notFound merender 404 memakai layout app kalau sesi masih valid, sehingga sidebar,
+// topbar, dan tema tetap sama seperti halaman lain. Tanpa sesi (atau kalau render
+// gagal), fallback ke halaman error standalone.
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request, message, backURL, backLabel string) {
+	if !s.hasSession(r) {
+		s.renderError(w, r, http.StatusNotFound, "Page not found", message)
+		return
+	}
+	data := s.base("Page not found", "")
+	data["PageTitle"] = "Page not found"
+	data["PageDescription"] = message
+	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {backLabel, backURL}}
+	data["Message"] = message
+	data["BackURL"] = backURL
+	data["BackLabel"] = backLabel
+
+	files := []string{
+		"dist/templates/layouts/app.html",
+		"dist/templates/components/confirm-dialog.html",
+		"dist/templates/components/page-header.html",
+		"dist/templates/views/app/error.html",
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		files = files[3:]
+	}
+	t, err := template.ParseFS(web.Dist, files...)
+	if err != nil {
+		s.renderError(w, r, http.StatusNotFound, "Page not found", message)
+		return
+	}
+	tpl := "layout"
+	if r.Header.Get("HX-Request") == "true" {
+		tpl = "content"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	s.noStore(w)
+	w.WriteHeader(http.StatusNotFound)
+	if err := t.ExecuteTemplate(w, tpl, data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, code int, title, message string) {
@@ -387,10 +451,12 @@ func (s *Server) pageDataset(w http.ResponseWriter, r *http.Request) {
 	rows := make([]dtRow, 0, len(items))
 	for _, p := range items {
 		id := url.PathEscape(p.ID)
-		action := safeHTML(`<a class="pill blue" href="/dataset/` + id + `" hx-get="/dataset/` + id + `" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Vectors</a>` + //nolint:gosec // id sudah di-escape
-			`<a class="pill" href="/dataset/` + id + `/edit" hx-get="/dataset/` + id + `/edit" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Edit</a>`) //nolint:gosec // id sudah di-escape
-		action += confirmForm("/dataset/"+id+"/delete", "Hapus person?",
-			"\""+p.Name+"\" beserta "+strconv.Itoa(p.Vectors)+" vektor dan fotonya akan dihapus permanen.", "Delete")
+		action := actionRow(
+			actionLink("/dataset/"+id, "Lihat vektor", iconVectors, ""),
+			actionLink("/dataset/"+id+"/edit", "Edit nama", iconPencil, ""),
+			string(confirmForm("/dataset/"+id+"/delete", "Hapus person?",
+				"\""+p.Name+"\" beserta "+strconv.Itoa(p.Vectors)+" vektor dan fotonya akan dihapus permanen.", "Hapus person")),
+		)
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(p.Name)),            //nolint:gosec // escaped
 			safeHTML(strconv.Itoa(p.Vectors)),                 //nolint:gosec // angka
@@ -496,7 +562,7 @@ func redirectDatasetError(w http.ResponseWriter, r *http.Request, msg string) {
 func (s *Server) pageDatasetEdit(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
+		s.notFound(w, r, "Person yang mau diedit tidak ada. Mungkin sudah dihapus.", "/dataset", "Kembali ke dataset")
 		return
 	}
 	if err != nil {
@@ -520,7 +586,7 @@ func (s *Server) renderDatasetEdit(w http.ResponseWriter, r *http.Request, p sto
 func (s *Server) renamePersonDash(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
+		s.notFound(w, r, "Person tidak ditemukan.", "/dataset", "Kembali ke dataset")
 		return
 	}
 	if err != nil {
@@ -549,7 +615,7 @@ func (s *Server) renamePersonDash(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
+		s.notFound(w, r, "Person tidak ditemukan. Mungkin sudah dihapus dari dataset.", "/dataset", "Kembali ke dataset")
 		return
 	}
 	if err != nil {
@@ -574,8 +640,8 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 		if q != "" && !strings.Contains(v.ID, q) && !strings.Contains(values, q) {
 			continue
 		}
-		all = append(all, dtRow{Action: confirmForm("/dataset/"+url.PathEscape(p.ID)+"/vectors/"+url.PathEscape(v.ID)+"/delete",
-			"Hapus vektor?", "Satu vektor referensi akan dihapus permanen. Person dan vektor lain tidak berubah.", "Delete"),
+		all = append(all, dtRow{Action: actionRow(string(confirmForm("/dataset/"+url.PathEscape(p.ID)+"/vectors/"+url.PathEscape(v.ID)+"/delete",
+			"Hapus vektor?", "Satu vektor referensi akan dihapus permanen. Person dan vektor lain tidak berubah.", "Hapus vektor"))),
 			Cells: []template.HTML{
 				safeHTML(stdhtml.EscapeString(v.ID)),   //nolint:gosec // escaped
 				safeHTML(stdhtml.EscapeString(values)), //nolint:gosec // escaped
@@ -591,8 +657,69 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}}
 	data["Person"] = p
 	data["PhotoURL"] = photo
-	data["DT"] = buildDT("dt-vectors", "/dataset/"+url.PathEscape(p.ID), "Search vector", q, "/dataset/"+url.PathEscape(p.ID), []string{"Vector ID", "Values (128)"}, items, page, size, total)
+	dt := buildDT("dt-vectors", "/dataset/"+url.PathEscape(p.ID), "Search vector", q, "/dataset/"+url.PathEscape(p.ID), []string{"Vector ID", "Values (128)"}, items, page, size, total)
+	dt.AddURL, dt.AddLabel = "/dataset/"+url.PathEscape(p.ID)+"/vectors/new", "Tambah vektor"
+	dt.RefreshURL = "/dataset/" + url.PathEscape(p.ID)
+	dt.EmptyText = "Belum ada vektor. Tambah lewat tombol + di atas."
+	data["DT"] = dt
 	s.render(w, r, "person.html", data)
+}
+
+func (s *Server) pageVectorNew(w http.ResponseWriter, r *http.Request) {
+	p, err := s.st.GetPerson(r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.notFound(w, r, "Person tidak ditemukan, vektor tidak bisa ditambah.", "/dataset", "Kembali ke dataset")
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	back := "/dataset/" + url.PathEscape(p.ID)
+	data := s.base("Tambah vektor", "dataset")
+	data["PageDescription"] = "Tambah vektor referensi untuk " + p.Name + "."
+	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}, {p.Name, back}}
+	data["Action"] = back + "/vectors/new"
+	data["BackURL"] = back
+	data["Error"] = r.URL.Query().Get("error")
+	s.render(w, r, "vector-new.html", data)
+}
+
+func (s *Server) createVectorDash(w http.ResponseWriter, r *http.Request) {
+	p, err := s.st.GetPerson(r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.notFound(w, r, "Person tidak ditemukan.", "/dataset", "Kembali ke dataset")
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	back := "/dataset/" + url.PathEscape(p.ID)
+	if err := r.ParseMultipartForm(maxUploadBytes); err != nil { //nolint:gosec // body dibatasi
+		http.Redirect(w, r, back+"/vectors/new?error="+url.QueryEscape("Upload tidak valid."), http.StatusSeeOther)
+		return
+	}
+	files := r.MultipartForm.File["image"]
+	if len(files) == 0 {
+		http.Redirect(w, r, back+"/vectors/new?error="+url.QueryEscape("Pilih minimal satu foto."), http.StatusSeeOther)
+		return
+	}
+	var embeddings [][]byte
+	for _, fh := range files {
+		emb, _, err := s.embedUpload(fh)
+		if err != nil {
+			http.Redirect(w, r, back+"/vectors/new?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			return
+		}
+		embeddings = append(embeddings, emb)
+	}
+	if err := s.st.AddVectors(p.ID, embeddings); err != nil {
+		redirectDatasetError(w, r, "Gagal menyimpan vektor.")
+		return
+	}
+	s.notifyDashboard()
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
 func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
@@ -614,15 +741,15 @@ func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		id := stdhtml.EscapeString(m.ID)
-		action := safeHTML(`<span class="row">`)
+		var actions []string
 		if m.Status == "ready" && !m.Active {
-			action += safeHTML(`<form method="post" action="/training/model/` + id + `/activate"><button class="ghost">Activate</button></form>`)
+			actions = append(actions, `<form method="post" action="/training/model/`+id+`/activate"><button class="dt-icon" type="submit" title="Aktifkan model" aria-label="Aktifkan model">`+iconCheck+`</button></form>`)
 		}
 		if !m.Active {
-			action += confirmForm("/training/model/"+id+"/delete", "Hapus model?",
-				"Model "+m.Version+" akan dihapus (soft delete); file-nya ikut dibuang.", "Delete")
+			actions = append(actions, string(confirmForm("/training/model/"+id+"/delete", "Hapus model?",
+				"Model "+m.Version+" akan dihapus (soft delete); file-nya ikut dibuang.", "Hapus model")))
 		}
-		action += safeHTML(`</span>`)
+		action := actionRow(actions...)
 		active := "-"
 		if m.Active {
 			active = "yes"
@@ -639,7 +766,10 @@ func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
 	data := s.base("Training", "training")
 	data["TrainingID"] = trainingID
 	data["Training"] = trainingID != ""
-	data["DT"] = buildDT("dt-models", "/training", "Search version or status", q, "/training", []string{"Version", "Status", "Progress", "Accuracy", "Active"}, items, page, size, total)
+	dt := buildDT("dt-models", "/training", "Search version or status", q, "/training", []string{"Version", "Status", "Progress", "Accuracy", "Active"}, items, page, size, total)
+	dt.RefreshURL = "/training"
+	dt.EmptyText = "Belum ada model. Jalankan Train untuk membuat versi pertama."
+	data["DT"] = dt
 	s.render(w, r, "training.html", data)
 }
 
@@ -671,10 +801,10 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 			last = k.LastUsedAt.Time.Format("02 Jan 2006 15:04")
 		}
 		id := stdhtml.EscapeString(k.ID)
-		action := safeHTML("—")
+		action := actionRow("—")
 		if status == "active" {
-			action = confirmForm("/api-keys/"+id+"/revoke", "Revoke API key?",
-				"Key \""+k.Name+"\" langsung berhenti bekerja. Integrasi yang memakainya akan 401.", "Revoke")
+			action = actionRow(string(confirmForm("/api-keys/"+id+"/revoke", "Revoke API key?",
+				"Key \""+k.Name+"\" langsung berhenti bekerja. Integrasi yang memakainya akan 401.", "Revoke key")))
 		}
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(k.Name)),
@@ -686,7 +816,11 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 	}
 	data := s.base("API Keys", "api-keys")
 	data["NewKey"] = newKey
-	data["DT"] = buildDT("dt-keys", "/api-keys", "Search key name", q, "/api-keys", []string{"Name", "Prefix", "Created", "Last used", "Status"}, rows, page, size, total)
+	dt := buildDT("dt-keys", "/api-keys", "Search key name", q, "/api-keys", []string{"Name", "Prefix", "Created", "Last used", "Status"}, rows, page, size, total)
+	dt.AddURL, dt.AddLabel = "/api-keys", "Buat API key"
+	dt.RefreshURL = "/api-keys"
+	dt.EmptyText = "Belum ada API key. Buat lewat tombol + di atas."
+	data["DT"] = dt
 	s.render(w, r, "apikeys.html", data)
 }
 
@@ -703,13 +837,17 @@ func (s *Server) pageOrigins(w http.ResponseWriter, r *http.Request) {
 		if q != "" && !strings.Contains(o, q) {
 			continue
 		}
-		all = append(all, dtRow{Action: confirmForm("/origins/delete", "Hapus origin?",
-			"Origin "+o+" tidak lagi diizinkan memanggil API.", "Delete", "origin", o),
+		all = append(all, dtRow{Action: actionRow(string(confirmForm("/origins/delete", "Hapus origin?",
+			"Origin "+o+" tidak lagi diizinkan memanggil API.", "Hapus origin", "origin", o))),
 			Cells: []template.HTML{safeHTML(stdhtml.EscapeString(o))}})
 	}
 	items, total := paginate(all, page, size)
 	data := s.base("Origins", "origins")
-	data["DT"] = buildDT("dt-origins", "/origins", "Search origin", q, "/origins", []string{"Origin"}, items, page, size, total)
+	dt := buildDT("dt-origins", "/origins", "Search origin", q, "/origins", []string{"Origin"}, items, page, size, total)
+	dt.AddURL, dt.AddLabel = "/origins", "Tambah origin"
+	dt.RefreshURL = "/origins"
+	dt.EmptyText = "Belum ada origin tambahan. Same-origin selalu diizinkan."
+	data["DT"] = dt
 	s.render(w, r, "origins.html", data)
 }
 

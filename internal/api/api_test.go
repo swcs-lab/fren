@@ -686,10 +686,23 @@ func TestDatasetRowColumns(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	text := string(body)
-	for _, want := range []string{">Vectors<", ">Edit<", "dari total 1 data", "Tampilkan"} {
+	for _, want := range []string{"Lihat vektor", "Edit nama", "Hapus person", "dari total 1 data", "Tampilkan", "dt-action"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("dataset tidak memuat %q", want)
 		}
+	}
+	// semua aksi satu baris: satu span dt-action per baris, dan form delete ada DI DALAMnya
+	if n := strings.Count(text, `<span class="dt-action">`); n != 1 {
+		t.Fatalf("dt-action = %d, mau 1", n)
+	}
+	open := strings.Index(text, `<span class="dt-action">`)
+	close := strings.Index(text[open:], `</span>`)
+	form := strings.Index(text, `<form method="post" action="/dataset/`+id+`/delete"`)
+	if open < 0 || close < 0 || form < open || form > open+close {
+		t.Fatal("form delete harus di dalam dt-action supaya satu baris")
+	}
+	if !strings.Contains(text, "data-dt-refresh") {
+		t.Fatal("tombol refresh wajib ada di datatable")
 	}
 	if strings.Contains(text, "Validations") || strings.Contains(text, "person-link") {
 		t.Fatalf("kolom Validations/link nama masih ada")
@@ -771,5 +784,74 @@ func TestDeleteActionsUseConfirmDialog(t *testing.T) {
 		if strings.Contains(text, `data-confirm="`) {
 			t.Fatalf("%s masih memakai window.confirm", p)
 		}
+	}
+}
+
+// Setiap datatable wajib punya tombol refresh (data-dt-refresh) dan aksi satu baris.
+func TestDatatableRefreshAndActions(t *testing.T) {
+	srv, st, _, app := testServer(t)
+	client := loginSession(t, srv)
+	emb, err := store.EncodeEmbedding([]float32{1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreatePerson("alice", "", [][]byte{emb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertAPIKey("k", "abcdefgh", auth.HashAPIKey("abcdefgh1234")); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.settings.set("allowed_origins", "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	mid, err := st.CreateTrainingModel("v9", "models/v9", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishTraining(mid, 0.9, "abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{"/dataset", "/dataset/" + id, "/api-keys", "/origins", "/training"} {
+		resp, err := client.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		text := string(body)
+		if !strings.Contains(text, "data-dt-refresh") {
+			t.Fatalf("%s: tombol refresh wajib ada", p)
+		}
+		if !strings.Contains(text, `class="dt-action"`) {
+			t.Fatalf("%s: aksi tidak dibungkus dt-action (bisa turun ke bawah)", p)
+		}
+		// tidak boleh ada form destructive di luar dt-action
+		if strings.Contains(text, `<td class="col-action"><form`) {
+			t.Fatalf("%s: form aksi di luar dt-action", p)
+		}
+		_ = p
+	}
+}
+
+// Toolbar: ikon add/refresh di kiri field search.
+func TestDatatableToolbarBeforeSearch(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	client := loginSession(t, srv)
+	resp, err := client.Get(srv.URL + "/dataset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	text := string(body)
+	tools := strings.Index(text, `class="dt-tools"`)
+	search := strings.Index(text, `class="dt-search"`)
+	if tools < 0 || search < 0 {
+		t.Fatalf("toolbar/search tidak ditemukan (tools=%d search=%d)", tools, search)
+	}
+	if tools > search {
+		t.Fatal("dt-tools harus dirender sebelum dt-search (ikon di kiri search)")
 	}
 }

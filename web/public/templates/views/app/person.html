@@ -8,9 +8,6 @@
       <p class="muted">ID {{.Person.ID}}</p>
       <p>{{.Person.Vectors}} vectors</p>
     </div>
-    <div class="row">
-      <a class="btn-ghost" href="/dataset/{{.Person.ID}}/edit" hx-get="/dataset/{{.Person.ID}}/edit" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Edit name</a>
-    </div>
   </div>
 </section>
 <section class="card">

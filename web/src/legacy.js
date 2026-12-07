@@ -1,38 +1,12 @@
-// Preferensi tema (light/dark) dipakai semua halaman.
-(function () {
-  var key = "theme";
-  function apply(dark) {
-    document.documentElement.classList.toggle("dark", dark);
-    var button = document.getElementById("theme-toggle");
-    if (button) button.setAttribute("aria-pressed", dark ? "true" : "false");
-  }
-  apply(localStorage.getItem(key) === "dark");
-  var toggle = document.getElementById("theme-toggle");
-  if (toggle) {
-    toggle.addEventListener("click", function () {
-      var dark = !document.documentElement.classList.contains("dark");
-      localStorage.setItem(key, dark ? "dark" : "light");
-      apply(dark);
-      window.dispatchEvent(new Event("themechange"));
-    });
-  }
-})();
+// Tema dan animasi sidebar ada di ui.js (GSAP).
 
 // Sidebar collapse + polling training + konfirmasi form. Aman untuk CSP (tanpa eval).
 (function () {
   var body = document.body;
-  var toggle = document.getElementById("sidebar-toggle");
-  if (toggle) {
-    if (localStorage.getItem("sidebar") === "collapsed") {
-      body.classList.add("sidebar-collapsed");
-      toggle.setAttribute("aria-expanded", "false");
-    }
-    toggle.addEventListener("click", function () {
-      body.classList.toggle("sidebar-collapsed");
-      var collapsed = body.classList.contains("sidebar-collapsed");
-      localStorage.setItem("sidebar", collapsed ? "collapsed" : "open");
-      toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    });
+  if (localStorage.getItem("sidebar") === "collapsed") {
+    body.classList.add("sidebar-collapsed");
+    var sbToggle = document.getElementById("sidebar-toggle");
+    if (sbToggle) sbToggle.setAttribute("aria-expanded", "false");
   }
 
   var target = document.querySelector("[data-training]");
@@ -91,11 +65,7 @@
     if (!button) return;
     event.preventDefault();
     var url = window.location.pathname + window.location.search;
-    if (window.htmx) {
-      window.htmx.ajax("GET", url, { target: "#page", swap: "innerHTML" });
-    } else {
-      window.location.reload();
-    }
+    refreshDatatable(url);
   });
 
   document.addEventListener("change", function (event) {
@@ -221,3 +191,80 @@
   window.addEventListener("popstate", function () { setTimeout(syncSocket, 60); });
   syncSocket();
 })();
+
+// Refresh datatable secara CSR: minta JSON (?format=json), lalu render ulang tabel
+// di klien. Halaman tidak dirender ulang server.
+function refreshDatatable(url) {
+  var button = document.querySelector("[data-dt-refresh]");
+  var dt = document.querySelector(".dt");
+  if (!dt) return;
+  var sep = url.indexOf("?") === -1 ? "?" : "&";
+  var jsonURL = url + sep + "format=json";
+
+  if (button) button.classList.add("is-busy");
+
+  fetch(jsonURL, { credentials: "same-origin", headers: { Accept: "application/json" } })
+    .then(function (r) {
+      if (!r.ok) throw new Error("refresh " + r.status);
+      return r.json();
+    })
+    .then(function (data) {
+      renderDatatable(dt, data);
+      if (window.__dtAnimateRows) window.__dtAnimateRows(dt);
+    })
+    .catch(function () {
+      // Fallback: kalau JSON gagal, muat ulang fragmen seperti semula.
+      if (window.htmx) window.htmx.ajax("GET", url, { target: "#page", swap: "innerHTML" });
+      else window.location.reload();
+    })
+    .finally(function () {
+      if (button) button.classList.remove("is-busy");
+    });
+}
+
+function renderDatatable(dt, data) {
+  var body = dt.querySelector(".dt-table tbody");
+  if (!body) return;
+  var html = "";
+  if (!data.rows || data.rows.length === 0) {
+    var colspan = (data.headers ? data.headers.length : 0) + 1;
+    html = '<tr><td colspan="' + colspan + '" class="muted">Belum ada data.</td></tr>';
+  } else {
+    data.rows.forEach(function (row) {
+      html += "<tr><td class=\"col-action\">" + (row.action || "") + "</td>";
+      (row.cells || []).forEach(function (cell) {
+        html += "<td>" + cell + "</td>";
+      });
+      html += "</tr>";
+    });
+  }
+  body.innerHTML = html;
+
+  // htmx harus memproses elemen baru agar tombol delete/a hx-get tetap bekerja.
+  if (window.htmx) window.htmx.process(dt);
+
+  var left = dt.querySelector(".dt-left > span:last-child");
+  if (left) left.textContent = "dari total " + data.total + " data";
+
+  var pager = dt.querySelector(".dt-pager");
+  if (pager) {
+    pager.innerHTML = pagerHTML(data);
+    if (window.htmx) window.htmx.process(pager);
+  }
+}
+
+function pagerHTML(data) {
+  var out = "";
+  if (data.prev_url) out += '<a class="dt-page" href="' + data.prev_url + '" hx-get="' + data.prev_url + '" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">&lt;</a>';
+  else out += '<span class="dt-page disabled">&lt;</span>';
+  (data.page_links || []).forEach(function (l) {
+    if (l.gap) {
+      out += '<span class="dt-gap">' + l.label + "</span>";
+      return;
+    }
+    out += '<a class="dt-page' + (l.current ? " active" : "") + '" href="' + l.url + '" hx-get="' + l.url + '" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">' + l.label + "</a>";
+  });
+  if (data.next_url) out += '<a class="dt-page" href="' + data.next_url + '" hx-get="' + data.next_url + '" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">&gt;</a>';
+  else out += '<span class="dt-page disabled">&gt;</span>';
+  return out;
+}

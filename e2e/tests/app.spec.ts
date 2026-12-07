@@ -106,9 +106,9 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator("table")).toContainText("raffi-ahmad");
     await expect(page.locator("table")).toContainText("maudy-ayunda");
     await expect(page.locator("table")).not.toContainText("Validations");
-    // nama bukan link lagi; navigasi lewat tombol Vectors
+    // nama bukan link lagi; navigasi lewat tombol ikon Vectors (aria-label)
     await expect(page.locator('table a.person-link')).toHaveCount(0);
-    await page.click('tr:has-text("raffi-ahmad") a:has-text("Vectors")');
+    await page.click('tr:has-text("raffi-ahmad") a[aria-label="Lihat vektor"]');
     await expect(page).toHaveURL(/dataset\/.+/);
     await expect(page.locator("h2").filter({ hasText: "raffi-ahmad" })).toBeVisible();
     await expect(page.locator("body")).toContainText("Embedding");
@@ -120,8 +120,8 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator(".dt-tools a")).toHaveAttribute("href", "/dataset/new");
     await expect(page.locator(".dt-tools button[data-dt-refresh]")).toHaveCount(1);
 
-    // rename person lewat aksi Edit
-    await page.click('tr:has-text("raffi-ahmad") a:has-text("Edit")');
+    // rename person lewat aksi Edit (ikon)
+    await page.click('tr:has-text("raffi-ahmad") a[aria-label="Edit nama"]');
     await expect(page.locator('input[name="name"]')).toHaveValue("raffi-ahmad");
     await page.fill('input[name="name"]', "raffi-baru");
     await page.click('button:has-text("Simpan")');
@@ -155,22 +155,27 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     // hapus vektor: dialog konfirmasi reusable (bukan window.confirm) wajib muncul.
     // Ditaruh setelah training agar jumlah vektor masih memenuhi syarat minimum.
     await page.goto("/dataset");
-    await page.click('tr:has-text("raffi-baru") a:has-text("Vectors")');
+    await page.click('tr:has-text("raffi-baru") a[aria-label="Lihat vektor"]');
     await expect(page.locator("h2").filter({ hasText: "raffi-baru" })).toBeVisible();
-    await expect(page.locator("section.card").first().locator('button:has-text("Delete")')).toHaveCount(0);
+    await expect(page.locator("section.card").first().locator("button[aria-label='Hapus vektor']")).toHaveCount(0);
     const vectorRows = page.locator(".dt-table tbody tr");
     const beforeVectors = await vectorRows.count();
-    await vectorRows.first().locator('button:has-text("Delete")').click();
+    await vectorRows.first().locator("button[aria-label='Hapus vektor']").click();
     const dialog = page.locator("dialog#dlg-confirm");
     await expect(dialog).toBeVisible();
     await expect(dialog.locator("[data-dlg-title]")).toHaveText("Hapus vektor?");
     await dialog.locator("[data-dlg-cancel]").click();
     await expect(dialog).not.toBeVisible();
     await expect(vectorRows).toHaveCount(beforeVectors);
-    await vectorRows.first().locator('button:has-text("Delete")').click();
+    await vectorRows.first().locator("button[aria-label='Hapus vektor']").click();
     await dialog.locator("[data-dlg-ok]").click();
     await expect(page).toHaveURL(/\/dataset\/.+/);
     await expect(vectorRows).toHaveCount(beforeVectors - 1);
+
+    // route tambah vektor: /dataset/{id}/new-vector (bukan /vectors/new)
+    await page.click(".dt-tools a");
+    await expect(page).toHaveURL(/\/new-vector$/);
+    await expect(page.locator("h1")).toHaveText("Tambah vektor");
     await page.goto("/dataset");
 
     // playground: uji gambar yang bukan enrollment

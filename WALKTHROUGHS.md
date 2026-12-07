@@ -1126,3 +1126,50 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada.
 
+
+---
+
+## 2026-12-07T12:14:02Z — PLAN — refresh JSON, animasi GSAP, dialog center, route vektor
+
+# PLAN — refresh JSON, animasi GSAP, dialog center, route vektor
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Tombol refresh datatable mengirim ulang seluruh halaman (HTML), padahal hanya isi tabel yang berubah.
+- Sidebar collapse/expand dan pergantian tema light/dark berganti mendadak ("flash bang"), tanpa transisi.
+- Dialog konfirmasi tampil di pojok kiri atas, bukan center; tombol "Hapus" tidak merah saat hover.
+- URL halaman tambah vektor masih `/dataset/{id}/vectors/new`, tidak konsisten dengan gaya route lain.
+
+## 2. Tujuan
+- Refresh tabel lewat JSON (CSR): server kirim data, klien render ulang tabel.
+- Sidebar dan tema bertransisi halus; hormati `prefers-reduced-motion`.
+- Dialog center dan tombol destructive merah saat hover di semua tempat.
+- Route menjadi `/dataset/{id}/new-vector`.
+
+## 3. Perubahan
+- `internal/api/handlers.go`: `wantsDTJSON`, `writeDTJSON` (+`dtJSON`/`dtPageJSON`), cabang `?format=json` di lima halaman datatable.
+- `web/src/legacy.js`: `refreshDatatable` fetch JSON → `renderDatatable` (baris, footer total, pager) → `htmx.process`; tombol refresh berputar saat memuat.
+- `web/src/ui.js` (baru): GSAP sidebar collapse/expand + transisi tema lewat overlay `.theme-veil`.
+- `web/src/main.js`: inisialisasi ui.js, animasi masuk halaman, animasi baris setelah refresh.
+- `web/src/app.css`: `.theme-veil`, `will-change` sidebar, `button.danger:hover` merah, `.dlg` center (`margin:auto;position:fixed;inset:0`), spinner tombol refresh.
+- `web/package.json` + `deno.lock`: tambah `gsap@3.13.0`.
+- Route: `GET/POST /dataset/{id}/new-vector` + semua referensi (AddURL, redirect error).
+- E2E: selector ikon (`aria-label`), cek route `/new-vector`.
+
+## 4. Fase
+- [x] Refresh datatable via JSON (`?format=json`)
+- [x] Sidebar collapse/expand + tema dengan GSAP (smooth, reduced-motion aman)
+- [x] Dialog center + tombol hapus merah saat hover
+- [x] Route `/new-vector`
+- [x] Test Go + Vitest + E2E hijau, `./test.sh` 9/9
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- Refresh JSON merender HTML aksi dari server; `htmx.process()` wajib dipanggil agar tombol tetap berfungsi.
+- GSAP menambah ~74 KB (gzip) ke bundle; masih tanpa CDN dan tanpa request eksternal.
+- Rename route memutus bookmark lama `/vectors/new` (halaman internal, dampak kecil).
+
+## 6. Pertanyaan terbuka
+- Tidak ada.
+

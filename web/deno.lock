@@ -4,6 +4,7 @@
     "npm:@playwright/test@^1.49.1": "1.65.2",
     "npm:@tailwindcss/vite@4": "4.3.5_vite@6.4.6",
     "npm:chart.js@^4.4.7": "4.6.2",
+    "npm:gsap@3.13.0": "3.13.0",
     "npm:htmx.org@^2.0.4": "2.0.11",
     "npm:tailwindcss@4": "4.3.5",
     "npm:vite@^6.0.7": "6.4.6",
@@ -713,6 +714,9 @@
     "graceful-fs@4.2.12": {
       "integrity": "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw=="
     },
+    "gsap@3.13.0": {
+      "integrity": "sha512-QL7MJ2WMjm1PHWsoFrAQH/J8wUeqZvMtHO58qdekHpCfhvhSL4gSiz6vJf5EeMP0LOn3ZCprL2ki/gjED8ghVw=="
+    },
     "htmx.org@2.0.11": {
       "integrity": "sha512-Thx/WtpeOQqSrqBCw/A1cwGJGg4UrVa3+sW0GmrM3p4gJgO89ecH4qtbnyzDDWFvBTqjnIMCgELTNt636dtamA=="
     },
@@ -1002,6 +1006,7 @@
         "npm:@playwright/test@^1.49.1",
         "npm:@tailwindcss/vite@4",
         "npm:chart.js@^4.4.7",
+        "npm:gsap@3.13.0",
         "npm:htmx.org@^2.0.4",
         "npm:tailwindcss@4",
         "npm:vite@^6.0.7",

@@ -8,7 +8,7 @@
 }
 *{box-sizing:border-box}
 body.app{
-  margin:0;min-height:100vh;color:var(--text);font-family:Poppins,system-ui,-apple-system,"Segoe UI",sans-serif;
+  margin:0;min-height:100vh;transition:background-color .24s ease,color .24s ease;color:var(--text);font-family:Poppins,system-ui,-apple-system,"Segoe UI",sans-serif;
   background:
     radial-gradient(1100px 700px at 8% -10%, #dcf3ff 0%, transparent 60%),
     radial-gradient(900px 700px at 100% 0%, #e9f8ff 0%, transparent 55%),
@@ -144,6 +144,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{background:var(--accent2)}
 button.ghost{background:#fff}
 button.danger{color:var(--danger);border-color:#f1cccc}
+button.danger:hover{color:#fff;background:var(--danger);border-color:var(--danger)}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .stack{display:flex;flex-direction:column;gap:12px;max-width:440px}
 label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
@@ -175,6 +176,9 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 .dt-icon-btn svg{width:18px;height:18px}
 .dt-icon-btn:hover{background:#eef7ff;color:var(--accent);border-color:#c7e0f5}
 .dt-icon-btn:active{transform:translateY(1px)}
+.dt-icon-btn.is-busy svg{animation:dt-spin .8s linear infinite}
+@keyframes dt-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.dt-icon-btn.is-busy svg{animation:none}}
 .dt-search{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border:1px solid #dbeaf6;border-radius:12px;background:#fff;min-width:240px}
 .dt-search svg{width:16px;height:16px;color:#7d9ab3;flex:0 0 16px}
 .dt-search input{border:0;background:transparent;height:100%;flex:1;font:500 13px Poppins,system-ui,sans-serif;color:var(--text);outline:none;min-width:0}
@@ -204,8 +208,14 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 .dt-page.disabled{opacity:.45;pointer-events:none}
 .dt-gap{color:var(--muted);padding:0 2px}
 
+/* transisi tema halus: overlay singkat saat pergantian light <-> dark */
+.theme-veil{position:fixed;inset:0;z-index:90;pointer-events:none;background:var(--bg);opacity:0}
+
+/* sidebar dianimasikan GSAP; width dikelola JS saat transisi */
+.sidebar{will-change:width}
+
 /* dialog konfirmasi reusable (komponen "confirm") */
-.dlg{width:min(420px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);color:var(--text);box-shadow:0 24px 60px rgba(20,49,75,.22)}
+.dlg{width:min(420px,calc(100vw - 32px));padding:0;margin:auto;position:fixed;inset:0;height:fit-content;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);color:var(--text);box-shadow:0 24px 60px rgba(20,49,75,.22)}
 .dlg::backdrop{background:rgba(11,21,32,.45);backdrop-filter:blur(2px)}
 .dlg-form{display:flex;flex-direction:column;gap:12px;padding:22px}
 .dlg-form h2{font-size:17px}

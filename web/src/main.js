@@ -1,10 +1,14 @@
 import Chart from "chart.js/auto";
+import gsap from "gsap";
 import "./app.css";
 import "./login.css";
 import "./legacy.js";
 import { chartConfig, donutConfig, sparkConfig } from "./chart.js";
+import { initSidebar, initTheme } from "./ui.js";
 
 let charts = [];
+
+const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function initCharts() {
   charts.forEach((chart) => {
@@ -31,6 +35,28 @@ function initCharts() {
   });
 }
 
+// Animasi masuk konten halaman (htmx setelah swap).
+function animatePage() {
+  if (reduceMotion()) return;
+  const page = document.getElementById("page");
+  if (page) gsap.fromTo(page, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.28, ease: "power2.out" });
+}
+
+// Dipakai legacy.js setelah refresh tabel lewat JSON.
+window.__dtAnimateRows = function (dt) {
+  if (reduceMotion() || !dt) return;
+  const rows = dt.querySelectorAll(".dt-table tbody tr");
+  if (!rows.length) return;
+  gsap.fromTo(rows, { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.22, stagger: 0.02, ease: "power2.out" });
+};
+
+initTheme();
+initSidebar();
 initCharts();
-document.body.addEventListener("htmx:afterSwap", initCharts);
+animatePage();
+
+document.body.addEventListener("htmx:afterSwap", () => {
+  initCharts();
+  animatePage();
+});
 window.addEventListener("themechange", initCharts);

@@ -182,6 +182,57 @@ func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 
 // safeHTML menandai string yang sudah di-escape oleh pemanggil.
 //
+// dtJSON dipakai tombol refresh datatable: klien meminta data, bukan HTML.
+type dtJSON struct {
+	ID        string       `json:"id"`
+	Headers   []string     `json:"headers"`
+	Rows      []dtRowJSON  `json:"rows"`
+	Total     int          `json:"total"`
+	PerPage   int          `json:"per_page"`
+	Page      int          `json:"page"`
+	Pages     int          `json:"pages"`
+	PrevURL   string       `json:"prev_url,omitempty"`
+	NextURL   string       `json:"next_url,omitempty"`
+	PageLinks []dtPageJSON `json:"page_links"`
+}
+
+type dtPageJSON struct {
+	Label   string `json:"label"`
+	URL     string `json:"url,omitempty"`
+	Current bool   `json:"current,omitempty"`
+	Gap     bool   `json:"gap,omitempty"`
+}
+
+type dtRowJSON struct {
+	Action string   `json:"action"`
+	Cells  []string `json:"cells"`
+}
+
+func wantsDTJSON(r *http.Request) bool { return r.URL.Query().Get("format") == "json" }
+
+// writeDTJSON mengirim isi datatable sebagai JSON. Halaman tetap dirender server;
+// refresh tabel dilakukan di klien supaya tidak mengirim ulang seluruh halaman.
+func writeDTJSON(w http.ResponseWriter, dt dtData) {
+	pages := (dt.Total + dt.PerPage - 1) / dt.PerPage
+	if pages < 1 {
+		pages = 1
+	}
+	out := dtJSON{ID: dt.ID, Headers: dt.Headers, Total: dt.Total, PerPage: dt.PerPage, Pages: pages, PrevURL: dt.PrevURL, NextURL: dt.NextURL, Rows: make([]dtRowJSON, 0, len(dt.Rows))}
+	for _, pl := range dt.PageLinks {
+		out.PageLinks = append(out.PageLinks, dtPageJSON{Label: pl.Label, URL: pl.URL, Current: pl.Current, Gap: pl.Gap})
+	}
+	for _, row := range dt.Rows {
+		cells := make([]string, 0, len(row.Cells))
+		for _, c := range row.Cells {
+			cells = append(cells, string(c))
+		}
+		out.Rows = append(out.Rows, dtRowJSON{Action: string(row.Action), Cells: cells})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// safeHTML menandai string yang sudah di-escape oleh pemanggil.
+//
 //nolint:gosec // input sudah di-escape sebelum dipanggil
 func safeHTML(s string) template.HTML { return template.HTML(s) }
 
@@ -469,6 +520,10 @@ func (s *Server) pageDataset(w http.ResponseWriter, r *http.Request) {
 	dt.AddURL, dt.AddLabel = "/dataset/new", "Tambah person"
 	dt.RefreshURL = "/dataset"
 	dt.EmptyText = "Belum ada person. Tambah lewat tombol + di atas."
+	if wantsDTJSON(r) {
+		writeDTJSON(w, dt)
+		return
+	}
 	data["DT"] = dt
 	s.render(w, r, "dataset.html", data)
 }
@@ -658,9 +713,13 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 	data["Person"] = p
 	data["PhotoURL"] = photo
 	dt := buildDT("dt-vectors", "/dataset/"+url.PathEscape(p.ID), "Search vector", q, "/dataset/"+url.PathEscape(p.ID), []string{"Vector ID", "Values (128)"}, items, page, size, total)
-	dt.AddURL, dt.AddLabel = "/dataset/"+url.PathEscape(p.ID)+"/vectors/new", "Tambah vektor"
+	dt.AddURL, dt.AddLabel = "/dataset/"+url.PathEscape(p.ID)+"/new-vector", "Tambah vektor"
 	dt.RefreshURL = "/dataset/" + url.PathEscape(p.ID)
 	dt.EmptyText = "Belum ada vektor. Tambah lewat tombol + di atas."
+	if wantsDTJSON(r) {
+		writeDTJSON(w, dt)
+		return
+	}
 	data["DT"] = dt
 	s.render(w, r, "person.html", data)
 }
@@ -679,7 +738,7 @@ func (s *Server) pageVectorNew(w http.ResponseWriter, r *http.Request) {
 	data := s.base("Tambah vektor", "dataset")
 	data["PageDescription"] = "Tambah vektor referensi untuk " + p.Name + "."
 	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}, {p.Name, back}}
-	data["Action"] = back + "/vectors/new"
+	data["Action"] = back + "/new-vector"
 	data["BackURL"] = back
 	data["Error"] = r.URL.Query().Get("error")
 	s.render(w, r, "vector-new.html", data)
@@ -697,19 +756,19 @@ func (s *Server) createVectorDash(w http.ResponseWriter, r *http.Request) {
 	}
 	back := "/dataset/" + url.PathEscape(p.ID)
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil { //nolint:gosec // body dibatasi
-		http.Redirect(w, r, back+"/vectors/new?error="+url.QueryEscape("Upload tidak valid."), http.StatusSeeOther)
+		http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape("Upload tidak valid."), http.StatusSeeOther)
 		return
 	}
 	files := r.MultipartForm.File["image"]
 	if len(files) == 0 {
-		http.Redirect(w, r, back+"/vectors/new?error="+url.QueryEscape("Pilih minimal satu foto."), http.StatusSeeOther)
+		http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape("Pilih minimal satu foto."), http.StatusSeeOther)
 		return
 	}
 	var embeddings [][]byte
 	for _, fh := range files {
 		emb, _, err := s.embedUpload(fh)
 		if err != nil {
-			http.Redirect(w, r, back+"/vectors/new?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 			return
 		}
 		embeddings = append(embeddings, emb)
@@ -769,6 +828,10 @@ func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
 	dt := buildDT("dt-models", "/training", "Search version or status", q, "/training", []string{"Version", "Status", "Progress", "Accuracy", "Active"}, items, page, size, total)
 	dt.RefreshURL = "/training"
 	dt.EmptyText = "Belum ada model. Jalankan Train untuk membuat versi pertama."
+	if wantsDTJSON(r) {
+		writeDTJSON(w, dt)
+		return
+	}
 	data["DT"] = dt
 	s.render(w, r, "training.html", data)
 }
@@ -820,6 +883,10 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 	dt.AddURL, dt.AddLabel = "/api-keys", "Buat API key"
 	dt.RefreshURL = "/api-keys"
 	dt.EmptyText = "Belum ada API key. Buat lewat tombol + di atas."
+	if wantsDTJSON(r) {
+		writeDTJSON(w, dt)
+		return
+	}
 	data["DT"] = dt
 	s.render(w, r, "apikeys.html", data)
 }
@@ -847,6 +914,10 @@ func (s *Server) pageOrigins(w http.ResponseWriter, r *http.Request) {
 	dt.AddURL, dt.AddLabel = "/origins", "Tambah origin"
 	dt.RefreshURL = "/origins"
 	dt.EmptyText = "Belum ada origin tambahan. Same-origin selalu diizinkan."
+	if wantsDTJSON(r) {
+		writeDTJSON(w, dt)
+		return
+	}
 	data["DT"] = dt
 	s.render(w, r, "origins.html", data)
 }

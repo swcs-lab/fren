@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "chart.js": "^4.4.7",
+    "gsap": "3.13.0",
     "htmx.org": "^2.0.4"
   },
   "devDependencies": {

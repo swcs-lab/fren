@@ -1,14 +1,19 @@
 # runtime state (volume)
 /storage/
 
+# temporary
+.tmp-shots
+
 # build output
 /bin/
 /tmp/
 /face-vector
 /face.db
 /docs
+dist
 
 # frontend deps
+/node_modules
 node_modules/
 /node_modules/
 .deno/

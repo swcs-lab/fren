@@ -1,0 +1,32 @@
+# runtime state (volume)
+/storage/
+
+# build output
+/bin/
+/tmp/
+/face-vector
+/face.db
+/docs
+
+# frontend deps
+node_modules/
+/node_modules/
+.deno/
+coverage/
+/web/coverage/
+/web/dist/
+*.tsbuildinfo
+
+# e2e artifacts
+/playwright-report/
+/test-results/
+/blob-report/
+/artifacts/
+
+# local env (boleh ada, jangan di-commit)
+.env
+.env.*
+!.env.example
+
+# editor / os
+.DS_Store

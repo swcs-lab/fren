@@ -1,0 +1,19 @@
+services:
+  sawangfr:
+    build:
+      context: .
+    image: sawang-face-recognition:local
+    ports:
+      - "5000:5000"
+    environment:
+      # hardcode mode container: test mode (vector/learn/test) ditolak
+      IS_DOCKER: "true"
+    volumes:
+      - ./storage:/app/storage
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/sawangfr", "healthcheck"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

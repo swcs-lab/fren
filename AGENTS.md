@@ -1,0 +1,124 @@
+# AGENTS.md
+
+Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `PLAN.md` untuk arah, `DESIGN.md` untuk UI.
+
+## Fakta repo
+
+- Go 1.25+; build memakai **`CGO_ENABLED=1`** hanya untuk `go-face`/dlib (openblas + libjpeg). Pure Go diutamakan untuk kode sendiri; jangan menambah cgo baru.
+- DB: SQLite pure Go (`modernc.org/sqlite`) + `viant/sqlite-vec` (`vec_l2`).
+- State runtime **hanya** di `storage/` (`storage/database/face.db`, `storage/photos/`, `storage/models/`).
+- Konfigurasi runtime di tabel `settings` (key/value); **env hanya bootstrap**. `.env` opsional (dotenv), precedence: env proses > `.env` > default kode. Commit hanya `.env.example`.
+- Path state **fix** di `./storage` relatif cwd (tidak bisa diubah env). Env hanya `IS_DOCKER` dan `JWT_SECRET` (opsional).
+- Frontend: sumber di `web/` (Vite), hasil build `internal/dashboard/dist/` (di-commit, di-`embed`). `dist/` jangan diedit manual.
+- Aset UI di-`go:embed` (`templates/`, `static/`), tanpa CDN dan tanpa font eksternal.
+- Dataset contoh: `dataset/` (10 foto/orang), uji: `uji/` (3 foto/orang).
+- API developer: prefix **`/api/v1/*`**, collection plural (`/persons`, `/models`), item singular (`/person/{id}`, `/model/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
+- Model versioning: tabel `models` dengan soft delete (`deleted_at`); file dihapus, baris tetap.
+- Env backend: `PORT` (default **5000**), `IS_DOCKER`, `JWT_SECRET`, `API_KEY`, `APP_ENV`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS` (dipisah koma). Ada di `.env.example`; konfigurasi lain di tabel `settings`.
+
+## Siklus PLAN → WALKTHROUGHS (CRITICAL)
+
+- `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
+- Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering), arsipkan dengan:
+  `.agents/scripts/archive_plan.sh`
+  Script meng-append `PLAN.md` ke `WALKTHROUGHS.md`, lalu me-reset `PLAN.md` ke template terformat.
+- `WALKTHROUGHS.md` = riwayat permanen, **append-only**:
+  - **DILARANG** diedit manual, dirapikan, dihapus, atau ditulis ulang oleh AI. Ini CRITICAL.
+  - Hanya `archive_plan.sh` yang boleh menulis file itu.
+  - Baca `WALKTHROUGHS.md` sebelum menyusun PLAN baru, supaya pekerjaan lama tidak terlupa/terulang.
+- Script menolak arsip kalau masih ada `- [ ]` (belum selesai) atau PLAN masih template kosong.
+
+## Aturan wajib
+
+1. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.
+2. **Vektor immutable.** Model/training tidak pernah menulis, mengubah, menghapus, atau memfilter baris `vectors`; training hanya membaca snapshot.
+3. **Tanpa CDN.** htmx (vendored), Chart.js, Tailwind, font dari `package.json`/`public` (Deno/Vite), hasil build `web/dist` di-`embed` lewat `web/embed.go`.
+4. **Jangan commit** `storage/`, `.env`, file model besar, atau data pribadi. `dist/` dan `.env.example` **harus** di-commit.
+5. **Jangan ubah** `dataset/` atau `uji/` untuk membuat test lulus. Model `v0` immutable; hapus model = soft delete.
+6. **API key/password/JWT** tidak pernah masuk log, response error, atau dokumen.
+7. **Loop Engineering wajib**: selesai hanya kalau checklist `PLAN.md` + `DESIGN.md` 100%. Ada deviasi → perbaiki dan ulangi.
+8. **Konfigurasi tooling**: `.golangci.yml` jangan diubah; `.air.toml` hanya diubah kalau struktur folder berubah.
+9. **Lint wajib hijau**: `golangci-lint run ./...` bagian dari `make test`.
+10. **Security dulu, baru fitur**: default aman (cookie HttpOnly, CSP ketat, rate limit, pagination wajib); longgar harus opt-in.
+11. **Jangan hardcode secret produksi**: `JWT_SECRET` wajib env saat `APP_ENV=production`.
+12. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
+13. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
+14. **Training dari vektor, bukan folder foto**; yang dihasilkan head classifier, bukan CNN baru.
+
+## Mode aplikasi
+
+| Perintah | Mode |
+|---|---|
+| `./sawangfr` atau `./sawangfr serve` | App (HTTP) |
+| `./bin/trainer` | Worker fine-tune (cgo, tidak ikut image app) |
+| `./sawangfr vector <img>` / `learn <dir>` / `test <dir>` | Test (CLI) |
+| `IS_DOCKER=true` atau build flag `dockerBuild` + argumen CLI | Ditolak (exit 1) |
+
+- Dockerfile: `ENV IS_DOCKER=true` + `-ldflags "-X main.dockerBuild=true"`, entrypoint tanpa argumen, healthcheck `sawangfr healthcheck`. Guard aktif kalau salah satu true (env bisa ditimpa `docker run -e IS_DOCKER=false`).
+- `docker-compose.yml` memakai volume `./storage:/app/storage`.
+- Test mode memakai pipeline pure Go yang sama dengan app; jangan bikin jalur kedua.
+
+## Arsitektur (SOLID)
+
+- `cmd/sawangfr` = composition root; satu-satunya tempat konstruksi implementasi.
+- `internal/domain` = entity + port (interface). Tidak mengimpor package lain di `internal/`.
+- `internal/usecase` = orkestrasi; hanya bergantung pada port.
+- `internal/api`, `internal/dashboard` = adapter HTTP tipis (parse, validasi bentuk, panggil use-case).
+- `internal/store`, `internal/face/*`, `internal/auth`, `internal/media`, `internal/config` = adapter.
+- Dilarang: handler memanggil `store` langsung, use-case memanggil `net/http`, adapter mengimpor handler.
+
+## Perintah
+
+```
+make build        # CGO_ENABLED=1 go build -o bin/sawangfr ./cmd/sawangfr
+make dev          # air (foreground; jangan jalankan backend di background)
+make lint         # golangci-lint run ./... (pakai .golangci.yml yang ada)
+make check        # make lint + make test
+make test         # golangci-lint + gofmt + vet + go test
+make trigger      # sentuh file pemicu agar air restart backend
+make web          # deno install && deno task build -> web/dist (di-embed)
+make e2e          # Playwright (reset storage, port 5050)
+make swagger      # swag init -> docs/ (/swagger/)
+make verify       # make test && make e2e
+.agents/scripts/archive_plan.sh   # arsip PLAN yang sudah 100% ke WALKTHROUGHS
+docker compose up --build   # app di :5000, volume ./storage
+./learn.sh        # rebuild storage/ dari dataset/ (mode test)
+./test.sh         # regresi uji/ (target 9/9)
+```
+
+## Testing
+
+- Perubahan logika (branch, loop, parser, threshold, auth, settings) wajib punya test kecil.
+- Urutan wajib: unit backend → unit frontend (Vitest) → E2E. E2E merah = perbaiki, ulangi sampai hijau.
+- E2E Playwright mereset `./storage` dan memakai port 5050; jangan arahkan ke volume produksi.
+- Swagger punya switch di tabel `settings` (`swagger_enabled`, default nyala); jangan hardcode mati/nyala.
+- Handler diuji dengan `httptest`: 401 tanpa key, 409 nama duplikat, 422 wajah ≠ 1, MATCH/UNKNOWN, JWT kedaluwarsa.
+- Regresi wajib: `learn.sh` + `test.sh` → minimal hasil terakhir (9/9) atau penurunan dilaporkan + dianalisis.
+- Jangan pakai `time.Sleep` untuk menunggu; jangan menambah test yang bergantung pada jaringan.
+
+## UI
+
+- Wajib baca `DESIGN.md` + `.agents/skills/anti-ai-slop-design/SKILL.md` sebelum menulis template/CSS.
+- Token warna/radius/blur dari `DESIGN.md`; jangan hardcode warna baru tanpa alasan.
+- Tidak ada emoji sebagai ikon, tidak ada gradient text, tidak ada hero/marketing copy di dashboard internal.
+- Semua angka di chart/tabel berasal dari query, bukan placeholder.
+- Aksesibilitas: label nyata, `:focus-visible`, kontras ≥ 4.5:1, target ≥ 40px.
+- Sebelum selesai: screenshot 1280px & 390px, cek Network (tidak ada request eksternal).
+
+## Swagger
+
+- Setiap endpoint `/v1` dianotasi swaggo: ringkasan, konsumsi multipart, respons 200/401/403/409/422.
+- Security `apiKey` header `X-API-Key`; jangan mendokumentasikan endpoint dashboard di swagger.
+
+## Definition of done
+
+- [ ] `make build` sukses (`CGO_ENABLED=1`, dlib tersedia)
+- [ ] `make test` hijau (golangci-lint + gofmt/vet + unit/integration backend + unit frontend)
+- [ ] `./test.sh` memenuhi target regresi
+- [ ] `make e2e` hijau dari `storage/` kosong (Playwright, port 5050)
+- [ ] `make swagger` jalan dan `/swagger/index.html` terbuka (switch di Setting berfungsi)
+- [ ] Setting tersimpan di tabel `settings`, bukan `.env`
+- [ ] UI sesuai `DESIGN.md`, tanpa pelanggaran daftar anti-slop
+- [ ] Loop Engineering: checklist `PLAN.md` + `DESIGN.md` 100%, tanpa deviasi
+- [ ] PLAN yang sudah selesai diarsipkan via `archive_plan.sh` (`WALKTHROUGHS.md` tidak diedit manual)
+- [ ] Tidak ada secret/data baru yang ter-commit (`storage/` tidak ikut)

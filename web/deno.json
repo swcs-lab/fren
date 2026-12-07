@@ -1,0 +1,9 @@
+{
+  "tasks": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "test:unit": "node node_modules/vitest/vitest.mjs run",
+    "e2e": "node node_modules/@playwright/test/cli.js test --config ../e2e/playwright.config.ts"
+  },
+  "nodeModulesDir": "auto"
+}

@@ -1,0 +1,19 @@
+{{define "content"}}
+{{template "pageheader" .}}
+<section class="card">
+  <form method="post" action="/playground" enctype="multipart/form-data" class="row">
+    <input type="file" name="image" accept="image/png,image/jpeg" required>
+    <button class="primary">Run test</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+</section>
+{{if .Result}}
+<section class="card">
+  <h2>Result</h2>
+  <p>{{.Result.Status}} · distance {{printf "%.3f" .Result.Distance}} · faces {{.Result.Count}}</p>
+  {{if .Result.Match}}<p>Match: <b>{{.Result.Match}}</b></p>{{end}}
+  {{if .Result.PhotoURL}}<img class="avatar" src="{{.Result.PhotoURL}}" alt="reference photo">{{end}}
+  {{template "datatable" .Result.DT}}
+</section>
+{{end}}
+{{end}}

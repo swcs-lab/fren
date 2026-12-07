@@ -1,0 +1,23 @@
+{
+  "name": "sawangfr-web",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "chart.js": "^4.4.7",
+    "htmx.org": "^2.0.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8",
+    "tailwindcss": "^4.0.0",
+    "@tailwindcss/vite": "^4.0.0"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "test:unit": "node node_modules/vitest/vitest.mjs run",
+    "e2e": "node node_modules/@playwright/test/cli.js test --config ../e2e/playwright.config.ts",
+    "vendor": "cp node_modules/htmx.org/dist/htmx.min.js public/htmx.min.js"
+  }
+}

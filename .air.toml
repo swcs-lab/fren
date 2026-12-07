@@ -1,0 +1,47 @@
+root = "."
+tmp_dir = "tmp"
+
+[build]
+pre_cmd = ["bash .agents/scripts/cleanup_air_port.sh"]
+cmd = "bash .agents/scripts/build_server.sh"
+post_cmd = ["bash .agents/scripts/cleanup_air_port.sh"]
+entrypoint = ["./tmp/main"]
+include_ext = ["go", "html", "css", "js", "json", "env"]
+exclude_dir = [
+    ".git",
+    ".agents",
+    ".vscode",
+    "bin",
+    "node_modules",
+    "web",
+    "e2e",
+    "dataset",
+    "uji",
+    "storage",
+    "tmp",
+    "playwright-report",
+    "test-results",
+    "blob-report",
+    "docs",
+    "erd.*",
+]
+exclude_regex = ["_test\\.go"]
+exclude_unchanged = true
+delay = 1000
+stop_on_error = false
+send_interrupt = true
+kill_delay = "1500ms"
+rerun = true
+rerun_delay = 500
+
+[color]
+main = "magenta"
+watcher = "cyan"
+build = "yellow"
+runner = "green"
+
+[log]
+time = true
+
+[misc]
+clean_on_exit = true

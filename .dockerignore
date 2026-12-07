@@ -1,0 +1,30 @@
+# yang tidak perlu masuk build context
+.git
+.gitignore
+.agents
+storage
+bin
+/tmp
+node_modules
+web/src
+web/public
+web/node_modules
+web/deno.json
+web/vite.config.ts
+web/package.json
+e2e
+dataset
+uji
+*.md
+playwright-report
+test-results
+blob-report
+.DS_Store
+
+# jangan bocor ke image
+.env
+.env.*
+
+# wajib ikut: models/ (go:embed), internal/dashboard/dist/ (di-commit), docs/ (swaggo)
+
+artifacts

@@ -1,0 +1,1030 @@
+# WALKTHROUGHS
+
+Arsip append-only dari PLAN.md yang sudah dieksekusi.
+DILARANG diedit manual atau oleh AI. Hanya `.agents/scripts/archive_plan.sh` yang menulis file ini.
+
+---
+
+## 2026-12-07T07:27:41Z — PLAN — sawang-face-recognition
+
+# PLAN — sawang-face-recognition
+
+Dokumen kerja. Status: **draft**, semua bagian boleh diubah.
+Dokumen terkait: [`DESIGN.md`](DESIGN.md) (sistem visual), [`AGENTS.md`](AGENTS.md) (aturan kerja & anti AI-slop).
+
+## 1. Kondisi saat ini (verified)
+
+| Hal | Isi |
+|---|---|
+| Model | `go-face` (dlib): resnet v1 128-D + shape predictor 5 + mmod detector — cgo (diizinkan), opsi pure Go di §12 |
+| Vector | 128 float32, Euclidean; belum dinormalisasi |
+| DB | SQLite via `github.com/viant/sqlite-vec` v0.3.1 (pure Go, `modernc.org/sqlite`) |
+| Dataset | `dataset/` 30 foto, 10 per orang (raffi-ahmad, maudy-ayunda, nagita-slavina) |
+| Uji | `uji/` 9 foto → 9/9 benar (baseline yang harus dijaga) |
+| Jarak | intra ≤ 0.325, inter ≥ 0.506 (margin min 0.195) — dari model dlib |
+| Entry point | `main.go` (CLI), `store.go`, `learn.sh`, `test.sh` |
+| Belum ada | HTTP API, auth, dashboard, swagger, mode switch, arsitektur berlapis |
+| **cgo** | `go-face` butuh dlib + openblas + libjpeg (cgo). **Diizinkan**; pure Go tetap diutamakan untuk kode aplikasi |
+
+CLI yang ada (harus tetap jalan setelah refactor):
+```
+go run . <image>        # cetak vector JSON
+go run . learn <dir>    # rebuild DB dari <dir>
+go run . test <dir>     # cocokkan semua file di <dir> ke DB
+```
+
+## 2. Tujuan
+
+1. **Satu binary Go** untuk app + test mode; kode aplikasi pure Go, cgo hanya untuk dependency yang belum tergantikan (dlib).
+2. **API** enroll/identify + **dashboard** (Tailwind, Chart.js — semua di-`go:embed`).
+3. **Dokumentasi developer** via swaggo (`/swagger/index.html`).
+4. Gaya visual **glassmorphism** yang konsisten (`DESIGN.md`) dan bebas pola "AI slop" (`AGENTS.md`).
+5. Arsitektur **SOLID** dengan port/adapter, mudah menukar implementasi face pipeline.
+6. **Model registry & versioning** (menu Training): buat versi model baru dari model aktif, aktivasi, dan pilih model yang dipakai.
+7. **Frontend Vite** (Tailwind/Chart.js dari `package.json` via Deno) → `dist/` di-`go:embed`.
+8. **E2E Playwright** dari login sampai semua menu, mulai dari database kosong.
+9. **Loop Engineering**: pekerjaan selesai hanya kalau 100% sesuai `PLAN.md` + `DESIGN.md`.
+
+Non-goal (sekitar dulu): multi-tenant, liveness/anti-spoof, deteksi banyak wajah per request, mobile SDK.
+
+## 3. Mode aplikasi
+
+| Cara jalan | Mode | Perilaku |
+|---|---|---|
+| `./sawangfr` tanpa argumen | **App** | serve HTTP (API + dashboard + swagger) |
+| `./sawangfr serve` | **App** | sama, eksplisit |
+| `./sawangfr vector <img>` | **Test** | cetak vector JSON |
+| `./sawangfr learn <dir>` | **Test** | rebuild DB dari folder |
+| `./sawangfr test <dir>` | **Test** | cocokkan folder ke DB, cetak PASS/FAIL |
+| `IS_DOCKER=true` **atau** build flag `dockerBuild` + argumen test | **Ditolak** | exit 1: `test mode disabled in container` |
+
+```mermaid
+flowchart TD
+  A["./sawangfr"] --> B{"ada argumen?"}
+  B -->|tidak| APP["App mode: serve"]
+  B -->|"vector / learn / test"| C{"docker? (env ATAU build flag)"}
+  C -->|tidak| TST["Test mode: CLI"]
+  C -->|ya| ERR["exit 1: test mode disabled in container"]
+  B -->|serve| APP
+```
+
+- Dockerfile: `ENV IS_DOCKER=true` **dan** `-ldflags "-X main.dockerBuild=true"`; `ENTRYPOINT ["/app/sawangfr"]` (tanpa argumen → app mode).
+- Test mode ditolak kalau **salah satu** kondisi true. Env saja tidak cukup karena bisa ditimpa `docker run -e IS_DOCKER=false`.
+- Guard dicek di `cmd/sawangfr/main.go` sebelum memanggil use-case test.
+- Test mode **tetap memakai pipeline yang sama** dengan app, bukan implementasi terpisah.
+
+## 4. Arsitektur runtime
+
+```mermaid
+flowchart LR
+  subgraph Client
+    B[Browser<br/>Chart.js]
+    SW[Swagger UI]
+    CLI[CLI test mode]
+  end
+
+  subgraph Server["sawangfr (Go; cgo hanya dlib)"]
+    MUX[ServeMux + middleware]
+    API["/api/v1<br/>X-API-Key"]
+    DASH["Dashboard<br/>JWT cookie"]
+    UC[use-case: enroll / identify / learn / retrain]
+    subgraph face["internal/face (adapter)"]
+      DET[Detector]
+      EMB[Embedder]
+    end
+    MR[model registry]
+    ST[store SQLite]
+  end
+
+  FS[(storage/<br/>database/ + photos/ + models/)]
+  MOD[["models/ (baseline)<br/>go:embed"]]
+  EMBED[[go:embed<br/>dist/ hasil vite]]
+
+  B --> MUX
+  SW --> MUX
+  CLI --> UC
+  MUX --> API --> UC
+  MUX --> DASH --> UC
+  DASH --> EMBED
+  UC --> DET
+  UC --> EMB
+  UC --> MR
+  UC --> ST --> FS
+  MR --> FS
+  DET --> MOD
+  EMB --> MOD
+```
+
+## 5. Lapisan kode & SOLID
+
+```mermaid
+flowchart TB
+  M[cmd/sawangfr<br/>composition root]
+  H[internal/api<br/>handler tipis]
+  D[internal/api<br/>UI handlers + view model]
+  U[internal/usecase<br/>enroll, identify, learn]
+  P["internal/domain<br/>entity + port (interface)"]
+  A1[internal/face/detect<br/>pigo]
+  A2[internal/face/embed<br/>ONNX pure Go]
+  A3[internal/store<br/>SQLite]
+  A4[internal/auth<br/>API key + JWT]
+  A5[internal/media<br/>file foto]
+  A6[internal/config<br/>env bootstrap]
+
+  M --> H
+  M --> D
+  M --> A1
+  M --> A2
+  M --> A3
+  M --> A4
+  M --> A5
+  M --> A6
+  H --> U
+  D --> U
+  U --> P
+  A1 -.->|implement| P
+  A2 -.->|implement| P
+  A3 -.->|implement| P
+  A4 -.->|implement| P
+  A5 -.->|implement| P
+```
+
+```
+cmd/sawangfr/main.go       # mode switch + wiring (satu-satunya tempat "new")
+internal/domain/           # Person, Vector, APIKey, IdentifyLog + port interface
+internal/usecase/          # EnrollPerson, IdentifyFace, LearnFolder, ...
+internal/face/             # Detector & Embedder interface
+internal/face/dlib/        # adapter go-face (cgo) — default sekarang
+internal/face/detect/      # kandidat pure Go (pigo), opsional
+internal/face/embed/       # kandidat pure Go (ONNX interpreter), opsional
+internal/store/            # SQLite: persons, vectors, models, api_keys, identify_log
+internal/model/            # registry versi model + aktivasi
+internal/auth/             # API key validator, JWT issuer/verifier
+internal/media/            # simpan/hapus foto referensi
+internal/config/           # env bootstrap + settings (default kode, override DB)
+internal/api/              # handlers /api/v1 + dashboard UI + view model
+internal/api/dist/         # hasil `deno task build` (vite) — di-commit, go:embed
+web/                       # sumber frontend: vite.config.ts, src/, public/templates/
+e2e/                       # Playwright: config, global setup, specs, fixtures
+internal/train/            # training head (pure Go) + progress
+internal/devtrigger/       # file pemicu rebuild air (komentar saja)
+docs/                      # hasil swaggo
+storage/                   # runtime volume (gitignored): database/, photos/, models/
+THIRD_PARTY.md             # lisensi model & frontend
+.env.example               # contoh env (satu-satunya file env yang di-commit)
+.tool-versions             # pin Go/Node/Deno/golangci-lint
+models/                    # baseline model + embed.go (package models, //go:embed *.dat) = v0
+.gitignore .dockerignore Dockerfile docker-compose.yml
+```
+
+Pemetaan SOLID:
+
+| Prinsip | Wujud |
+|---|---|
+| **S** | Handler hanya HTTP; use-case hanya orkestrasi; store hanya persistensi; detector & embedder terpisah |
+| **O** | Tambah embedder baru (mis. model lain) tanpa mengubah handler/use-case |
+| **L** | Semua implementasi `Embedder`/`Detector` bisa saling tukar; kontrak yang sama untuk CLI dan API |
+| **I** | Interface kecil: `Detector`, `Embedder`, `PersonReader`, `PersonWriter`, `VectorIndex`, `ModelRegistry`, `APIKeyStore`, `TokenIssuer`, `PhotoStore`, `Config` |
+| **D** | Use-case bergantung pada interface di `internal/domain`; implementasi di-wire dari `cmd` |
+
+Aturan: tidak ada import dari `internal/api` ke `internal/store` langsung; semua lewat use-case + port. Detector tidak tahu soal DB/HTTP.
+
+## 6. Keputusan
+
+| Topik | Keputusan |
+|---|---|
+| **Security first** | kalau ada konflik antara kemudahan dan keamanan, pilih yang aman (default aman, opt-in untuk longgar) |
+| **Pure Go** | diutamakan untuk kode sendiri. `CGO_ENABLED=1` diperbolehkan **hanya** untuk adapter dlib (`go-face`); jangan menambah cgo baru. Migrasi ke pure Go bersifat opsional (§12) |
+| HTTP | stdlib `net/http` + `http.ServeMux` (Go 1.22 pattern), tanpa framework; listen `:5000` (env `PORT`) |
+| Auth API | API key header `X-API-Key`, hash SHA-256 di tabel `api_keys` |
+| Auth dashboard | password dari tabel `settings` (`dashboard_password_hash`, bcrypt); default kode `12345678` → **JWT HS256**, expired **24 jam** |
+| JWT | cookie `dash_token` (`HttpOnly`, `SameSite=Lax`, `Max-Age=86400`), claim `sub/iat/exp/pv`; secret = env `JWT_SECRET`, kalau kosong pakai **default hardcode khusus development**; `pv = HMAC-SHA256(secret, hash)[:8]` |
+| Frontend | **Vite** (dikelola **Deno**): `chart.js`, `tailwind` dari `package.json`, build ke `dist/` lalu di-`go:embed`; tanpa CDN |
+| Chart | **Chart.js** dari npm (dibundel Vite), data dikirim server sebagai JSON, tema mengikuti `DESIGN.md` |
+| Visual | **glassmorphism**, token & komponen di `DESIGN.md`; tanpa pola "AI slop" (lihat `AGENTS.md` + skill) |
+| Konfigurasi | dua lapis: **tabel `settings`** (key/value) untuk konfigurasi runtime, dan **env** (dibaca via dotenv) untuk bootstrap. Tabel kosong = default kode; key yang ada menimpa default |
+| Env file | dotenv membaca `.env` **kalau ada** (tidak di-commit). Hanya `.env.example` yang di-commit. Precedence: **env proses > `.env` > default kode** |
+| Bootstrap | path state **fix**: `./storage` relatif cwd (tidak bisa diubah env). Env proses: `PORT`, `IS_DOCKER`, `JWT_SECRET`, `API_KEY`, `APP_ENV`, `MAX_CONCURRENT_IDENTIFY` (tabel di bawah) |
+| Swagger | switch di menu Setting (`settings.swagger_enabled`, default **true**). Mati → `/swagger/*` balas 404 |
+| CORS | menu **Origins** + env `CORS_ORIGINS` (dipisah koma, boleh lebih dari satu). Same-origin selalu boleh |
+| Pagination | **semua endpoint list wajib pagination** (`page`, `per_page`, maks 100; default `settings.page_size`) |
+| Rate limit | login & identify dibatasi per IP; angkanya di `settings` dan bisa diedit dari menu Setting |
+| Request ID | middleware `X-Request-ID`: pakai dari klien kalau ada, kalau tidak generate; masuk log + response error |
+| Health | `/api/v1/health` **tidak menyentuh DB** (liveness murni) |
+| Tool versions | dipin di `.tool-versions` (Go, Node, Deno, golangci-lint); `air` via `go install` versi tetap |
+| Password | disimpan **bcrypt hash** di `settings.dashboard_password_hash`; `pv` JWT = `HMAC-SHA256(JWT_SECRET, hash)[:8]` |
+| State | semua yang persist di **`./storage`** (fix, relatif cwd): `database/face.db`, `photos/`, `models/` → satu docker volume |
+| Ambang | default **0.45** di kode, override `settings.match_threshold`; **kalibrasi ulang** setelah migrasi model pure Go |
+| Prefix API | semua endpoint developer di **`/api/v1/*`**; collection plural (`/persons`, `/models`), item singular (`/person/{id}`, `/model/{id}`); health di `/api/v1/health` (+ alias `/api/v1/healthz`) |
+| Model awal | `models/*.dat` di repo **di-`go:embed`** sebagai `v0` (read-only, selalu tersedia walau storage kosong). File-nya tidak disalin ke storage |
+| Model baru | `vN` disimpan di `storage/models/<version>/`; `models.path` menunjuk ke situ. Retrain = copy model aktif ke versi baru, `v0` tidak pernah ditimpa |
+| **Vektor immutable** | model **tidak pernah** menulis, mengubah, menghapus, atau memfilter vektor. Training hanya **membaca** vektor. Ini invariant, bukan sekadar preferensi |
+| Soft delete | tabel `models` pakai `deleted_at`: hapus = file artefak di storage dihapus, baris tetap; vektor tidak tersentuh. `base_model_id` nullable |
+| Training | `POST /api/v1/train` langsung balas **200** `{model_id, version, status, progress}`; training jalan di background, klien **polling** `GET /api/v1/model/{id}` (progress 0–100) |
+| Model dasar | training **selalu dari `dlib_face_recognition_resnet_model_v1.dat`** yang di-embed (v0). Model sebelumnya tidak dipakai sebagai base |
+| Dataset training | **vektor yang sudah ada di DB** (snapshot `person_id + embedding`), bukan folder foto |
+| Artefak | `vN` = head classifier di `storage/models/<version>/head.json` (+ checksum); embedding base tidak berubah |
+| SQLite | DSN: `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`; satu koneksi tulis |
+| Shutdown | SIGINT/SIGTERM → `http.Server.Shutdown` (10 dtk) lalu tutup DB; tidak ada server background |
+| Cache settings | cache in-memory per key; saat Settings disimpan, **invalidasi hanya key itu** (bukan seluruh cache) |
+| Aktivasi | `POST /api/v1/model/{id}/activate`; hanya mengganti head yang dipakai saat identify. Vektor tidak berubah, tidak ada reindex |
+| Identify multi | `POST /api/v1/identify/faces`: semua wajah + `box` piksel; single identify tetap menolak >1 wajah |
+| Build frontend | `deno install` lalu `deno task build` → `internal/api/dist/` (di-commit, di-embed). Editing UI = edit `web/`, bukan `dist/` |
+| Test order | (1) unit backend Go, (2) unit frontend Vitest, (3) E2E Playwright. E2E merah → fix dan ulangi sampai hijau |
+| E2E | **Playwright**; global setup **menghapus seluruh `storage/`** lalu boot server bersih (DB, foto, model vN hilang; `v0` embed tetap ada). Runner lewat Node (`deno task e2e`) |
+| Docker | build `golang:1.27-bookworm` + `libdlib/libopenblas/libjpeg` (cgo); runtime `debian:bookworm-slim` + shared libs; volume `./storage:/app/storage`; healthcheck lewat `sawangfr healthcheck` |
+| Dev runner | **air** (foreground, **jangan** jalankan backend di background). `.air.toml` sudah disesuaikan; restart paksa via `make trigger` (`.agents/scripts/touch_trigger.sh`) |
+| Lint | **golangci-lint v2** dengan `.golangci.yml` yang sudah ada — **jangan diubah**. Wajib hijau di `make test`/`make check` |
+| Loop Engineering | Implement → cek `PLAN.md` + `DESIGN.md` → kalau belum 100% identik, perbaiki dan ulangi (lihat §15) |
+| Struktur | `cmd/` + `internal/` sesuai §5 |
+
+```
+storage/                      # satu-satunya folder persist (volume)
+  database/face.db            # SQLite
+  photos/<person-id>.<ext>    # foto referensi
+  models/<version>/model.dat  # model vN (v0 tidak di sini, di-embed)
+```
+
+Path state **tidak** bisa dikonfigurasi: selalu `./storage` di working directory proses.
+
+Environment variables yang dibaca backend:
+
+| Env | Default | Keterangan |
+|---|---|---|
+| `PORT` | `5000` | port HTTP (`:PORT`); dashboard, API, swagger satu port |
+| `IS_DOCKER` | `false` | `true` di image Docker; mematikan test mode (digabung build flag `dockerBuild`) |
+| `JWT_SECRET` | hardcode dev | kalau diisi, dipakai; kalau kosong pakai konstanta dev (production **wajib** env) |
+| `API_KEY` | kosong | opsional; bootstrap key pertama kalau tabel `api_keys` kosong |
+| `APP_ENV` | `development` | `production` → tolak password default, cookie `Secure` |
+| `MAX_CONCURRENT_IDENTIFY` | `GOMAXPROCS` | batas request identify paralel |
+| `CORS_ORIGINS` | kosong | daftar origin dipisah koma (bootstrap menu Origins) |
+| `TRUSTED_PROXIES` | kosong | CIDR/IP proxy tepercaya; kosong = `X-Forwarded-*` diabaikan |
+
+Bukan env: `dockerBuild` = `-ldflags` build; `E2E` hanya dibaca tooling Playwright, bukan backend.
+
+`.env` dibaca lewat `github.com/joho/godotenv` (kalau file ada). Precedence: **env proses > `.env` > default kode**. Commit hanya `.env.example`; `.env` ada di `.gitignore`.
+
+Kunci `settings` yang dikenal (semua opsional, default dari kode):
+
+| Key | Default | Dipakai untuk |
+|---|---|---|
+| `swagger_enabled` | `true` | switch Swagger di menu Setting |
+| `dashboard_password_hash` | (kosong → `12345678`) | bcrypt hash password dashboard |
+| `match_threshold` | `0.45` | ambang MATCH/UNKNOWN |
+| `page_size` | `20` | pagination datatable (endpoint list) |
+| `allowed_origins` | kosong | daftar origin CORS (menu Origins); env `CORS_ORIGINS` jadi nilai awal |
+| `login_rate_limit_per_min` | `5` | percobaan login per IP per menit |
+| `identify_rate_limit_per_min` | `30` | request identify per IP per menit |
+
+Dependency:
+
+| Modul | Untuk | Status |
+|---|---|---|
+| `github.com/golang-jwt/jwt/v5` | JWT dashboard | baru |
+| `github.com/swaggo/swag`, `http-swagger/v2` | swagger | baru |
+| `github.com/viant/sqlite-vec`, `modernc.org/sqlite` | DB + `vec_l2` | ada |
+| `github.com/google/uuid` | UUIDv7 | ada |
+| `golang.org/x/crypto` | bcrypt hash password | baru |
+| `github.com/joho/godotenv` | baca `.env` (opsional) | baru |
+| pure-Go detector/embedder | pengganti dlib | **spike P0** |
+| `github.com/Kagami/go-face` | legacy | **dihapus** |
+
+Tailwind/Vite/Deno hanya alat build (dev); output `dist/` di-commit + di-embed. Runtime tetap satu binary Go.
+
+## 7. Data model
+
+```mermaid
+erDiagram
+  PERSONS ||--o{ VECTORS : owns
+  PERSONS ||--o{ IDENTIFY_LOG : "matched as"
+
+  PERSONS {
+    text id PK
+    text name UK
+    text photo
+    datetime created_at
+  }
+  VECTORS {
+    text id PK
+    text person_id FK
+    blob embedding
+    datetime created_at
+  }
+  MODELS {
+    text id PK
+    text version UK
+    text name
+    text base_model_id FK
+    text path
+    integer dim
+    real accuracy
+    text status
+    integer progress
+    text checksum
+    integer active
+    datetime created_at
+    datetime deleted_at
+  }
+  API_KEYS {
+    text id PK
+    text name
+    text prefix
+    text hash
+    datetime created_at
+    datetime last_used_at
+    datetime revoked_at
+  }
+  IDENTIFY_LOG {
+    integer id PK
+    text person_id FK
+    text model_id FK
+    real distance
+    text status
+    text source
+    text request_id
+    datetime created_at
+  }
+  SETTINGS {
+    text key PK
+    text value
+    datetime updated_at
+  }
+```
+
+```sql
+CREATE TABLE persons (
+  id         TEXT PRIMARY KEY,     -- UUIDv7
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  photo      TEXT,                 -- path relatif di storage/photos
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE models (
+  id            TEXT PRIMARY KEY,      -- UUIDv7
+  version       TEXT NOT NULL UNIQUE,  -- v0, v1, ...
+  name          TEXT NOT NULL,
+  base_model_id TEXT REFERENCES models(id),   -- selalu v0 (dlib .dat embedded); NULL utk v0
+  path          TEXT NOT NULL,         -- storage/models/<version>/head.json ; v0 = '@embed'
+  dim           INTEGER NOT NULL,      -- dimensi embedding base (128)
+  accuracy      REAL,                  -- akurasi validasi head saat training
+  status        TEXT NOT NULL DEFAULT 'ready',  -- ready | training | failed
+  progress      INTEGER NOT NULL DEFAULT 0,     -- 0..100 untuk polling
+  checksum      TEXT,                  -- sha256 head.json
+  active        INTEGER NOT NULL DEFAULT 0,
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at    DATETIME                       -- soft delete: file dihapus, baris tetap
+);
+CREATE UNIQUE INDEX models_one_active ON models(active) WHERE active = 1;
+
+CREATE TABLE vectors (
+  id         TEXT PRIMARY KEY,     -- UUIDv7
+  person_id  TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+  embedding  BLOB NOT NULL,        -- float32 little-endian, 128-D dari base model
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX vectors_person_id ON vectors(person_id);
+
+CREATE TABLE api_keys (
+  id           TEXT PRIMARY KEY,   -- UUIDv7
+  name         TEXT NOT NULL,
+  prefix       TEXT NOT NULL,
+  hash         TEXT NOT NULL,      -- sha256 hex
+  created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+  last_used_at DATETIME,
+  revoked_at   DATETIME
+);
+
+CREATE TABLE identify_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id  TEXT REFERENCES persons(id) ON DELETE SET NULL,
+  model_id   TEXT REFERENCES models(id) ON DELETE SET NULL,
+  distance   REAL NOT NULL,
+  status     TEXT NOT NULL,        -- MATCH | UNKNOWN
+  source     TEXT NOT NULL,        -- api | playground
+  request_id TEXT,                 -- korelasi dengan log/response
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX identify_log_created_at ON identify_log(created_at);
+
+CREATE TABLE settings (
+  key        TEXT PRIMARY KEY,     -- swagger_enabled, dashboard_password_hash, match_threshold, ...
+  value      TEXT NOT NULL,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+- Tabel `settings` kosong saat DB baru; semua nilai jatuh ke default kode. Key yang ada menimpa default. Env dibaca dari `.env` (opsional) lalu env proses; dotenv **tidak** menimpa env proses yang sudah ada.
+- `models.base_model_id` **nullable** (`NULL` untuk `v0`). Soft delete: `deleted_at` diisi + file di `storage/models/<version>/` dihapus; baris tetap untuk audit, tidak bisa diaktifkan/dipakai retrain.
+- Versi skema disimpan di `PRAGMA user_version`; app menjalankan migrasi saat start (bukan hanya `learn.sh`), karena `storage/` persist di volume.
+- `v0` tidak punya file di storage: model dibaca dari `go:embed models/`. Versi lain dibaca dari `storage/models/<version>/`.
+- Vektor adalah data tetap: training membaca snapshot, tidak menulis/menghapus. `learn.sh` (test mode) menghapus isi `storage/` lalu membuat ulang.
+
+## 8. Alur
+
+### 8.1 Enroll
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant A as API
+  participant U as usecase
+  participant D as SQLite
+  participant M as storage/photos
+
+  C->>A: POST /api/v1/persons (X-API-Key, name, image[])
+  A->>U: EnrollPerson(name, images)
+  U->>D: SELECT id FROM persons WHERE name = ?
+  alt nama sudah ada
+    A-->>C: 409 Conflict
+  end
+  loop setiap image
+    U->>U: decode, deteksi (wajib tepat 1 wajah), embed
+    U->>D: INSERT INTO vectors
+  end
+  U->>M: simpan image pertama
+  U->>D: INSERT INTO persons (photo)
+  A-->>C: 201 {id, name, vectors, photo}
+```
+
+### 8.2 Identify
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant A as API
+  participant U as usecase
+  participant D as SQLite
+
+  C->>A: POST /api/v1/identify (X-API-Key, image)
+  A->>D: cek api_keys.hash, update last_used_at
+  A->>U: IdentifyFace(image)
+  U->>U: deteksi (1 wajah) + embed
+  U->>D: SELECT p.name, vec_l2(v.embedding, ?) AS d ORDER BY d LIMIT 1
+  U->>D: INSERT identify_log (source='api', model_id=aktif, request_id)
+  A-->>C: {match, person_id, distance, status}
+```
+
+### 8.3 MATCH / UNKNOWN
+
+```mermaid
+flowchart TD
+  A[Embedding] --> B[SELECT jarak terkecil]
+  B --> C{"distance <= match_threshold?"}
+  C -->|ya| D["MATCH: nama + jarak"]
+  C -->|tidak| E["UNKNOWN: kandidat terdekat + jarak"]
+```
+
+### 8.4 Login dashboard (JWT)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant W as Dashboard
+  participant S as settings
+
+  B->>W: POST /login (password)
+  W->>S: dashboard_password_hash (kosong = default 12345678)
+  W->>W: bcrypt compare
+  alt cocok
+    W-->>B: Set-Cookie dash_token (JWT HS256, exp 24 jam)
+    B->>W: GET /dashboard (cookie)
+    W->>W: verifikasi signature + exp + klaim pv
+    W-->>B: HTML
+  else salah
+    W-->>B: 401 + pesan error di form
+  end
+```
+
+### 8.5 Ganti password (menu Setting)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant W as Dashboard
+  participant S as settings
+
+  B->>W: POST /setting/password (current, new, confirm)
+  W->>S: baca dashboard_password_hash (atau default)
+  W->>W: bcrypt compare + validasi (>= 8 karakter)
+  W->>S: UPSERT dashboard_password_hash = bcrypt(new)
+  W->>W: update klaim pv
+  W-->>B: 200 + flash "password disimpan"
+  Note over B,W: token lama langsung tidak valid (pv berubah)
+```
+
+### 8.6 Navigasi dashboard
+
+```mermaid
+flowchart LR
+  L["login"] --> DB["dashboard"]
+  DB --> DS["dataset"]
+  DS --> DD["dataset/:id"]
+  DB --> TR["training"]
+  DB --> PG["playground"]
+  DB --> AK["api-keys"]
+  DB --> OR["origins"]
+  DB --> ST["setting"]
+```
+
+### 8.7 Mulai training (menu Training)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant W as Dashboard Training
+  participant U as usecase
+  participant D as SQLite
+  participant T as trainer head pure Go
+  participant F as storage/models
+
+  W->>U: POST /training/train
+  U->>D: tolak kalau masih ada model status=training
+  U->>D: snapshot vektor (person_id, embedding) — baca saja
+  U->>D: INSERT models (vN, base=v0, status=training, progress=0)
+  U-->>W: 200 {model_id, version, status, progress} (langsung, tanpa tunggu)
+  U->>T: train(snapshot) di background
+  loop setiap epoch
+    T->>D: UPDATE models SET progress=%
+  end
+  T->>F: tulis head.json + checksum
+  T->>D: UPDATE status=ready, accuracy=..., progress=100
+  W->>U: polling GET /api/v1/model/{id}
+  U-->>W: status, progress, accuracy
+```
+
+- Vektor hanya dibaca; tidak ada INSERT/UPDATE/DELETE pada tabel `vectors`.
+- Kalau server restart saat status `training`, saat boot status diubah `failed` (tidak resume).
+
+### 8.8 Aktivasi / pilih model
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant W as Dashboard Training
+  participant U as usecase
+  participant D as SQLite
+
+  W->>U: POST /training/model/{id}/activate
+  U->>D: model harus status=ready, checksum valid, bukan deleted
+  U->>D: semua active=0, lalu id ini active=1
+  U-->>W: 200 + model aktif baru
+  Note over U,D: vektor tidak disentuh, identify memakai base + head aktif
+```
+
+### 8.9 Switch Swagger (menu Setting)
+
+```mermaid
+flowchart TD
+  A["POST /setting/swagger (enabled)"] --> B["UPSERT settings.swagger_enabled"]
+  B --> C{"enabled?"}
+  C -->|"true"| D["/swagger/* dilayani"]
+  C -->|"false"| E["/swagger/* → 404"]
+  D --> F["berlaku pada request berikutnya"]
+  E --> F
+```
+
+### 8.10 Identify banyak wajah (`/api/v1/identify/faces`)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant A as API
+  participant U as usecase
+  participant D as SQLite
+
+  C->>A: POST /api/v1/identify/faces (X-API-Key, image)
+  A->>A: rate limit + max upload/piksel
+  A->>U: IdentifyAllFaces(image)
+  U->>U: deteksi SEMUA wajah (rect + score)
+  alt wajah > 20
+    A-->>C: 422 terlalu banyak wajah
+  end
+  loop setiap wajah
+    U->>U: crop + embed (model aktif)
+    U->>D: SELECT nama, vec_l2(v.embedding, ?)
+    U->>D: INSERT identify_log (request_id sama)
+  end
+  A-->>C: 200 {width, height, faces:[{box, match, distance, status}], model_version}
+```
+
+## 9. API
+
+Semua endpoint developer di bawah **`/api/v1/*`** dan wajib `X-API-Key`. Body `multipart/form-data`. Error `{"error":"..."}`.
+
+| Method | Path | Body/Param | Respons |
+|---|---|---|---|
+| GET | `/api/v1/health` | — | `200 {"status":"ok"}` (tanpa auth) |
+| GET | `/api/v1/healthz` | — | alias dari `/api/v1/health` (untuk probe) |
+| POST | `/api/v1/persons` | `name`, `image` (boleh diulang) | `201 PersonDTO` |
+| POST | `/api/v1/identify` | `image` | `200 {match, person_id, distance, status, model_version}` — **wajib tepat 1 wajah**; 0 atau >1 → `422` |
+| POST | `/api/v1/identify/faces` | `image` | `200 {width, height, faces: [{box, match, person_id, distance, status}], model_version}` — semua wajah, array (boleh kosong) |
+| GET | `/api/v1/persons` | `?page&per_page&q` | `200 {data:[PersonDTO], page, per_page, total}` |
+| DELETE | `/api/v1/person/{id}` | — | `204` |
+| GET | `/api/v1/models` | `?page&per_page` | `200 {data:[ModelDTO], page, per_page, total}` |
+| GET | `/api/v1/model/{id}` | — | `200 ModelDTO` (`status`, `progress`, `accuracy`) — dipakai polling training |
+| POST | `/api/v1/train` | — (memakai vektor yang ada) | `200 {model_id, version, status, progress}` (langsung) |
+| POST | `/api/v1/model/{id}/activate` | — | `200 {active_version}` |
+| DELETE | `/api/v1/model/{id}` | — | `204` (soft delete: file dihapus, baris tetap) |
+
+Semua endpoint list wajib query `?page=1&per_page=20` (maks 100) dan mengembalikan `{data, page, per_page, total}`. Error selalu `{error, request_id}`.
+
+**DTO** (satu paket `internal/api/dto`, tidak ada struct DB mentah di response):
+
+| DTO | Field |
+|---|---|
+| `PersonDTO` | `id, name, vectors, photo_url, created_at` — path filesystem **tidak** diekspos; `photo_url` = `/media/{id}` |
+| `ModelDTO` | `id, version, status, progress, accuracy, active, created_at, deleted_at, base_version` |
+| `IdentifyDTO` | `match, person_id, distance, status, model_version, request_id` |
+| `FaceDTO` | `box{x,y,w,h}, match, person_id, distance, status` |
+| `PageDTO[T]` | `data, page, per_page, total` |
+| `ErrorDTO` | `error, request_id` |
+| `TrainDTO` | `model_id, version, status, progress` |
+
+```json
+{"match":"maudy-ayunda","person_id":"01a2...","distance":0.31,"status":"MATCH"}
+{"match":null,"distance":0.53,"status":"UNKNOWN"}
+```
+
+- `name` 1..64 karakter, trim, unik (case-insensitive) → `409`.
+- `POST /identify`: tiap `image` wajib tepat 1 wajah → `422` kalau 0 atau >1.
+- `POST /identify/faces`: mendeteksi **semua** wajah; maksimum 20 wajah per request (lebih → `422`); `box` = `{x, y, w, h}` piksel pada gambar asli (bukan hasil resize internal).
+- Contoh respons multi:
+```json
+{"width":1200,"height":800,"model_version":"v0","faces":[
+  {"box":{"x":120,"y":80,"w":180,"h":180},"match":"raffi-ahmad","person_id":"01a2...","distance":0.24,"status":"MATCH"},
+  {"box":{"x":700,"y":90,"w":160,"h":160},"match":null,"distance":0.61,"status":"UNKNOWN"}
+]}
+```
+- Foto pertama disimpan, sisanya hanya vektor.
+- Identify memakai jarak terkecil (belum agregasi per person).
+
+## 10. Dashboard
+
+### 10.1 Daftar menu (urutan sidebar, atas ke bawah)
+
+| # | Menu | Route | Isi halaman | Aksi |
+|---|---|---|---|---|
+| 1 | **Dashboard** | `GET /dashboard` | stat card (person, vektor, model aktif), Chart.js: vektor per person (**semua model**), MATCH vs UNKNOWN 7 hari, total identify | lihat ringkasan |
+| 2 | **Dataset** | `GET /dataset` | datatable person: nama, foto, jumlah vektor, model; pagination 20 + search | klik baris → detail |
+| 2a | *(detail)* | `GET /dataset/{id}` | profil person, foto referensi, tabel vektor (model, dimensi, 128 nilai), jarak intra | hapus person |
+| 3 | **Training** | `GET /training` | daftar versi model (v0 baseline, v1..), model aktif, metrik, status job; form retrain | retrain, aktifkan, hapus versi (soft delete) |
+| 4 | **Playground** | `GET /playground` | upload 1 gambar, hasil MATCH/UNKNOWN + foto referensi | uji |
+| 5 | **API Keys** | `GET /api-keys` | tabel key: nama, prefix, dibuat, terakhir dipakai, status; pagination | buat (`POST /api-keys`), revoke |
+| 6 | **Origins** | `GET /origins` | daftar origin CORS (env `CORS_ORIGINS` + tambahan dari UI); pagination | tambah, hapus, aktif/nonaktif |
+| 7 | **Setting** | `GET /setting` | password, switch Swagger, **threshold**, **rate limit login/identify**, info env read-only | simpan |
+
+Auth: semua route butuh JWT, kecuali `GET/POST /login`; `POST /logout` hapus cookie.
+
+### 10.2 Halaman Training (detail)
+
+- **Model aktif** ditampilkan di atas (versi, dimensi, akurasi, jumlah vektor).
+- Tabel versi: `version`, `base_version`, `accuracy`, `status` (`ready`/`training`/`failed`), `progress` (bar), `created_at`, aksi.
+- **Tombol "Train model"**: `POST /training/train` → langsung sukses, lalu UI polling `GET /api/v1/model/{id}` setiap ~1 dtk dan menampilkan progress bar 0–100%.
+- Base selalu `dlib_face_recognition_resnet_model_v1.dat` (embedded v0); tidak ada pilihan base lain.
+- Dataset training = snapshot vektor di DB; **tidak** memakai folder foto dan tidak mengubah tabel `vectors`.
+- Aktivasi manual atau opsi "aktifkan setelah selesai" (default aktif). Validasi: `status=ready`, checksum cocok, bukan `deleted`.
+- Versi `v0` = base tanpa head (arsip, read-only, tidak bisa dihapus).
+- Hapus versi (soft delete): hanya versi tidak aktif; file di `storage/models/<version>/` dihapus, baris diberi `deleted_at`. Versi terhapus tidak muncul di pemilih dan tidak bisa diaktifkan.
+
+**Playground**
+- Upload 1 gambar → pipeline sama dengan identify (wajib 1 wajah).
+- MATCH: nama, jarak, **foto referensi** dari `storage/photos`, jumlah vektor person.
+- UNKNOWN: kandidat terdekat + jarak + foto referensi kandidat.
+- Error 0/>1 wajah / bukan gambar → pesan inline.
+- Dicatat ke `identify_log` dengan `source='playground'`.
+
+**Setting**
+- **Switch Swagger** (default hidup): `settings.swagger_enabled`; mati → `/swagger/*` 404. Berlaku langsung tanpa restart.
+- **Threshold** `match_threshold` (0.1–1.0, default 0.45) — bisa diubah dari sini, langsung dipakai identify berikutnya.
+- **Rate limit** `login_rate_limit_per_min` (default 5) dan `identify_rate_limit_per_min` (default 30).
+- Ganti password: lama, baru (min 8), konfirmasi; simpan bcrypt hash ke `settings.dashboard_password_hash`, invalidasi token lama.
+- Tabel kecil "nilai aktif": `swagger_enabled`, `match_threshold`, `page_size`, `allowed_origins`, path `storage/*`, versi build (read-only).
+
+**Origins**
+- Sumber awal: env `CORS_ORIGINS` (dipisah koma). Tambahan/hapus dari UI disimpan di `settings.allowed_origins`.
+- Middleware CORS hanya mengizinkan origin di daftar; same-origin selalu boleh. Preflight `OPTIONS` dijawab tanpa auth API key.
+
+**Chart (Chart.js, embedded)**
+- `canvas` per chart: vektor per person (bar, **semua model** — data tidak difilter), MATCH vs UNKNOWN 7 hari (doughnut), total identify (line).
+- Data dari server: `<script type="application/json" id="chart-data">{...}</script>`, JS kecil di `static/app.js` membaca dan merender.
+- Tema warna dari `DESIGN.md`; grid/garis tipis, tanpa animasi berlebihan (`prefers-reduced-motion`).
+- Chart.js dari npm, ikut bundle Vite (tidak ada CDN / file manual).
+
+**Embed & aset (Vite build)**
+
+```
+web/                         # sumber (yang diedit)
+  vite.config.ts             # outDir: ../internal/api/dist, emptyOutDir
+  src/main.js                # import chart.js, init chart, interaksi kecil
+  src/app.css                # @tailwind + token DESIGN.md
+  public/templates/*.html    # layout, login, dashboard, dataset, detail, training, api_keys, playground, setting
+package.json                 # vite, chart.js, tailwind, @playwright/test
+deno.json                    # tasks: build, e2e
+
+internal/api/dist/     # hasil `deno task build` — di-commit
+  assets/app.js
+  assets/app.css
+  templates/*.html
+```
+
+- `go:embed dist` di `internal/api`; `html/template` mem-parse dari `dist/templates`.
+- `deno task build` = `vite build`; template disalin apa adanya dari `web/public/`.
+- Pagination/search dirender server-side (tanpa fragment JS).
+- Foto: `GET /media/{id}` (path dari DB, bukan input user).
+
+## 11. Swagger (swaggo)
+
+- `swag init -g cmd/sawangfr/main.go -o docs --parseDependency`
+- Serve `/swagger/*` via `http-swagger`, `// @BasePath /api/v1`.
+- Security definition `apiKey` header `X-API-Key` untuk semua `/api/v1`.
+- Anotasi: ringkasan, parameter multipart, respons 200/401/409/422.
+- `/swagger/*` **publik** (tanpa auth) — hanya dokumentasi, tidak mendokumentasikan endpoint dashboard.
+- **Switch** `settings.swagger_enabled` dicek per request; `false` → 404. Default `true` kalau key tidak ada.
+- `docs/` hasil generate **di-commit** supaya `go build` jalan tanpa memasang `swag`.
+
+## 12. Opsi pipeline pure Go (spike P0, opsional)
+
+Target: deteksi + embedding tanpa cgo **kalau memungkinkan**. Ini peningkatan, bukan syarat rilis: kalau gagal, `go-face`/dlib tetap dipakai. **Timebox 2 hari**; keputusan lanjut/berhenti setelah P0.3.
+
+Aturan kalibrasi (penting):
+- Ambang dikalibrasi **hanya** dengan leave-one-out pada `dataset/` (10 foto/orang).
+- `uji/` **dibekukan** sampai laporan akhir, tidak dipakai untuk memilih model/ambang.
+- Kriteria lulus: `uji/` **9/9**. Hasil 8/9 = gagal → hentikan pekerjaan API/UI dan putuskan model/runtime lain.
+
+Default sekarang: `go-face` (dlib) sebagai adapter `Detector`+`Embedder` — cgo, tetap dipakai sampai ada pengganti yang lulus P0.
+
+| Kandidat | Peran | Catatan |
+|---|---|---|
+| `github.com/esimov/pigo` | deteksi wajah | pure Go, cepat, sudah lama dipakai; landmark mata untuk alignment |
+| ONNX interpreter pure Go (`github.com/owulveryck/onnx-go` atau fork aktif) | embedding | jalankan ArcFace/MobileFaceNet/SFace 112×112; **cek operator dulu** |
+| `gorgonia` | rencana B | implementasi ulang network — hitungan minggu, bukan fallback cepat |
+
+Langkah:
+- [~] P0.0 — **cek operator** model kandidat terhadap daftar operator yang didukung interpreter; kalau < 100% → ganti model/runtime sebelum menulis kode
+- [~] P0.1 — abstraksi `Detector`/`Embedder` + adapter mock
+- [~] P0.2 — detektor pigo + alignment (mata), uji pada 30 foto dataset
+- [~] P0.3 — embedder ONNX, pin file model + hash + lisensi di `models/`
+- [~] P0.4 — kalibrasi ambang leave-one-out di `dataset/`, lalu jalankan `uji/` sekali
+- [~] P0.5 — hapus `go-face` + test lama, ganti test pipeline baru
+
+Kriteria lulus spike:
+1. `CGO_ENABLED=0 go build` sukses; binary jalan tanpa dlib/openblas/libjpeg.
+2. `uji/` 9/9 dengan ambang hasil P0.4.
+3. Latency identify (1 wajah, foto ~1000px) < 500 ms di mesin dev.
+4. Ambang, model, dan hash model dicatat di README/PLAN.
+
+### Training head (pure Go, dari vektor)
+
+Batasan teknis yang harus jujur: 128-D output **tidak bisa** dipakai untuk melatih ulang jaringan gambar. Yang bisa dilatih dari vektor adalah **head classifier** di atas base embedding. Jadi "retrain" = train head baru; base tetap `dlib_face_recognition_resnet_model_v1.dat` (v0, embedded, tidak diubah).
+
+- Artefak `vN`: `storage/models/<version>/head.json` (weights, label map, checksum). `v0` = tanpa head (`@embed`).
+- Trainer pure Go di `internal/train` (logistic regression/softmax, tanpa cgo, tanpa tfgo), jalan sebagai goroutine **di dalam proses server** (bukan proses background terpisah).
+- Progress per epoch → `models.progress`; selesai → `status=ready`, `accuracy` dari split validasi 20%.
+- Gate: ≥ 2 person, ≥ 5 vektor/person, total ≥ 20 vektor. Kalau gagal gate → model `failed`, tidak bisa diaktifkan.
+- Restart saat `training` → saat boot diubah `failed` (tidak resume).
+- Kalau nanti butuh fine-tune CNN (bukan dari vektor), itu proyek terpisah: butuh gambar dan runtime non-dlib, tidak termasuk plan ini.
+- **cgo diterima**: dlib tetap base default. Kalau P0 berhasil, pindah base berarti embedding pindah ruang — vektor lama tidak bisa dihitung ulang (immutable), jadi keputusan migrasinya diambil saat P0 benar-benar berhasil, bukan sekarang.
+
+### Frontend tooling (bukan runtime)
+
+- `deno install` membaca `package.json` (vite, chart.js, tailwind, @playwright/test).
+- `deno task build` → `internal/api/dist/` (JS/CSS bundle + salinan template dari `web/public/`).
+- `dist/` **di-commit** supaya build Go tidak butuh Deno/Node.
+- `dist/` hasil build; jangan diedit manual. Edit sumber di `web/`.
+
+## 13. Matching & kalibrasi
+
+- Enroll: 1 vektor per foto, semua vektor person disimpan, ditandai `model_id` = model aktif.
+- Identify: embedding query dari **base** (selalu sama), jarak terkecil (`vec_l2`) ke semua vektor; head aktif hanya memberi skor/peringkat tambahan; `MATCH` bila `<= settings.match_threshold` (default 0.45).
+- Model hanya "membaguskan" hasil: training membaca vektor, aktivasi mengganti head; vektor tidak pernah diubah/dihapus.
+- Ganti model = vektor lama tidak dipakai sampai re-index; response identify menyertakan `model_version`.
+- Ambang dibaca dari `settings.match_threshold` kalau ada; kalau tidak, default kode 0.45. Angka acuan sekarang (dlib): intra ≤ 0.325, inter ≥ 0.506. **Angka ini tidak otomatis berlaku** untuk model pure Go; hitung ulang setelah P0.4.
+- Vektor mentah model (tidak dinormalisasi) — konsisten di enroll & identify.
+
+## 14. Validasi & keamanan
+
+- Tepat 1 wajah per gambar (`422`).
+- Upload: `http.MaxBytesReader` 10 MB, tipe dicek via `image.DecodeConfig`, **dan** batas piksel `MAX_PIXELS=40_000_000` (tolak sebelum decode — mencegah decode bomb).
+- `http.Server`: `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`; identify dibatasi semaphore env `MAX_CONCURRENT_IDENTIFY` (default `GOMAXPROCS`).
+- API key: hash SHA-256, constant-time compare, tolak `revoked_at`; `last_used_at` di-update maksimal 1×/menit per key (hindari write panas).
+- JWT: signature + `exp` + `pv` (HMAC, lihat §6); cookie `HttpOnly`, `SameSite=Lax`, `Secure` di HTTPS.
+- Password: bcrypt (`settings.dashboard_password_hash`); verifikasi constant-time; `.env` tidak menyimpan password.
+- CSRF: `SameSite=Lax` + cek `Origin` untuk POST dashboard.
+- Nama person tidak dipakai di path file (UUID).
+- Header keamanan: `Content-Security-Policy` (script/style dari self), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`.
+- Login dashboard: rate limit per IP dari `settings.login_rate_limit_per_min` (default 5) + delay konstan saat gagal; jangan bocorkan beda "password salah" vs "user tidak ada".
+- Identify (single & faces): rate limit per IP dari `settings.identify_rate_limit_per_min` (default 30) → `429` + `Retry-After`; tetap dibatasi semaphore `MAX_CONCURRENT_IDENTIFY`.
+- `identify/faces`: maks 20 wajah per request; tiap wajah ditulis ke `identify_log` dengan `request_id` yang sama (biaya deskriptor ~N kali).
+- `box`: integer piksel pada gambar **setelah auto-orient EXIF** (decode → putar sesuai tag → baru deteksi); `width`/`height` yang dikirim adalah dimensi setelah orientasi. Tanpa EXIF, = piksel file.
+- Metrics: `GET /metrics` (wajib API key) dengan counter `http_requests_total{method,route,code}`, `identify_total{status}`, `identify_faces_total`, `training_total{result}`, `db_errors_total`; tanpa data pribadi (tanpa nama person).
+- Validasi `settings`: `match_threshold` ∈ (0.1,1], `page_size` ∈ [10,100], `login_rate_limit_per_min` ∈ [1,100], `identify_rate_limit_per_min` ∈ [1,1000], `swagger_enabled` boolean, `allowed_origins` harus origin valid (`scheme://host[:port]`, tanpa path); tolak selain itu (400).
+- CORS: middleware hanya meloloskan origin di `allowed_origins` (env `CORS_ORIGINS` sebagai seed); `OPTIONS` preflight tanpa API key; tanpa wildcard `*` kalau cookie/credential dipakai.
+- Request ID: **selalu dibuat backend** (UUIDv7), bukan dari klien; disimpan di context, log, dan `error.request_id`.
+- TLS/proxy: `X-Forwarded-*` hanya dipercaya kalau remote IP ada di `TRUSTED_PROXIES` (CIDR/IP, dipisah koma); kalau kosong, header diabaikan. Cookie `Secure` + HSTS hanya saat HTTPS terdeteksi.
+- Enroll: simpan foto setelah transaksi DB sukses; kalau DB gagal, hapus file supaya tidak ada orphan.
+- CSP: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`. Dilarang `hx-on`/inline handler (butuh `unsafe-eval`); pakai listener di `app.js`.
+- Training: hanya 1 job aktif (guard `models.status='training'` lewat transaksi/CAS); gate §12 (≥2 person, ≥5 vektor/person, ≥20 vektor); aktivasi hanya `status=ready`, checksum valid, bukan `deleted`; vektor tidak disentuh.
+- Training tidak membaca gambar/folder; sumbernya snapshot `vectors` (read-only).
+- Soft delete model: hapus file model + set `deleted_at`, baris tetap (audit); vektor **tidak** dihapus. Versi terhapus tidak boleh diaktifkan/dipakai retrain.
+- Health `/api/v1/health` tidak query DB (liveness); jangan log gambar/vektor/password/key.
+
+## 15. Loop Engineering (wajib)
+
+Satu bagian pekerjaan dianggap selesai hanya kalau **100% identik** dengan `PLAN.md` + `DESIGN.md`.
+
+```mermaid
+flowchart TD
+  A[Implement satu bagian] --> B[Cek PLAN.md:<br/>route, menu, skema]
+  B --> C[Cek DESIGN.md:<br/>token, layout, aksesibilitas]
+  C --> D{Semua checklist 100%?}
+  D -->|ya| E[Commit + tandai selesai]
+  D -->|tidak| F[Catat deviasi + perbaiki]
+  F --> B
+```
+
+Aturan:
+1. Satu iterasi = satu bagian kecil (satu endpoint / satu menu), bukan seluruh app.
+2. Checklist minimum: method+path sesuai §9, urutan menu sesuai §10.1, label/teks, token visual `DESIGN.md`, larangan AI-slop, tidak ada request eksternal, `make verify` hijau.
+3. Satu deviasi pun → perbaiki dan ulangi checklist; **jangan** menandai selesai.
+4. Setelah 2 iterasi masih beda → berhenti, tulis deviasi + opsi keputusan; jangan diam-diam menyimpang.
+5. Bukti: output `make verify`, screenshot 1280/390, checklist di commit/PR.
+
+Kalau dikerjakan agen: agen wajib mengulang prompt/patch-nya sendiri sampai checklist 100%, bukan menyerahkan hasil 90%.
+
+## 16. Fase kerja
+
+**P0 — Opsi pure Go (tidak blocking)**
+- [~] P0.0 — cek operator model, lalu P0.1–P0.5 (lihat §12); kalau gagal, app tetap jalan dengan dlib
+
+**Target Makefile** (satu sumber untuk PLAN dan AGENTS.md)
+
+| Target | Isi |
+|---|---|
+| `make build` | `CGO_ENABLED=1 go build -o bin/sawangfr ./cmd/sawangfr` (butuh dlib/openblas/jpeg; `dist/` sudah di-commit) |
+| `make dev` | `air` (pakai `.air.toml` yang ada) |
+| `make lint` | `golangci-lint run ./...` (pakai `.golangci.yml` yang ada) |
+| `make test` | `golangci-lint run ./... && gofmt -l . && go vet ./... && go test ./...` + unit frontend (`deno task test:unit`) |
+| `make web` | `deno install && deno task build` → `internal/api/dist/` |
+| `make swagger` | `swag init -g cmd/sawangfr/main.go -o docs --parseDependency` |
+| `make trigger` | `.agents/scripts/touch_trigger.sh` — sentuh file pemicu agar air restart |
+| `make e2e` | `deno task e2e` (hapus `storage/` total, boot server, jalankan Playwright) |
+| `make check` | alias `make lint test` |
+| `make verify` | `make test && make e2e` |
+| `make docker` | build image dengan `--build-arg` + `-ldflags "-X main.dockerBuild=true"` |
+
+**Repo & runtime**
+- [x] S1 — pindahkan state ke `storage/{database,photos,models}`, `go:embed models/` untuk `v0`
+- [x] S2 — tabel `settings` + `settings.Service` (default kode, override DB), `dashboard_password_hash`, threshold, rate limit, origins
+- [x] S3 — dotenv: load `.env` opsional (env proses menang) + commit `.env.example`
+- [x] S7 — script air (`.agents/scripts/build_server.sh`, `cleanup_air_port.sh`) + target `make dev`
+- [x] S8 — golangci-lint masuk `make test`/`make check` (config tidak diubah); perbaiki temuan lint
+- [x] S4 — `.gitignore` (abaikan `storage/`, `node_modules/`, `bin/`, report E2E), `.dockerignore`
+- [x] S5 — `Dockerfile` + `docker-compose.yml` (port `5000:5000`, volume `./storage:/app/storage`, `IS_DOCKER=true`, healthcheck)
+- [x] S6 — subcommand `sawangfr healthcheck` (GET `http://127.0.0.1:$PORT/api/v1/health`, exit code)
+- [x] S9 — `.tool-versions` (Go, Node, Deno, golangci-lint) + pin versi air
+- [x] S10 — `.air.toml` disesuaikan dengan struktur project + file pemicu `.agents/scripts/touch_trigger.sh`
+- [x] S11 — `THIRD_PARTY.md` (lisensi model dlib, Chart.js, Tailwind, Poppins)
+
+**Refactor**
+- [x] R1 — `cmd/` + `internal/` (domain, usecase, store, auth, media, config) sesuai §5
+- [x] R2 — Mode switch (app/test, guard env **+** `dockerBuild`) + `serve`
+- [x] R3 — `learn`/`test` CLI di atas use-case yang sama dengan API
+- [x] R4 — `make build` menghasilkan binary (`CGO_ENABLED=1` untuk dlib); opsi pure Go tidak blocking
+- [x] R5 — Migrasi skema (`PRAGMA user_version`) + index + retensi `identify_log`
+- [x] R6 — hapus legacy: `main.go`/`store.go` root, `face.db` (hasil test, **tanpa migrasi**), `face-vector`; `learn.sh`/`test.sh` diarahkan ke `storage/` (mode test saja)
+
+**API**
+- [x] A1 — Middleware API key + `/api/v1/health` (+ alias `/healthz`)
+- [x] A2 — `POST /api/v1/persons` (N foto, transaksi, foto pertama)
+- [x] A3 — `POST /api/v1/identify` (single-face, 422 kalau != 1) + threshold + log + `model_version`
+- [x] A11 — `POST /api/v1/identify/faces` (multi wajah + `box`) + cap 20 + log per wajah + fixture grup untuk test
+- [x] A4 — `GET /api/v1/persons`, `DELETE /api/v1/person/{id}`
+- [x] A5 — `GET /api/v1/models`, `GET/POST/DELETE /api/v1/model/{id}`, `retrain`, `activate`
+- [x] A7 — pagination wajib di semua endpoint list (`page`, `per_page`, total) + envelope response
+- [x] A8 — middleware request ID + error envelope `{error, request_id}`
+- [x] A9 — CORS dari `allowed_origins` + `OPTIONS` preflight
+- [x] A10 — rate limit login & identify (settings) + `Retry-After`
+- [x] A12 — DTO di `internal/api/dto`; semua handler hanya mengembalikan DTO (tanpa struct DB/path)
+- [x] A13 — `GET /metrics` (API key) + counter dasar
+- [x] A14 — training: `POST /train` (200) + polling `GET /model/{id}` + progress di DB
+- [x] A6 — Swaggo + `/swagger/*` (`@BasePath /api/v1`)
+
+**Training & model registry**
+- [x] M1 — tabel `models` (progress, checksum) + registrasi `v0` dari `go:embed models/` (tanpa menyalin file)
+- [x] M2 — `internal/train`: head pure Go + progress + gate data + mark failed saat restart
+- [x] M3 — `POST /api/v1/train` (200 langsung) + polling `GET /api/v1/model/{id}`
+- [x] M4 — `/training`: tombol Train, progress bar polling, daftar versi, aktivasi, soft delete
+- [x] M5 — aktivasi: validasi status/checksum/deleted; vektor tidak disentuh
+
+**Settings (menu Setting)**
+- [x] G1 — switch Swagger (`settings.swagger_enabled`, default nyala, 404 saat mati)
+- [x] G2 — ganti password → bcrypt ke `settings`, `pv` token ikut berubah
+- [x] G3 — threshold & rate limit bisa diedit (validasi + simpan ke `settings`)
+- [x] G4 — menu **Origins**: list/tambah/hapus origin, seed dari `CORS_ORIGINS`
+- [x] G5 — tampilkan nilai aktif (page_size, path storage, versi)
+
+**Dashboard**
+- [x] D1 — embed assets, layout glassmorphism + sidebar, login/logout JWT
+- [x] D2 — `/dashboard` + Chart.js (embedded)
+- [x] D3 — `/dataset` datatable + pagination + search
+- [x] D4 — `/dataset/{id}` detail + tabel vektor
+- [x] D5 — `/api-keys` list/create/revoke
+- [x] D6 — `/playground`
+- [x] D7 — `/training`: tombol Train + polling progress bar + daftar versi (UI dari M3)
+- [x] D8 — `/setting` ganti password + switch Swagger (tabel `settings`)
+- [x] D9 — `make web` (Vite) + Chart.js init dari `dist/`
+
+**Frontend (Vite + Deno)**
+- [x] F1 — scaffold `web/` (`vite.config.ts`, `src/main.js`, `src/app.css`, `public/templates/`), `package.json` + `deno.json` (tasks)
+- [x] F2 — `deno task build` → `internal/api/dist/`, `go:embed dist`, template dibaca dari dist
+- [x] F3 — Chart.js dibundel, init chart, Tailwind pakai token `DESIGN.md`
+- [x] F4 — hapus aset manual lama, tidak ada lagi `static/*.min.js`
+
+**E2E (Playwright)**
+- [x] E1 — `e2e/` config (`baseURL http://127.0.0.1:5051`) + `e2e/start.sh`: **hapus `storage/` lalu boot server** (reset sebelum server pegang DB) + healthcheck
+- [x] E2 — spec: login → buat API key → enroll via API → dataset + detail (pagination) → training (retrain + activate) → playground (MATCH/UNKNOWN) → **identify/faces** (fixture grup, cek jumlah `faces` & `box`) → setting (password, threshold, rate limit) → origins (tambah/hapus) → login ulang → logout → swagger
+- [x] E3 — assert urutan menu, chart canvas, tidak ada request eksternal, error 0/>1 wajah
+- [x] E5 — Playwright: `screenshot: only-on-failure`, `trace: retain-on-failure`, console log + log e2e disimpan ke `test-results/` untuk bahan fixing
+- [x] E4 — `make e2e` jalan dari nol (database benar-benar kosong)
+
+**Test & docs**
+- [x] T1 — unit backend: `personFromFile`, `toJPEG`, threshold, hash key, JWT, settings default/override, bcrypt, mode guard
+- [x] T2 — handler test: auth 401, enroll 201/409/422, identify MATCH, JWT expired, swagger 404 saat mati
+- [x] T2b — unit frontend (Vitest): pemetaan data chart, donut, sparkline
+- [x] T2c — urutan wajib: `make test` (backend+frontend) hijau → baru `make e2e`; E2E merah = fix + ulangi
+- [x] T3 — regresi `uji/` (target 9/9) tetap bisa lewat `test.sh`
+- [x] T4 — README: setup, tabel `settings`, `curl`, docker volume `storage/`, backup `VACUUM INTO`, mode table
+- [x] T5 — Dockerfile multi-stage (cgo + dlib saat build, runtime Debian slim + shared libs), `ENV IS_DOCKER=true`, `-ldflags dockerBuild`
+- [x] P10 (nanti) — ANN `vec0`, agregasi per person, re-rank
+
+## 17. Risiko & catatan
+
+- **Pure Go hanya opsional**: operator ONNX bisa tidak lengkap, akurasi bisa turun. Kalau P0 gagal, dlib tetap dipakai; jangan jadikan blocker.
+- **Training memakai vektor, bukan gambar**: yang dihasilkan hanya head classifier di atas base dlib; bukan CNN baru. Jangan menjanjikan "retrain dlib".
+- **`dlib_face_recognition_resnet_model_v1.dat` bukan checkpoint TensorFlow**: fine-tune CNN dari file itu tidak bisa; alasan di §12.
+- **Progress training hilang saat restart**: model yang masih `training` ditandai `failed`, tidak resume.
+- **Data 30 foto tidak cukup untuk melatih ulang ResNet**: training di plan ini hanya head dari vektor; gate ≥5 vektor/person (§12).
+- Dataset kecil (3 orang, 10 foto/orang). Foto Raffi/Nagita sebagian dari media (tidak bebas lisensi), jangan dipublikasikan.
+- Password default `12345678` hanya untuk lokal; log warning, tolak boot bila `APP_ENV=production` dan belum ada `dashboard_password_hash` di `settings`.
+- JWT `exp` 24 jam tanpa refresh: login ulang tiap hari. Secret: env `JWT_SECRET`; kalau kosong dipakai konstanta dev — **production wajib set env** (boot ditolak kalau `APP_ENV=production` dan masih default).
+- **Base embedder tidak boleh dicampur**: vektor dlib dan vektor base pure Go berada di ruang berbeda. Selama transisi P0, query hanya boleh memakai satu base; lihat keputusan (a)/(b)/(c) di §12.
+- `identify/faces` biayanya ~N wajah (deteksi + N descriptor + N query). Cap 20 bukan jaminan aman: rate limit + semaphore tetap wajib.
+- Versi tool dipin di `.tool-versions`; jangan upgrade tanpa menguji `make web` + `make e2e`.
+- Lockfile JS (`deno.lock`/`package-lock.json`) wajib di-commit; jangan install tanpa lock.
+- `storage/` = backup: `VACUUM INTO 'storage/database/backup.db'` (atau `sqlite3 .backup`) + salin `photos/` dan `models/` saat app berhenti. Copy file mentah saat hidup tidak aman karena WAL (`-wal`/`-shm`).
+- `learn.sh` hanya untuk test mode dan **menghapus isi `storage/`**; jangan dijalankan saat app hidup atau di container.
+- `identify_log` tumbuh terus → index `created_at` sudah ada, tambah retensi 90 hari (hapus saat start).
+- Model `v0` di-embed ke binary (bukan `COPY models/`); image tidak butuh file model eksternal. Model `vN` ada di volume `storage/models/`.
+- Build frontend & E2E butuh Deno + Node (Playwright runner); runtime tidak. `dist/` di-commit supaya `go build` tetap tanpa toolchain JS.
+- `.env` hanya untuk bootstrap dan **tidak di-commit**; konfigurasi runtime tetap di `settings`. Jangan menaruh password/secret di `.env` (password di `settings`, `JWT_SECRET` boleh env).
+- `storage` **fix** di `./storage` relatif cwd: test dan app memakai folder yang sama; E2E harus menghapusnya atau dijalankan di worktree terpisah.
+- Container jalan sebagai `nonroot`: bind mount `./storage` harus writable oleh uid container di Linux (chown/chmod), kalau tidak enroll gagal.
+- `.golangci.yml` jangan diubah. `.air.toml` sudah disesuaikan dengan struktur project; ubah hanya kalau folder berubah, restart via `make trigger`.
+- E2E menghapus seluruh `./storage` (path fix) — jalankan di clone/worktree terpisah, jangan di mesin dengan data produksi.
+- Template Go tidak punya HMR: setiap edit template → `make web` ulang sebelum lihat hasil.
+- Vite/rollup/esbuild di Deno belum tentu mulus; `make web` boleh fallback ke Node, yang penting output `dist/` sama.
+- E2E: hapus `storage/` **sebelum** server start (script terpisah), bukan di globalSetup yang urutannya bisa setelah webServer — kalau tidak, SQLite tetap memegang file yang sudah dihapus.
+- `go:embed` tidak bisa mengakses `../../models`; baseline harus punya package embed sendiri di dalam `models/`.
+- Soft delete model menghapus file permanen; barisnya tetap ada (audit) dan tidak bisa dipulihkan tanpa rebuild dari base.
+
+## 18. Pertanyaan terbuka
+
+1. Model embedding pure Go mana yang dipakai (ArcFace vs MobileFaceNet vs SFace) — diputuskan setelah P0.3?
+2. Foto referensi disimpan apa adanya atau diperkecil (max 1024px)?
+3. Playground boleh "enroll langsung" saat UNKNOWN, atau read-only?
+4. Perlu endpoint verifikasi 1:1 (`POST /api/v1/verify`) sekarang atau nanti?
+
+## 19. Status implementasi (2026-12-07)
+
+PLAN ini sudah dieksekusi penuh, termasuk deviasi yang sebelumnya tercatat.
+
+| Area | Status |
+|---|---|
+| Mode app/test/`healthcheck`/guard `IS_DOCKER`+ldflags | selesai |
+| `storage/` fixed, schema+migrasi `user_version`, WAL, busy_timeout, graceful shutdown | selesai |
+| Env + dotenv + `.env.example`, settings table + cache per-key | selesai |
+| Auth: API key (sha256, revoke, throttle), password bcrypt, JWT 24 jam + `pv` | selesai |
+| API: health, persons CRUD (+ tambah foto/vektor), pagination, identify, identify/faces+`box`, models, train, activate, soft delete, metrics | selesai |
+| Middleware: request ID (server), CORS, rate limit login+identify, trusted proxy CIDR, cookie/security | selesai |
+| Training head pure Go dari vektor + progress polling + auto-activate + gate data | selesai |
+| **Frontend Vite + Deno**: Chart.js, Tailwind dari `package.json`, build ke `internal/api/dist`, di-`go:embed` | selesai (`make web`) |
+| **Swagger**: `swag init` + `http-swagger`, `/swagger/` + `doc.json`, toggle Setting | selesai (`make swagger`) |
+| **Playwright E2E**: reset `storage/`, login → API key → enroll → dataset → training → playground → setting → origins → swagger → logout/login | selesai (`make e2e`) |
+| **Unit frontend** (Vitest) untuk `chartConfig` | selesai (bagian `make test`) |
+| Dashboard server-rendered glassmorphism, 7 menu, progress bar training | selesai |
+| Embed model `models/` + ekstraksi `storage/models/_embedded` | selesai |
+| Test: unit + integration (dlib) + E2E + regresi 9/9 | selesai |
+| Make targets: `build/test/web/e2e/swagger/lint/check/verify/dev/trigger` | selesai |
+
+Catatan operasional:
+- E2E memakai port **5051** karena di macOS port 5000 dipakai AirPlay Receiver (5050 dipakai instance dev).
+- Dockerfile/compose sudah disinkronkan, tetapi `docker build` tidak dijalankan di mesin ini.
+
+Catatan rilis UI (v2): tema dashboard/login menjadi **light blue** mengikuti desain terbaru; sidebar punya state collapse (icon-only) dengan preferensi tersimpan; dashboard memakai komponen kartu, tabel, feed aktivitas, dan Chart.js. Endpoint publik baru `GET /api/v1/auth/password-status` dipakai untuk menyembunyikan hint password default di login.
+
+Catatan implementasi: handler API dan dashboard berada di package `internal/api` sebagai satu adapter HTTP; view-model dashboard memakai struct/map lokal, sedangkan response `/api/v1` memakai DTO di `internal/api/dto`.
+

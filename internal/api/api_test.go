@@ -1,0 +1,598 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/websocket"
+	"time"
+
+	"sawang-face-recognition/internal/auth"
+	"sawang-face-recognition/internal/config"
+	"sawang-face-recognition/internal/face"
+	"sawang-face-recognition/internal/store"
+	"sawang-face-recognition/models"
+)
+
+const root = "../.."
+
+func testServer(t *testing.T) (*httptest.Server, *store.Store, string, *Server) {
+	t.Helper()
+	cfg := &config.Config{StorageDir: t.TempDir(), JWTSecret: "test-secret", Port: "0", AppEnv: "development"}
+	st, err := store.Open(cfg.DatabasePath(), cfg.PhotosDir(), cfg.ModelsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedV0(); err != nil {
+		t.Fatal(err)
+	}
+	key := "test-api-key-123456"
+	if _, err := st.InsertAPIKey("test", key[:8], auth.HashAPIKey(key)); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := models.EnsureDir(filepath.Join(cfg.StorageDir, "models", "_embedded"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := face.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rec.Close)
+	app := New(cfg, st, rec)
+	srv := httptest.NewServer(app.Routes())
+	t.Cleanup(srv.Close)
+	return srv, st, key, app
+}
+
+func multipartImage(t *testing.T, path, field string) (*bytes.Buffer, string) {
+	t.Helper()
+	data, err := os.ReadFile(path) //nolint:gosec // fixture test
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile(field, filepath.Base(path))
+	_, _ = fw.Write(data)
+	_ = mw.Close()
+	return &buf, mw.FormDataContentType()
+}
+
+func TestHealthAndAuth(t *testing.T) {
+	srv, _, key, _ := testServer(t)
+	resp, err := http.Get(srv.URL + "/api/v1/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("health: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	resp, _ = http.Get(srv.URL + "/api/v1/persons")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("tanpa key = %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/persons", http.NoBody)
+	req.Header.Set("X-API-Key", key)
+	resp, _ = http.DefaultClient.Do(req)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dengan key = %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// status password default (endpoint publik)
+	ps, err := http.Get(srv.URL + "/api/v1/auth/password-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps.StatusCode != http.StatusOK {
+		t.Fatalf("password-status = %d", ps.StatusCode)
+	}
+	body, _ := io.ReadAll(ps.Body)
+	_ = ps.Body.Close()
+	if !strings.Contains(string(body), `"default_password":true`) {
+		t.Fatalf("password-status body = %s", body)
+	}
+
+	// font yang dirujuk CSS harus tersedia dan bukan text/plain
+	cssResp, err := http.Get(srv.URL + "/static/assets/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cssBody, _ := io.ReadAll(cssResp.Body)
+	_ = cssResp.Body.Close()
+	m := regexp.MustCompile(`/static/assets/poppins-300\.woff2`).Find(cssBody)
+	if m == nil {
+		t.Fatalf("URL font tidak ada di CSS: %s", cssBody)
+	}
+	fontResp, err := http.Get(srv.URL + string(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fontBody, _ := io.ReadAll(fontResp.Body)
+	_ = fontResp.Body.Close()
+	if fontResp.StatusCode != http.StatusOK || len(fontBody) < 1000 {
+		t.Fatalf("font: status=%d bytes=%d", fontResp.StatusCode, len(fontBody))
+	}
+
+	// aset CSS harus disajikan sebagai text/css (bukan text/plain)
+	resp, err = http.Get(srv.URL + "/static/assets/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
+		t.Fatalf("content-type css = %q", ct)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestAuthRedirects(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	resp, err := noRedirect.Get(srv.URL + "/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Fatalf("dashboard tanpa login: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"12345678"}}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/dashboard" {
+		t.Fatalf("login: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	resp, err = client.Get(srv.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/dashboard" {
+		t.Fatalf("login saat sudah masuk: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	resp, err = client.Get(srv.URL + "/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dashboard setelah login: %d", resp.StatusCode)
+	}
+}
+
+func TestPasswordStatusHidesDefaultHint(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	hash, err := auth.HashPassword("rahasia123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.settings.set("dashboard_password_hash", hash); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(srv.URL + "/api/v1/auth/password-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(body), `"default_password":false`) {
+		t.Fatalf("status = %s", body)
+	}
+	page, err := http.Get(srv.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlBody, _ := io.ReadAll(page.Body)
+	_ = page.Body.Close()
+	if strings.Contains(string(htmlBody), "12345678") {
+		t.Fatal("hint password default harus hilang setelah diganti")
+	}
+}
+
+func TestEnrollIdentifyAndLogin(t *testing.T) {
+	srv, _, key, _ := testServer(t)
+
+	data, err := os.ReadFile(filepath.Join(root, "dataset", "raffi-ahmad-1.png")) //nolint:gosec // fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("name", "raffi-ahmad")
+	fw, _ := mw.CreateFormFile("image", "raffi.png")
+	_, _ = fw.Write(data)
+	_ = mw.Close()
+	ct := mw.FormDataContentType()
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/persons", &buf)
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("X-API-Key", key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("enroll: %v %v", resp.StatusCode, err)
+	}
+	_ = resp.Body.Close()
+
+	idBody, ct2 := multipartImage(t, filepath.Join(root, "uji", "raffi-ahmad-3.jpg"), "image")
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/api/v1/identify", idBody)
+	req.Header.Set("Content-Type", ct2)
+	req.Header.Set("X-API-Key", key)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("identify: %v %v", resp.StatusCode, err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(b), `"status":"MATCH"`) {
+		t.Fatalf("identify response: %s", b)
+	}
+	_ = ct
+
+	// login dashboard
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"12345678"}}
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	resp, err = client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login: %v %v", resp.StatusCode, err)
+	}
+	_ = resp.Body.Close()
+	resp, err = client.Get(srv.URL + "/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dashboard status: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestTrainEndpoint(t *testing.T) {
+	srv, st, key, _ := testServer(t)
+
+	// dua kelas sintetis, 10 vektor masing-masing
+	for _, c := range []struct {
+		name string
+		base float32
+	}{{"alice", 1}, {"bob", -1}} {
+		vecs := make([][]byte, 0, 10)
+		for i := range 10 {
+			v := make([]float32, 128)
+			for j := range v {
+				v[j] = c.base * (1 + float32(i)/100 + float32(j)/1000)
+			}
+			b, err := store.EncodeEmbedding(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vecs = append(vecs, b)
+		}
+		if _, err := st.CreatePerson(c.name, "", vecs); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/train", http.NoBody)
+	req.Header.Set("X-API-Key", key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("train: %v %v", resp.StatusCode, err)
+	}
+	var out struct {
+		ModelID string `json:"model_id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = resp.Body.Close()
+	if out.ModelID == "" {
+		t.Fatal("model_id kosong")
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/model/"+out.ModelID, http.NoBody)
+		req.Header.Set("X-API-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Status   string  `json:"status"`
+			Progress int     `json:"progress"`
+			Accuracy float64 `json:"accuracy"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		_ = resp.Body.Close()
+		if m.Status == "ready" {
+			if m.Progress != 100 || m.Accuracy < 0.8 {
+				t.Fatalf("model ready tapi progress/akurasi aneh: %+v", m)
+			}
+			break
+		}
+		if m.Status == "failed" {
+			t.Fatalf("training gagal")
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("training timeout")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	active, err := st.ActiveModel()
+	if err != nil || active.Version == "v0" {
+		t.Fatalf("model baru harus aktif: %+v %v", active, err)
+	}
+}
+
+func TestFormatBytes(t *testing.T) {
+	cases := map[int64]string{
+		0:       "0 B",
+		999:     "999 B",
+		1024:    "1.0 KB",
+		1536:    "1.5 KB",
+		1 << 20: "1.0 MB",
+		5 << 20: "5.0 MB",
+		1 << 30: "1.0 GB",
+	}
+	for in, want := range cases {
+		if got := formatBytes(in); got != want {
+			t.Errorf("formatBytes(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestThresholdSetting(t *testing.T) {
+	_, _, _, app := testServer(t)
+	if got := app.threshold(); got != 0.45 {
+		t.Fatalf("default threshold = %v", got)
+	}
+	if err := app.settings.set("match_threshold", "0.62"); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.threshold(); got != 0.62 {
+		t.Fatalf("override threshold = %v", got)
+	}
+	if err := app.settings.set("match_threshold", "9"); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.threshold(); got != 0.45 {
+		t.Fatalf("invalid threshold fallback = %v", got)
+	}
+}
+
+func TestEnrollValidation(t *testing.T) {
+	srv, _, key, _ := testServer(t)
+	post := func(name string, data []byte, filename string) int {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("name", name)
+		fw, _ := mw.CreateFormFile("image", filename)
+		_, _ = fw.Write(data)
+		_ = mw.Close()
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/persons", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("X-API-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	img, err := os.ReadFile(filepath.Join(root, "dataset", "raffi-ahmad-1.png")) //nolint:gosec // fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := post("raffi-ahmad", img, "raffi.png"); code != http.StatusCreated {
+		t.Fatalf("enroll = %d", code)
+	}
+	if code := post("raffi-ahmad", img, "raffi.png"); code != http.StatusConflict {
+		t.Fatalf("duplicate = %d", code)
+	}
+	if code := post("bad-file", []byte("not an image"), "x.txt"); code != http.StatusUnprocessableEntity && code != http.StatusBadRequest {
+		t.Fatalf("invalid image = %d", code)
+	}
+}
+
+func TestExpiredJWT(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	pv := auth.PasswordVerifier(app.cfg.JWTSecret, "")
+	token, err := auth.IssueJWT(app.cfg.JWTSecret, pv, -time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/dashboard", http.NoBody)
+	req.AddCookie(&http.Cookie{Name: "dash_token", Value: token, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Fatalf("expired jwt: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestSwaggerToggle(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	resp, err := http.Get(srv.URL + "/swagger/doc.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("swagger enabled = %d", resp.StatusCode)
+	}
+	if err := app.settings.set("swagger_enabled", "false"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.Get(srv.URL + "/swagger/doc.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("swagger disabled = %d", resp.StatusCode)
+	}
+}
+
+func TestHTMXFragment(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"12345678"}}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/dashboard", http.NoBody)
+	req.Header.Set("HX-Request", "true")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	text := string(body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fragment status = %d", resp.StatusCode)
+	}
+	if strings.Contains(text, "<!doctype") || strings.Contains(text, "<aside") {
+		t.Fatalf("fragment masih memuat layout: %.80s", text)
+	}
+	if !strings.Contains(text, "Recognition analytics") {
+		t.Fatalf("fragment tidak memuat konten: %.120s", text)
+	}
+}
+
+func TestChangePasswordWithoutCurrent(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	newClient := func() *http.Client {
+		jar, _ := cookiejar.New(nil)
+		return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	login := func(c *http.Client, pw string) int {
+		f := url.Values{"password": {pw}}
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(f.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	client := newClient()
+	if code := login(client, "12345678"); code != http.StatusSeeOther {
+		t.Fatalf("login awal = %d", code)
+	}
+
+	f := url.Values{"new": {"rahasia123"}, "confirm": {"rahasia123"}}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/setting/password", strings.NewReader(f.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Fatalf("ganti password: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	if code := login(newClient(), "rahasia123"); code != http.StatusSeeOther {
+		t.Fatalf("login password baru = %d", code)
+	}
+	if code := login(newClient(), "12345678"); code == http.StatusSeeOther {
+		t.Fatal("password lama masih diterima")
+	}
+}
+
+func TestDashboardWebSocket(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"12345678"}}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	u, _ := url.Parse(srv.URL)
+	header := http.Header{}
+	for _, c := range jar.Cookies(u) {
+		header.Add("Cookie", c.Name+"="+c.Value)
+	}
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/dashboard"
+	conn, wsResp, err := websocket.DefaultDialer.Dial(wsURL, header)
+	if wsResp != nil {
+		_ = wsResp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	app.notifyDashboard()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("ws read: %v", err)
+	}
+	if !strings.Contains(string(msg), "dashboard:refresh") {
+		t.Fatalf("pesan ws = %s", msg)
+	}
+}
+
+func TestNotFoundPage(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	resp, err := http.Get(srv.URL + "/does-not-exist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), "Page not found") {
+		t.Fatalf("body = %.120s", body)
+	}
+}

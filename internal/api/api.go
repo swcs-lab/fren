@@ -267,6 +267,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /api-keys", s.requireSession(http.HandlerFunc(s.pageAPIKeys)))
 	mux.Handle("POST /api-keys", s.requireSession(http.HandlerFunc(s.createAPIKey)))
 	mux.Handle("POST /api-keys/{id}/revoke", s.requireSession(http.HandlerFunc(s.revokeAPIKey)))
+	mux.Handle("PATCH /api-keys/{id}", s.requireSession(http.HandlerFunc(s.toggleAPIKey)))
 	mux.Handle("GET /origins", s.requireSession(http.HandlerFunc(s.pageOrigins)))
 	mux.Handle("POST /origins", s.requireSession(http.HandlerFunc(s.addOrigin)))
 	mux.Handle("POST /origins/delete", s.requireSession(http.HandlerFunc(s.deleteOrigin)))
@@ -433,7 +434,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		if origin != "" && allowed[origin] {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
 		}
 		if r.Method == http.MethodOptions {

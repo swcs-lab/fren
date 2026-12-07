@@ -38,11 +38,27 @@ func TestJWT(t *testing.T) {
 }
 
 func TestAPIKey(t *testing.T) {
-	plain, hash, prefix, err := NewAPIKey()
+	plain, hash, prefix, suffix, err := NewAPIKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plain) < 32 || HashAPIKey(plain) != hash || prefix != plain[:8] {
+	if len(plain) < 32 || HashAPIKey(plain) != hash {
 		t.Fatal("api key tidak konsisten")
+	}
+	// prefix dan suffix adalah potongan key asli, bukan key penuh
+	if prefix != plain[:8] || suffix != plain[len(plain)-4:] {
+		t.Fatal("prefix/suffix tidak sesuai")
+	}
+	if len(prefix)+len(suffix) >= len(plain) {
+		t.Fatal("prefix+suffix tidak boleh mengungkap seluruh key")
+	}
+}
+
+func TestKeyPartsShort(t *testing.T) {
+	if p, s := KeyParts("abc"); p != "abc" || s != "" {
+		t.Fatalf("key pendek = %q %q", p, s)
+	}
+	if p, s := KeyParts("abcdefghijkl"); p != "abcdefgh" || s != "" {
+		t.Fatalf("12 char = %q %q", p, s)
 	}
 }

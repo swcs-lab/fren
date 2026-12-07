@@ -4,7 +4,7 @@ import "./app.css";
 import "./login.css";
 import "./legacy.js";
 import { chartConfig, donutConfig, sparkConfig } from "./chart.js";
-import { initSidebar, initTheme, initToasts } from "./ui.js";
+import { initSidebar, initTheme, initToasts, toast } from "./ui.js";
 
 let charts = [];
 
@@ -53,6 +53,7 @@ window.__dtAnimateRows = function (dt) {
 initTheme();
 initSidebar();
 initToasts();
+window.__toast = toast;
 initCharts();
 animatePage();
 

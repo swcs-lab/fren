@@ -14,7 +14,7 @@ import (
 	"github.com/viant/sqlite-vec/vector"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 type Person struct {
 	ID        string
@@ -51,6 +51,7 @@ type APIKey struct {
 	ID         string
 	Name       string
 	Prefix     string
+	Suffix     string
 	Hash       string
 	CreatedAt  time.Time
 	LastUsedAt sql.NullTime
@@ -133,6 +134,7 @@ func (s *Store) migrate() error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS models_one_active ON models(active) WHERE active = 1`,
 		`CREATE TABLE IF NOT EXISTS api_keys (
 			id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL,
+			suffix TEXT NOT NULL DEFAULT '',
 			hash TEXT NOT NULL UNIQUE, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			last_used_at DATETIME, revoked_at DATETIME)`,
 		`CREATE TABLE IF NOT EXISTS identify_log (
@@ -155,6 +157,16 @@ func (s *Store) migrate() error {
 	for _, q := range stmts {
 		if _, err := tx.Exec(q); err != nil {
 			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	// DB lama (v1) belum punya kolom suffix: tambahkan tanpa menyentuh baris lain.
+	var suffixCols int
+	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('api_keys') WHERE name='suffix'`).Scan(&suffixCols); err != nil {
+		return err
+	}
+	if suffixCols == 0 {
+		if _, err := tx.Exec(`ALTER TABLE api_keys ADD COLUMN suffix TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("migrate suffix: %w", err)
 		}
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
@@ -521,7 +533,7 @@ func (s *Store) ListAPIKeys(page, size int, q string) ([]APIKey, int, error) {
 	}
 	args = append(args, size, (page-1)*size)
 	//nolint:gosec // where hanya fragmen konstan, nilai lewat placeholder
-	rows, err := s.db.Query(`SELECT id, name, prefix, hash, created_at, last_used_at, revoked_at
+	rows, err := s.db.Query(`SELECT id, name, prefix, suffix, hash, created_at, last_used_at, revoked_at
 		FROM api_keys`+where+` ORDER BY created_at DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -530,7 +542,7 @@ func (s *Store) ListAPIKeys(page, size int, q string) ([]APIKey, int, error) {
 	var out []APIKey
 	for rows.Next() {
 		var k APIKey
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Hash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.Suffix, &k.Hash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, k)
@@ -538,9 +550,9 @@ func (s *Store) ListAPIKeys(page, size int, q string) ([]APIKey, int, error) {
 	return out, total, rows.Err()
 }
 
-func (s *Store) InsertAPIKey(name, prefix, hash string) (string, error) {
+func (s *Store) InsertAPIKey(name, prefix, suffix, hash string) (string, error) {
 	id := uuid.Must(uuid.NewV7()).String()
-	_, err := s.db.Exec(`INSERT INTO api_keys(id, name, prefix, hash) VALUES(?, ?, ?, ?)`, id, name, prefix, hash)
+	_, err := s.db.Exec(`INSERT INTO api_keys(id, name, prefix, suffix, hash) VALUES(?, ?, ?, ?, ?)`, id, name, prefix, suffix, hash)
 	return id, err
 }
 
@@ -549,11 +561,29 @@ func (s *Store) RevokeAPIKey(id string) error {
 	return err
 }
 
+// SetAPIKeyActive mengaktifkan kembali (revoked_at=NULL) atau menonaktifkan key.
+func (s *Store) SetAPIKeyActive(id string, active bool) error {
+	var res sql.Result
+	var err error
+	if active {
+		res, err = s.db.Exec(`UPDATE api_keys SET revoked_at=NULL WHERE id=?`, id)
+	} else {
+		res, err = s.db.Exec(`UPDATE api_keys SET revoked_at=CURRENT_TIMESTAMP WHERE id=?`, id)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) FindAPIKey(hash string) (APIKey, error) {
 	var k APIKey
-	err := s.db.QueryRow(`SELECT id, name, prefix, hash, created_at, last_used_at, revoked_at
+	err := s.db.QueryRow(`SELECT id, name, prefix, suffix, hash, created_at, last_used_at, revoked_at
 		FROM api_keys WHERE hash=? AND revoked_at IS NULL`, hash).
-		Scan(&k.ID, &k.Name, &k.Prefix, &k.Hash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+		Scan(&k.ID, &k.Name, &k.Prefix, &k.Suffix, &k.Hash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return k, ErrNotFound
 	}
@@ -716,7 +746,7 @@ var (
 func EncodeEmbedding(d []float32) ([]byte, error) { return vector.EncodeEmbedding(d) }
 
 // BootstrapKey membuat key pertama dari env API_KEY bila tabel kosong.
-func (s *Store) BootstrapKey(name, key, hash, prefix string) error {
+func (s *Store) BootstrapKey(name, key, hash, prefix, suffix string) error {
 	if key == "" {
 		return nil
 	}
@@ -727,6 +757,6 @@ func (s *Store) BootstrapKey(name, key, hash, prefix string) error {
 	if n > 0 {
 		return nil
 	}
-	_, err := s.InsertAPIKey(name, prefix, hash)
+	_, err := s.InsertAPIKey(name, prefix, suffix, hash)
 	return err
 }

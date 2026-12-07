@@ -268,3 +268,75 @@ function pagerHTML(data) {
   else out += '<span class="dt-page disabled">&gt;</span>';
   return out;
 }
+
+// Klik key baru untuk menyalin ke clipboard.
+document.addEventListener("click", function (event) {
+  var btn = event.target.closest && event.target.closest("[data-copy]");
+  if (!btn) return;
+  var value = btn.getAttribute("data-copy") || "";
+  var done = function () {
+    // Key tetap terlihat; hanya label status di sampingnya yang berubah.
+    btn.classList.add("is-copied");
+    var label = btn.querySelector(".key-copy-state");
+    if (label) label.textContent = "Tersalin";
+    setTimeout(function () {
+      btn.classList.remove("is-copied");
+      if (label) label.textContent = "Salin";
+    }, 1600);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(value).then(done).catch(function () {});
+    return;
+  }
+  // fallback http/localhost: pakai textarea tersembunyi
+  var ta = document.createElement("textarea");
+  ta.value = value;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); done(); } catch (_) {}
+  ta.remove();
+});
+
+// Switch API key: PATCH /api-keys/{id}, state dan status di baris ikut berubah.
+document.addEventListener("submit", function (event) {
+  var form = event.target;
+  if (!form.matches || !form.matches("form[data-api-key-toggle]")) return;
+  event.preventDefault();
+  var button = form.querySelector(".switch");
+  if (!button || button.dataset.busy === "1") return;
+  var id = button.getAttribute("data-api-key-id");
+  var next = button.getAttribute("data-api-key-active") !== "true";
+  button.dataset.busy = "1";
+
+  fetch("/api-keys/" + encodeURIComponent(id), {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: "active=" + next,
+  })
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+    .then(function (data) {
+      button.setAttribute("data-api-key-active", String(data.active));
+      button.setAttribute("aria-checked", String(data.active));
+      button.classList.toggle("is-on", data.active);
+      var label = data.active ? "Nonaktifkan key" : "Aktifkan key";
+      button.setAttribute("aria-label", label);
+      button.setAttribute("title", label);
+      var row = form.closest("tr");
+      if (row) {
+        var cells = row.querySelectorAll("td");
+        var last = cells[cells.length - 1];
+        if (last) last.textContent = data.status;
+      }
+      if (window.__toast) window.__toast(data.active ? "API key diaktifkan" : "API key dinonaktifkan", "ok");
+    })
+    .catch(function () {
+      if (window.__toast) window.__toast("Gagal mengubah status key", "error");
+    })
+    .finally(function () {
+      delete button.dataset.busy;
+    });
+}, true);

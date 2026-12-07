@@ -236,6 +236,24 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 /* sidebar dianimasikan GSAP; width dikelola JS saat transisi */
 .sidebar{will-change:width}
 
+/* API key: key baru bisa diklik untuk copy, dan switch aktif/non-aktif */
+.key-reveal{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.key-reveal-label{font-size:12px;color:var(--muted)}
+.key-copy{display:inline-flex;align-items:center;gap:10px;height:auto;min-height:40px;padding:9px 12px;border:1px dashed #c7e0f5;border-radius:10px;background:#f6fbff;color:var(--text);text-align:left;cursor:pointer}
+.key-copy code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+.key-copy svg{width:16px;height:16px;flex:0 0 16px;color:var(--accent)}
+.key-copy:hover{background:#eef7ff;border-color:var(--accent)}
+.key-copy-state{flex:0 0 auto;font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--accent);text-transform:uppercase}
+.key-copy.is-copied{border-color:#1f9d55}
+.key-copy.is-copied .key-copy-state{color:#1f9d55}
+.key-copy.is-copied svg{color:#1f9d55}
+.switch{width:42px;height:24px;min-width:42px;padding:0;border-radius:999px;border:1px solid #cfdff0;background:#e6eef7;position:relative;cursor:pointer;transition:background-color .18s ease,border-color .18s ease}
+.switch .switch-knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,49,75,.25);transition:transform .18s ease}
+.switch.is-on{background:var(--accent);border-color:var(--accent)}
+.switch.is-on .switch-knob{transform:translateX(18px)}
+.switch:hover{box-shadow:0 0 0 3px rgba(47,107,255,.14)}
+.switch:focus-visible{box-shadow:0 0 0 3px rgba(47,107,255,.35)}
+
 /* dialog konfirmasi reusable (komponen "confirm") */
 .dlg{width:min(420px,calc(100vw - 32px));padding:0;margin:auto;position:fixed;inset:0;height:fit-content;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);color:var(--text);box-shadow:0 24px 60px rgba(20,49,75,.22)}
 .dlg::backdrop{background:rgba(11,21,32,.45);backdrop-filter:blur(2px)}
@@ -315,6 +333,10 @@ html.dark .dt-icon-btn:hover{background:#173048;color:var(--accent)}
 html.dark .dt-icon{background:#132434;border-color:#22384a;color:#b9cfe2}
 html.dark .dt-icon:hover{background:#173048;color:var(--accent)}
 html.dark .dt-icon.danger:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
+html.dark .key-copy{background:#0e1c29;border-color:#22384a}
+html.dark .key-copy:hover{background:#132434;border-color:var(--accent)}
+html.dark .switch{background:#1a2a3a;border-color:#28405a}
+html.dark .switch.is-on{background:var(--accent);border-color:var(--accent)}
 html.dark .dt-page{background:#101f2d;border-color:#22384a;color:#b9cfe2}
 html.dark .dt-page:hover{background:#173048}
 html.dark .dt-page.active{background:var(--accent);border-color:var(--accent);color:#07131f}

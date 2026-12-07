@@ -21,15 +21,30 @@ func HashAPIKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func NewAPIKey() (plain, hash, prefix string, err error) {
+// NewAPIKey membuat key acak 64 hex. Prefix dan suffix adalah satu-satunya bagian
+// yang boleh dikirim ke klien; sisanya hanya tersimpan sebagai hash.
+func NewAPIKey() (plain, hash, prefix, suffix string, err error) {
 	buf := make([]byte, 32)
 	if _, err = rand.Read(buf); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	plain = hex.EncodeToString(buf)
 	hash = HashAPIKey(plain)
-	prefix = plain[:8]
+	prefix, suffix = KeyParts(plain)
 	return
+}
+
+// KeyParts memotong plain key menjadi prefix (8 char) dan suffix (4 char terakhir).
+// Dua bagian ini yang dipakai UI untuk menampilkan key tanpa membocorkan isinya.
+func KeyParts(plain string) (prefix, suffix string) {
+	prefix, suffix = plain, ""
+	if len(plain) > 8 {
+		prefix = plain[:8]
+	}
+	if len(plain) > 12 {
+		suffix = plain[len(plain)-4:]
+	}
+	return prefix, suffix
 }
 
 func HashPassword(pw string) (string, error) {

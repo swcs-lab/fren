@@ -55,7 +55,8 @@ func run() error {
 		return err
 	}
 	if cfg.BootstrapAPIKey != "" {
-		if err := st.BootstrapKey("bootstrap", cfg.BootstrapAPIKey, auth.HashAPIKey(cfg.BootstrapAPIKey), prefix(cfg.BootstrapAPIKey)); err != nil {
+		kp, ks := auth.KeyParts(cfg.BootstrapAPIKey)
+		if err := st.BootstrapKey("bootstrap", cfg.BootstrapAPIKey, auth.HashAPIKey(cfg.BootstrapAPIKey), kp, ks); err != nil {
 			return err
 		}
 	}
@@ -85,13 +86,6 @@ func run() error {
 	default:
 		return errors.New("usage: sawangfr [serve|healthcheck|vector <img>|learn <dir>|test <dir>]")
 	}
-}
-
-func prefix(key string) string {
-	if len(key) >= 8 {
-		return key[:8]
-	}
-	return key
 }
 
 func serve(cfg *config.Config, st *store.Store, rec *face.Recognizer) error {

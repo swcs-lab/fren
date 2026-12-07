@@ -77,7 +77,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 			return
 		}
 		s.noStore(w)
-		if r.Method == http.MethodPost && !sameOrigin(r) {
+		if (r.Method == http.MethodPost || r.Method == http.MethodPatch) && !sameOrigin(r) {
 			s.fail(w, r, http.StatusForbidden, "invalid origin")
 			return
 		}
@@ -859,23 +859,20 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 	}
 	rows := make([]dtRow, 0, len(keys))
 	for _, k := range keys {
+		active := !k.RevokedAt.Valid
 		status := "active"
-		if k.RevokedAt.Valid {
-			status = "revoked"
+		if !active {
+			status = "disabled"
 		}
 		last := "-"
 		if k.LastUsedAt.Valid {
 			last = k.LastUsedAt.Time.Format("02 Jan 2006 15:04")
 		}
-		id := stdhtml.EscapeString(k.ID)
-		action := actionRow("—")
-		if status == "active" {
-			action = actionRow(string(confirmForm("/api-keys/"+id+"/revoke", "Revoke API key?",
-				"Key \""+k.Name+"\" langsung berhenti bekerja. Integrasi yang memakainya akan 401.", "Revoke key")))
-		}
+		action := actionRow(apiKeySwitch(k.ID, active))
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(k.Name)),
 			safeHTML(stdhtml.EscapeString(k.Prefix)),
+			safeHTML(stdhtml.EscapeString(k.Suffix)),
 			safeHTML(k.CreatedAt.Format("02 Jan 2006 15:04")),
 			safeHTML(last),
 			safeHTML(status),
@@ -883,10 +880,9 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 	}
 	data := s.base("API Keys", "api-keys")
 	data["NewKey"] = newKey
-	dt := buildDT("dt-keys", "/api-keys", "Search key name", q, "/api-keys", []string{"Name", "Prefix", "Created", "Last used", "Status"}, rows, page, size, total)
-	dt.AddURL, dt.AddLabel = "/api-keys", "Buat API key"
+	dt := buildDT("dt-keys", "/api-keys", "Search key name", q, "/api-keys", []string{"Name", "Prefix", "Suffix", "Created", "Last used", "Status"}, rows, page, size, total)
 	dt.RefreshURL = "/api-keys"
-	dt.EmptyText = "Belum ada API key. Buat lewat tombol + di atas."
+	dt.EmptyText = "Belum ada API key. Buat lewat form di atas."
 	if wantsDTJSON(r) {
 		writeDTJSON(w, dt)
 		return
@@ -1020,16 +1016,58 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/api-keys", http.StatusSeeOther)
 		return
 	}
-	plain, hash, prefix, err := auth.NewAPIKey()
+	plain, hash, prefix, suffix, err := auth.NewAPIKey()
 	if err != nil {
 		http.Error(w, "failed to create key", http.StatusInternalServerError)
 		return
 	}
-	if _, err := s.st.InsertAPIKey(name, prefix, hash); err != nil {
+	if _, err := s.st.InsertAPIKey(name, prefix, suffix, hash); err != nil {
 		http.Error(w, "failed to save key", http.StatusInternalServerError)
 		return
 	}
 	s.renderAPIKeys(w, r, plain)
+}
+
+// apiKeySwitch merender switch on/off yang mengirim PATCH ke /api-keys/{id}.
+func apiKeySwitch(id string, active bool) string {
+	label := "Nonaktifkan key"
+	if !active {
+		label = "Aktifkan key"
+	}
+	on := ""
+	if active {
+		on = " is-on"
+	}
+	checked := ""
+	if active {
+		checked = " checked"
+	}
+	return `<form class="dt-action" data-api-key-toggle>` +
+		`<button class="switch` + on + `" type="submit" data-api-key-id="` + stdhtml.EscapeString(id) + `"` +
+		` data-api-key-active="` + strconv.FormatBool(active) + `" role="switch" aria-checked="` + strconv.FormatBool(active) + `"` +
+		` aria-label="` + stdhtml.EscapeString(label) + `" title="` + stdhtml.EscapeString(label) + `">` +
+		`<span class="switch-knob"></span></button>` +
+		`<input type="hidden" name="active" value="` + strconv.FormatBool(!active) + `"` + checked + `>` +
+		`</form>`
+}
+
+// toggleAPIKey memproses PATCH /api-keys/{id} (switch aktif/non-aktif).
+func (s *Server) toggleAPIKey(w http.ResponseWriter, r *http.Request) {
+	active := r.FormValue("active") == "true"
+	err := s.st.SetAPIKeyActive(r.PathValue("id"), active)
+	if errors.Is(err, store.ErrNotFound) {
+		s.fail(w, r, http.StatusNotFound, "api key not found")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "failed to update key")
+		return
+	}
+	status := "disabled"
+	if active {
+		status = "active"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "active": active, "status": status})
 }
 
 func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) {

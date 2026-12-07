@@ -99,7 +99,7 @@ func TestModelsLifecycle(t *testing.T) {
 func TestAPIKeys(t *testing.T) {
 	st := openTest(t)
 	h := uuid.NewString()
-	if _, err := st.InsertAPIKey("k", "abcdefgh", h); err != nil {
+	if _, err := st.InsertAPIKey("k", "abcdefgh", "wxyz", h); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.FindAPIKey(h); err != nil {

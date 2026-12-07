@@ -1252,3 +1252,51 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada.
 
+
+---
+
+## 2026-12-07T18:02:31Z — PLAN — API key: copy, switch PATCH, prefix+suffix backend
+
+# PLAN — API key: copy, switch PATCH, prefix+suffix backend
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Key baru ditampilkan mentah sebagai hex 64 karakter tanpa affordance menyalin.
+- Datatable API keys punya tombol add padahal form create sudah ada di atasnya.
+- Status key hanya bisa di-revoke permanen; tidak ada cara menonaktifkan sementara lalu mengaktifkan lagi.
+- Kolom hanya menampilkan prefix; tidak ada suffix untuk membedakan key yang prefix-nya mirip.
+
+## 2. Tujuan
+- Key baru tampil dengan tombol salin (klik → clipboard, label berubah "Tersalin").
+- Tombol add dihapus dari datatable API keys (komponen tetap mendukung kalau dipakai halaman lain).
+- Switch aktif/non-aktif di kolom Action memakai `PATCH /api-keys/{id}`.
+- Prefix (8 char) dan suffix (4 char terakhir) dipotong di backend; key penuh tidak pernah dikirim ke UI setelah pembuatan.
+
+## 3. Perubahan
+- `internal/auth`: `KeyParts()` + `NewAPIKey()` mengembalikan prefix & suffix.
+- `internal/store`: kolom `suffix` (schemaVersion 2 + `ALTER TABLE` idempoten), `InsertAPIKey(name, prefix, suffix, hash)`, `SetAPIKeyActive()`, scan suffix di list/find, `BootstrapKey` ikut suffix.
+- `internal/api/handlers.go`: `apiKeySwitch()`, `toggleAPIKey()` (PATCH → JSON), kolom Suffix, hapus `AddURL` untuk `/api-keys`.
+- `internal/api/api.go`: route `PATCH /api-keys/{id}`, guard same-origin untuk PATCH, CORS allow PATCH.
+- `cmd/sawangfr/main.go`: bootstrap memakai `auth.KeyParts`.
+- `web/public/templates/views/app/apikeys.html`: key baru jadi tombol copy + label Salin.
+- `web/src/legacy.js`: handler copy (clipboard + fallback execCommand) dan submit switch via fetch PATCH dengan toast.
+- `web/src/app.css`: gaya `.key-copy`, `.key-copy-state`, `.switch` light + dark.
+- Test: `TestAPIKeyListShowsOnlyPrefixSuffix`, `TestToggleAPIKey`, update `TestAPIKey`, `TestKeyPartsShort`, penyesuaian test dialog/refresh.
+
+## 4. Fase
+- [x] Prefix + suffix dipotong di backend (kolom DB + migrasi)
+- [x] Key baru bisa diklik untuk copy
+- [x] Hapus tombol add di datatable API keys
+- [x] Switch aktif/non-aktif via PATCH
+- [x] Test Go + E2E hijau, `./test.sh` 9/9
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- Migrasi kolom suffix berjalan di DB lama (ALTER TABLE); data lama mendapat suffix kosong sampai key dibuat ulang.
+- Switch memakai `revoked_at` sebagai status: menonaktifkan sama dengan revoke sementara, bukan menghapus baris.
+- Key plaintext tetap dikirim sekali saat pembuatan (tidak bisa dihindari agar user bisa menyalin).
+
+## 6. Pertanyaan terbuka
+- Tidak ada.
+

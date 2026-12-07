@@ -77,8 +77,23 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await page.goto("/api-keys");
     await page.fill('input[name="name"]', "e2e");
     await page.click('button:has-text("Create key")');
-    const apiKey = (await page.locator("code").first().textContent())!.trim();
+    const apiKey = (await page.locator(".key-copy").getAttribute("data-copy"))!.trim();
     expect(apiKey.length).toBeGreaterThan(20);
+    // key baru bisa diklik untuk copy, dan tabel hanya menampilkan prefix + suffix
+    await expect(page.locator(".key-copy code")).toHaveText(apiKey);
+    await expect(page.locator(".dt-table thead")).toContainText("Suffix");
+    await expect(page.locator(".dt-table tbody")).not.toContainText(apiKey);
+    await expect(page.locator('.dt-tools a[title="Buat API key"]')).toHaveCount(0);
+
+    // switch aktif/non-aktif lewat PATCH
+    const sw = page.locator(".switch").first();
+    await expect(sw).toHaveAttribute("aria-checked", "true");
+    await sw.click();
+    await expect(page.locator(".switch").first()).toHaveAttribute("aria-checked", "false");
+    await expect(page.locator(".dt-table tbody tr").first().locator("td").last()).toHaveText("disabled");
+    // nyalakan lagi supaya langkah berikutnya tetap bisa memakai key
+    await page.locator(".switch").first().click();
+    await expect(page.locator(".switch").first()).toHaveAttribute("aria-checked", "true");
 
     // enroll 2 person, 10 gambar masing-masing
     const people: [string, string][] = [["raffi-ahmad", "raffi-ahmad"], ["maudy-ayunda", "maudy-ayunda"]];

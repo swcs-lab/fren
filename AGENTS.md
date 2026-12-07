@@ -37,6 +37,13 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - Kalau semua pertanyaan terjawab, tulis satu baris: `Tidak ada; semua pertanyaan sudah dijawab.` — jangan kosongkan heading-nya.
 - Saat revisi PLAN karena permintaan baru: **perbarui** bagian yang terdampak, jangan menumpuk catatan revisi berlapis di akhir dokumen.
 
+### Format wajib PLAN.md
+
+- **Skema database**: kalau PLAN menyentuh skema (tabel/kolom/index baru, migrasi, drop), tulis **query SQL-nya dulu**, lalu **di bawahnya diagram Mermaid ERD** (`erDiagram`) yang mencerminkan kondisi setelah perubahan. Jangan hanya salah satu.
+  urutan: query SQL → ` ```mermaid erDiagram ... ``` ` → catatan migrasi (versi schema, fallback).
+  ERD wajib memuat relasi antar tabel yang berubah (mis. `persons ||--o{ vectors`), primary key, dan kolom penting hasil perubahan.
+- **Fase**: daftar fase (`## 4. Fase`) diikuti **diagram Mermaid** (`flowchart`) yang menggambarkan urutan/ketergantungan fase, supaya alur kerja terlihat jelas. Node = fase (F1, F2, …), edge = urutan atau ketergantungan. Fase yang belum selesai boleh ditandai berbeda (mis. `classDef todo`).
+
 ## Aturan wajib
 
 1. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.

@@ -56,6 +56,63 @@ ALTER TABLE identify_log DROP COLUMN model_id;
 
 Migrasi v2→v3 dijalankan dalam satu transaksi; kalau `DROP COLUMN` tidak didukung versi SQLite tertentu, fallback: buat tabel `identify_log_new` tanpa `model_id`, salin, rename (didokumentasikan di kode).
 
+**ERD setelah perubahan (skema v3):**
+
+```mermaid
+erDiagram
+    persons ||--o{ vectors : "punya referensi"
+    persons ||--o{ identify_reviews : "kandidat match"
+    persons ||--o{ identify_log : "hasil identify"
+
+    persons {
+        TEXT id PK
+        TEXT name UK "UNIQUE COLLATE NOCASE"
+        TEXT photo "path /storage/photos"
+        DATETIME created_at
+    }
+    vectors {
+        TEXT id PK
+        TEXT person_id FK "ON DELETE CASCADE"
+        BLOB embedding "128 float32"
+        DATETIME created_at
+    }
+    identify_reviews {
+        TEXT id PK
+        TEXT person_id FK "NOT NULL, hanya MATCH"
+        REAL distance "CHECK distance > 0"
+        TEXT photo_path "storage/photos/tmp"
+        TEXT box_json "x,y,w,h wajah"
+        BLOB embedding "dipakai saat Ya"
+        DATETIME created_at
+    }
+    identify_log {
+        INTEGER id PK
+        TEXT person_id FK "nullable"
+        REAL distance
+        TEXT status "MATCH / UNKNOWN"
+        TEXT source "api / playground"
+        TEXT request_id
+        DATETIME created_at
+    }
+    api_keys {
+        TEXT id PK
+        TEXT name
+        TEXT prefix
+        TEXT suffix
+        TEXT hash UK
+        DATETIME created_at
+        DATETIME last_used_at
+        DATETIME revoked_at "NULL = aktif"
+    }
+    settings {
+        TEXT key PK
+        TEXT value
+        DATETIME updated_at
+    }
+```
+
+Catatan ERD: tabel **`models` dihapus** dan kolom **`identify_log.model_id` dihapus**, jadi relasi `models` yang lama tidak ada lagi. `api_keys` dan `settings` berdiri sendiri (tanpa relasi).
+
 Store:
 - `CreateReview(personID, distance, photoPath, boxJSON, embedding) (id, error)`
 - `RandomPendingReview() (Review, error)` — pakai `ORDER BY RANDOM() LIMIT 1`
@@ -121,6 +178,25 @@ Store:
 - [ ] F7 — Dokumentasi (`AGENTS.md`, `README.md`, `DESIGN.md` bila perlu)
 - [ ] F8 — Loop Engineering: `make test`, `./test.sh` 9/9, `make e2e`, screenshot 1280 & 390 light+dark
 - [ ] F9 — Arsip PLAN + commit
+
+**Alur fase:**
+
+```mermaid
+flowchart TD
+    F1["F1 — Skema v3 + store review"] --> F2["F2 — Simpan kandidat dari identify"]
+    F2 --> F3["F3 — Halaman /training (kartu Ya/Tidak)"]
+    F1 --> F6["F6 — Hapus train head + tabel models"]
+    F2 --> F4["F4 — Playground 2 sisi + overlay kotak"]
+    F4 --> F5["F5 — Komponen tab File/Kamera"]
+    F3 --> F7["F7 — Dokumentasi"]
+    F5 --> F7
+    F6 --> F7
+    F7 --> F8["F8 — Loop Engineering"]
+    F8 --> F9["F9 — Arsip PLAN + commit"]
+
+    classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9 todo
+```
 
 ## 5. Risiko
 1. **Menghapus tabel `models` tidak bisa dibatalkan**; data versi model lama hilang. Baseline `v0` memang tidak lagi bermakna karena tidak ada override head.

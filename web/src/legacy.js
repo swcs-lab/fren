@@ -70,6 +70,34 @@
   window.addEventListener("popstate", markActive);
   markActive();
 
+  // Search datatable: debounce htmx mengganti #page, jadi fokus input hilang.
+  // Simpan elemen yang sedang fokus, lalu pulihkan ke input search baru setelah swap.
+  var focusSearch = false;
+  document.addEventListener("focusin", function (event) {
+    focusSearch = !!(event.target.closest && event.target.closest("[data-dt-search] input"));
+  });
+  document.body.addEventListener("htmx:afterSwap", function () {
+    if (!focusSearch) return;
+    var input = document.querySelector("[data-dt-search] input[name=q]");
+    if (!input) return;
+    var end = input.value.length;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(end, end);
+  });
+
+  // Tombol refresh datatable: muat ulang tabel yang sedang tampil (termasuk q/page).
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest("[data-dt-refresh]");
+    if (!button) return;
+    event.preventDefault();
+    var url = window.location.pathname + window.location.search;
+    if (window.htmx) {
+      window.htmx.ajax("GET", url, { target: "#page", swap: "innerHTML" });
+    } else {
+      window.location.reload();
+    }
+  });
+
   document.addEventListener("change", function (event) {
     var select = event.target.closest && event.target.closest(".dt-size");
     if (!select) return;

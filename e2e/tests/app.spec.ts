@@ -105,10 +105,38 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator("table thead th").first()).toHaveText("Action");
     await expect(page.locator("table")).toContainText("raffi-ahmad");
     await expect(page.locator("table")).toContainText("maudy-ayunda");
-    await page.click('a:has-text("raffi-ahmad")');
+    await expect(page.locator("table")).not.toContainText("Validations");
+    // nama bukan link lagi; navigasi lewat tombol Vectors
+    await expect(page.locator('table a.person-link')).toHaveCount(0);
+    await page.click('tr:has-text("raffi-ahmad") a:has-text("Vectors")');
     await expect(page).toHaveURL(/dataset\/.+/);
     await expect(page.locator("h2").filter({ hasText: "raffi-ahmad" })).toBeVisible();
     await expect(page.locator("body")).toContainText("Embedding");
+
+    // footer bahasa Indonesia + tombol ikon toolbar
+    await page.goto("/dataset");
+    await expect(page.locator(".dt-left")).toContainText("Tampilkan");
+    await expect(page.locator(".dt-left")).toContainText("dari total 2 data");
+    await expect(page.locator(".dt-tools a")).toHaveAttribute("href", "/dataset/new");
+    await expect(page.locator(".dt-tools button[data-dt-refresh]")).toHaveCount(1);
+
+    // rename person lewat aksi Edit
+    await page.click('tr:has-text("raffi-ahmad") a:has-text("Edit")');
+    await expect(page.locator('input[name="name"]')).toHaveValue("raffi-ahmad");
+    await page.fill('input[name="name"]', "raffi-baru");
+    await page.click('button:has-text("Simpan")');
+    await page.goto("/dataset");
+    await expect(page.locator("table")).toContainText("raffi-baru");
+
+    // fokus search pulih setelah debounce selesai
+    const search = page.locator('input[name="q"]');
+    await search.click();
+    await search.fill("raffi");
+    await expect(page.locator("table")).toContainText("raffi-baru");
+    await expect(page.locator("table")).not.toContainText("maudy-ayunda");
+    await expect(page.locator('input[name="q"]')).toBeFocused();
+    await page.fill('input[name="q"]', "");
+    await expect(page.locator("table")).toContainText("maudy-ayunda");
 
     // training
     await page.goto("/training");

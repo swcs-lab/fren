@@ -24,6 +24,7 @@ import (
 	"sawang-face-recognition/internal/train"
 	"sawang-face-recognition/web"
 
+	"github.com/google/uuid"
 	"github.com/viant/sqlite-vec/vector"
 )
 
@@ -372,25 +373,149 @@ func (s *Server) pageDataset(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]dtRow, 0, len(items))
 	for _, p := range items {
-		id := stdhtml.EscapeString(p.ID)
-		action := safeHTML(`<a class="pill blue" href="/dataset/` + id + `" hx-get="/dataset/` + id + `" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">View</a>`)                                        //nolint:gosec // id sudah di-escape
-		name := safeHTML(`<a class="person-link" href="/dataset/` + id + `" hx-get="/dataset/` + id + `" hx-target="#page" hx-swap="innerHTML" hx-push-url="true"><b>` + stdhtml.EscapeString(p.Name) + `</b></a>`) //nolint:gosec // escaped
+		id := url.PathEscape(p.ID)
+		action := safeHTML(`<a class="pill blue" href="/dataset/` + id + `" hx-get="/dataset/` + id + `" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Vectors</a>` + //nolint:gosec // id sudah di-escape
+			`<a class="pill" href="/dataset/` + id + `/edit" hx-get="/dataset/` + id + `/edit" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Edit</a>`) //nolint:gosec // id sudah di-escape
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
-			name,
+			safeHTML(stdhtml.EscapeString(p.Name)),            //nolint:gosec // escaped
 			safeHTML(strconv.Itoa(p.Vectors)),                 //nolint:gosec // angka
-			safeHTML(strconv.Itoa(p.Validations)),             //nolint:gosec // angka
 			safeHTML(strconv.Itoa(p.Matches)),                 //nolint:gosec // angka
 			safeHTML(p.CreatedAt.Format("02 Jan 2006 15:04")), //nolint:gosec // timestamp
 		}})
 	}
 	data := s.base("Dataset", "dataset")
-	data["DT"] = buildDT("dt-dataset", "/dataset", "Search name", q, "/dataset", []string{"Name", "Vectors", "Validations", "Matches", "Created"}, rows, page, size, total)
+	dt := buildDT("dt-dataset", "/dataset", "Search name", q, "/dataset", []string{"Name", "Vectors", "Matches", "Created"}, rows, page, size, total)
+	dt.AddURL, dt.AddLabel = "/dataset/new", "Tambah person"
+	dt.RefreshURL = "/dataset"
+	dt.EmptyText = "Belum ada person. Tambah lewat tombol + di atas."
+	data["DT"] = dt
 	s.render(w, r, "dataset.html", data)
 }
 
 func (s *Server) deletePersonDash(w http.ResponseWriter, r *http.Request) {
 	if photo, err := s.st.DeletePerson(r.PathValue("id")); err == nil && photo != "" {
 		_ = os.Remove(photo) //nolint:gosec // path dari DB, dibuat server
+	}
+	s.notifyDashboard()
+	http.Redirect(w, r, "/dataset", http.StatusSeeOther)
+}
+
+func (s *Server) pageDatasetNew(w http.ResponseWriter, r *http.Request) {
+	data := s.base("Tambah person", "dataset")
+	data["PageDescription"] = "Tambahkan person baru beserta vektor referensi dari foto."
+	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}}
+	data["Action"] = "/dataset/new"
+	data["Error"] = r.URL.Query().Get("error")
+	s.render(w, r, "dataset-new.html", data)
+}
+
+// createPersonDash: form dashboard, bukan API. Validasi bentuk di sini, pemrosesan di embedUpload.
+func (s *Server) createPersonDash(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(maxUploadBytes); err != nil { //nolint:gosec // body dibatasi
+		redirectDatasetError(w, r, "invalid")
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" || len(name) > 64 {
+		redirectDatasetError(w, r, "name")
+		return
+	}
+	if _, err := s.st.PersonByName(name); err == nil {
+		redirectDatasetError(w, r, "duplicate")
+		return
+	}
+	files := r.MultipartForm.File["image"]
+	if len(files) == 0 {
+		redirectDatasetError(w, r, "image")
+		return
+	}
+	var embeddings [][]byte
+	var photoPath string
+	for i, fh := range files {
+		emb, jpg, err := s.embedUpload(fh)
+		if err != nil {
+			s.removePhoto(photoPath)
+			redirectDatasetError(w, r, err.Error())
+			return
+		}
+		embeddings = append(embeddings, emb)
+		if i == 0 {
+			photoPath = filepath.Join(s.cfg.PhotosDir(), uuid.Must(uuid.NewV7()).String()+".jpg")
+			if err := os.WriteFile(photoPath, jpg, 0o600); err != nil { //nolint:gosec // path dibuat server
+				redirectDatasetError(w, r, "photo")
+				return
+			}
+		}
+	}
+	if _, err := s.st.CreatePerson(name, photoPath, embeddings); err != nil {
+		s.removePhoto(photoPath)
+		redirectDatasetError(w, r, "save")
+		return
+	}
+	s.metrics.inc("person_enrolled_total")
+	s.notifyDashboard()
+	http.Redirect(w, r, "/dataset", http.StatusSeeOther)
+}
+
+func (s *Server) removePhoto(path string) {
+	if path != "" {
+		_ = os.Remove(path) //nolint:gosec // path dibuat server
+	}
+}
+
+// redirectDatasetError mengirim pesan asli (bukan kode) sebagai query, template yang meng-escape.
+func redirectDatasetError(w http.ResponseWriter, r *http.Request, msg string) {
+	http.Redirect(w, r, "/dataset/new?error="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) pageDatasetEdit(w http.ResponseWriter, r *http.Request) {
+	p, err := s.st.GetPerson(r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.renderDatasetEdit(w, r, p, r.URL.Query().Get("error"))
+}
+
+func (s *Server) renderDatasetEdit(w http.ResponseWriter, r *http.Request, p store.Person, msg string) {
+	data := s.base("Edit person", "dataset")
+	data["PageDescription"] = "Ganti nama person. Vektor dan foto tidak berubah."
+	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}}
+	data["Action"] = "/dataset/" + url.PathEscape(p.ID) + "/edit"
+	data["PersonID"] = p.ID
+	data["Name"] = p.Name
+	data["Error"] = msg
+	s.render(w, r, "dataset-edit.html", data)
+}
+
+func (s *Server) renamePersonDash(w http.ResponseWriter, r *http.Request) {
+	p, err := s.st.GetPerson(r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" || len(name) > 64 {
+		s.renderDatasetEdit(w, r, p, "Nama wajib diisi, 1 sampai 64 karakter.")
+		return
+	}
+	if name != p.Name {
+		if other, err := s.st.PersonByName(name); err == nil && other.ID != p.ID {
+			s.renderDatasetEdit(w, r, p, "Nama \""+name+"\" sudah dipakai person lain.")
+			return
+		}
+		if err := s.st.RenamePerson(p.ID, name); err != nil {
+			s.renderDatasetEdit(w, r, p, "Gagal menyimpan nama.")
+			return
+		}
 	}
 	s.notifyDashboard()
 	http.Redirect(w, r, "/dataset", http.StatusSeeOther)
@@ -1034,6 +1159,10 @@ type dtData struct {
 	SearchURL         string
 	SearchPlaceholder string
 	SearchValue       string
+	AddURL            string
+	AddLabel          string
+	RefreshURL        string
+	EmptyText         string
 	BaseURL           string
 	Query             string
 	Headers           []string

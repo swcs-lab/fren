@@ -1028,3 +1028,56 @@ Catatan rilis UI (v2): tema dashboard/login menjadi **light blue** mengikuti des
 
 Catatan implementasi: handler API dan dashboard berada di package `internal/api` sebagai satu adapter HTTP; view-model dashboard memakai struct/map lokal, sedangkan response `/api/v1` memakai DTO di `internal/api/dto`.
 
+
+---
+
+## 2026-12-07T10:10:45Z — PLAN — revisi datatable dashboard
+
+# PLAN — revisi datatable dashboard
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Halaman Dataset: kolom `Validations` dan `Matches` menampilkan angka yang sama-sama berasal dari `identify_log`, membingungkan.
+- Nama person bisa diklik, sementara sudah ada tombol aksi di kolom Action → dua jalur untuk tujuan yang sama.
+- Fokus search hilang setiap debounce selesai (htmx swap mengganti `#page`).
+- Belum ada aksi tambah data dan refresh cepat di dekat search.
+- Footer masih Inggris ("Show 10 of 3").
+- Belum ada cara mengganti nama person dari dashboard (hanya API + hapus).
+
+## 2. Tujuan
+- Satu kolom statistik yang jelas (Matches saja), nama tidak lagi bisa diklik.
+- Fokus search kembali ke input setelah request debounce selesai.
+- Tombol ikon Phosphor: tambah data + refresh, di kiri search.
+- Footer bahasa Indonesia: "Tampilkan 10 dari total N data".
+- Aksi Edit nama di kolom Action (bukan hanya API).
+
+## 3. Perubahan
+- `web/public/templates/components/datatable.html`: toolbar kiri (tambah/refresh ikon) + search kanan, footer Indonesia.
+- `internal/api/handlers.go`: baris dataset (nama teks biasa, Matches saja), `dtData.AddURL/AddLabel/RefreshURL`, handler tambah/edit/rename person.
+- `internal/store/store.go`: `RenamePerson`, hapus `Validations` dari `Person` dan query list.
+- `internal/api/dto/dto.go`, `internal/api/api.go`: hapus field `validations`.
+- Route baru: `GET /dataset/new`, `POST /dataset/new`, `GET /dataset/{id}/edit`, `POST /dataset/{id}/edit`.
+- Template baru: `dataset-new.html`, `dataset-edit.html`.
+- `web/src/app.css`: gaya toolbar ikon + field form.
+- `web/src/legacy.js`: pulihkan fokus search setelah `htmx:afterSwap`, tombol refresh.
+- Test: store rename (duplikat case-insensitive), handler rename 409/303.
+- `e2e/tests/app.spec.ts`: navigasi lewat tombol Vectors (nama bukan link lagi).
+
+## 4. Fase
+- [x] Komponen datatable (toolbar ikon, footer Indonesia, AddURL/RefreshURL)
+- [x] Dataset: nama non-link, kolom Matches saja, aksi Vectors + Edit
+- [x] Tambah data person dari dashboard (`/dataset/new`)
+- [x] Edit nama person (`/dataset/{id}/edit`)
+- [x] Fokus search pulih setelah debounce
+- [x] Test Go + Vitest + E2E hijau, `make web` & `make build`
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- Menghapus `validations` dari response API = perubahan kontrak; field bertahan di DB, hanya tidak diekspos.
+- `web/dist` ikut berubah (di-commit, di-embed) → wajib `make web` sebelum `make build`.
+- E2E bergantung pada teks tombol "Vectors".
+
+## 6. Pertanyaan terbuka
+- Tidak ada; pilihan statistik jatuh ke Matches (jumlah pengenalan yang benar-benar cocok).
+

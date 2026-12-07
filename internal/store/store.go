@@ -17,13 +17,12 @@ import (
 const schemaVersion = 1
 
 type Person struct {
-	ID          string
-	Name        string
-	Photo       string
-	Vectors     int
-	Validations int
-	Matches     int
-	CreatedAt   time.Time
+	ID        string
+	Name      string
+	Photo     string
+	Vectors   int
+	Matches   int
+	CreatedAt time.Time
 }
 
 type Vector struct {
@@ -251,7 +250,6 @@ func (s *Store) ListPersons(page, size int, q string) ([]Person, int, error) {
 	//nolint:gosec // where hanya berisi fragmen konstan, nilai lewat placeholder
 	rows, err := s.db.Query(`SELECT p.id, p.name, COALESCE(p.photo,''), p.created_at,
 		(SELECT count(*) FROM vectors v WHERE v.person_id=p.id),
-		(SELECT count(*) FROM identify_log l WHERE l.person_id=p.id),
 		(SELECT count(*) FROM identify_log l WHERE l.person_id=p.id AND l.status='MATCH')
 		FROM persons p`+where+` ORDER BY p.name LIMIT ? OFFSET ?`, args...)
 	if err != nil {
@@ -261,12 +259,24 @@ func (s *Store) ListPersons(page, size int, q string) ([]Person, int, error) {
 	var out []Person
 	for rows.Next() {
 		var p Person
-		if err := rows.Scan(&p.ID, &p.Name, &p.Photo, &p.CreatedAt, &p.Vectors, &p.Validations, &p.Matches); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Photo, &p.CreatedAt, &p.Vectors, &p.Matches); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, p)
 	}
 	return out, total, rows.Err()
+}
+
+// RenamePerson mengganti nama; duplikat (case-insensitive) ditolak UNIQUE.
+func (s *Store) RenamePerson(id, name string) error {
+	res, err := s.db.Exec(`UPDATE persons SET name=? WHERE id=?`, name, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) PersonByName(name string) (Person, error) {

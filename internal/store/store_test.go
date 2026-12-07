@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -135,5 +136,28 @@ func TestRecentActivityLastHour(t *testing.T) {
 	}
 	if len(act) != 2 || act[0].Name != "alice" || act[0].Count != 2 || act[1].Name != "bob" || act[1].Count != 1 {
 		t.Fatalf("activity = %+v", act)
+	}
+}
+
+func TestRenamePerson(t *testing.T) {
+	st := openTest(t)
+	id, err := st.CreatePerson("alice", "", [][]byte{enc(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreatePerson("bob", "", [][]byte{enc(t, 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RenamePerson(id, "alice-baru"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := st.GetPerson(id); err != nil || p.Name != "alice-baru" {
+		t.Fatalf("person = %+v, %v", p, err)
+	}
+	if err := st.RenamePerson(id, "BOB"); err == nil {
+		t.Fatal("rename ke nama person lain harus gagal (UNIQUE)")
+	}
+	if err := st.RenamePerson(uuid.NewString(), "siapa"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rename id tak dikenal = %v", err)
 	}
 }

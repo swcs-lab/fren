@@ -1,9 +1,17 @@
 {{define "datatable"}}
 <div class="dt" id="{{.ID}}">
   <div class="dt-head">
+    <div class="dt-tools">
+      {{if .AddURL}}<a class="dt-icon-btn" href="{{.AddURL}}" hx-get="{{.AddURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true" title="{{.AddLabel}}" aria-label="{{.AddLabel}}">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>
+      </a>{{end}}
+      {{if .RefreshURL}}<button class="dt-icon-btn" type="button" data-dt-refresh="{{.RefreshURL}}" title="Muat ulang data" aria-label="Muat ulang data">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z"/></svg>
+      </button>{{end}}
+    </div>
     {{if .HasSearch}}
-    <form class="dt-search" hx-get="{{.SearchURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <form class="dt-search" hx-get="{{.SearchURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true" data-dt-search>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input type="search" name="q" value="{{.SearchValue}}" placeholder="{{.SearchPlaceholder}}"
              hx-get="{{.SearchURL}}" hx-trigger="input changed delay:400ms, search"
              hx-target="#page" hx-swap="innerHTML" hx-push-url="true" hx-include="closest form">
@@ -20,18 +28,18 @@
       {{range .Rows}}
         <tr><td class="col-action">{{.Action}}</td>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>
       {{else}}
-        <tr><td colspan="{{.Colspan}}" class="muted">No data.</td></tr>
+        <tr><td colspan="{{.Colspan}}" class="muted">{{if .EmptyText}}{{.EmptyText}}{{else}}No data.{{end}}</td></tr>
       {{end}}
       </tbody>
     </table>
   </div>
   <div class="dt-foot">
     <div class="dt-left">
-      <span>Show</span>
-      <select class="dt-size" data-base="{{.BaseURL}}" data-q="{{.Query}}" aria-label="Rows per page">
+      <span>Tampilkan</span>
+      <select class="dt-size" data-base="{{.BaseURL}}" data-q="{{.Query}}" aria-label="Jumlah baris per halaman">
         {{range .SizeOptions}}<option value="{{.Value}}" data-url="{{.URL}}" {{if .Selected}}selected{{end}}>{{.Value}}</option>{{end}}
       </select>
-      <span>of {{.Total}}</span>
+      <span>dari total {{.Total}} data</span>
     </div>
     <nav class="dt-pager" aria-label="Pagination">
       {{if .PrevURL}}<a class="dt-page" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">&lt;</a>{{else}}<span class="dt-page disabled">&lt;</span>{{end}}

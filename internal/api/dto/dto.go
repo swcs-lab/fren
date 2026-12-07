@@ -2,13 +2,12 @@
 package dto
 
 type Person struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Vectors     int    `json:"vectors"`
-	Validations int    `json:"validations"`
-	Matches     int    `json:"matches"`
-	PhotoURL    string `json:"photo_url"`
-	Created     string `json:"created_at"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Vectors  int    `json:"vectors"`
+	Matches  int    `json:"matches"`
+	PhotoURL string `json:"photo_url"`
+	Created  string `json:"created_at"`
 }
 
 type PersonPage struct {

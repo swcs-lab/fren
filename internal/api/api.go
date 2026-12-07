@@ -248,7 +248,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /", s.root)
 	mux.Handle("GET /dashboard", s.requireSession(http.HandlerFunc(s.pageDashboard)))
 	mux.Handle("GET /dataset", s.requireSession(http.HandlerFunc(s.pageDataset)))
+	mux.Handle("GET /dataset/new", s.requireSession(http.HandlerFunc(s.pageDatasetNew)))
+	mux.Handle("POST /dataset/new", s.requireSession(http.HandlerFunc(s.createPersonDash)))
 	mux.Handle("GET /dataset/{id}", s.requireSession(http.HandlerFunc(s.pagePerson)))
+	mux.Handle("GET /dataset/{id}/edit", s.requireSession(http.HandlerFunc(s.pageDatasetEdit)))
+	mux.Handle("POST /dataset/{id}/edit", s.requireSession(http.HandlerFunc(s.renamePersonDash)))
 	mux.Handle("POST /dataset/{id}/delete", s.requireSession(http.HandlerFunc(s.deletePersonDash)))
 	mux.Handle("GET /training", s.requireSession(http.HandlerFunc(s.pageTraining)))
 	mux.Handle("POST /training/train", s.requireSession(http.HandlerFunc(s.dashTrain)))
@@ -554,7 +558,7 @@ func toPersonDTO(p store.Person) dto.Person {
 	if p.Photo != "" {
 		photo = "/media/" + p.ID
 	}
-	return dto.Person{ID: p.ID, Name: p.Name, Vectors: p.Vectors, Validations: p.Validations, Matches: p.Matches, PhotoURL: photo, Created: p.CreatedAt.Format(time.RFC3339)}
+	return dto.Person{ID: p.ID, Name: p.Name, Vectors: p.Vectors, Matches: p.Matches, PhotoURL: photo, Created: p.CreatedAt.Format(time.RFC3339)}
 }
 
 // enroll godoc

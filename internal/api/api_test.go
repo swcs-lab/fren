@@ -596,3 +596,105 @@ func TestNotFoundPage(t *testing.T) {
 		t.Fatalf("body = %.120s", body)
 	}
 }
+
+// loginSession mengembalikan client dengan cookie sesi dashboard.
+func loginSession(t *testing.T, srv *httptest.Server) *http.Client {
+	t.Helper()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"12345678"}}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login = %d", resp.StatusCode)
+	}
+	return client
+}
+
+func TestDatasetRenameAndCreate(t *testing.T) {
+	srv, st, _, _ := testServer(t)
+	client := loginSession(t, srv)
+	id, err := st.CreatePerson("alice", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreatePerson("bob", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, name string) (int, string) {
+		form := url.Values{"name": {name}}
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Location")
+	}
+
+	// rename sukses
+	if code, loc := post("/dataset/"+id+"/edit", "alice-baru"); code != http.StatusSeeOther || loc != "/dataset" {
+		t.Fatalf("rename = %d %q", code, loc)
+	}
+	if p, _ := st.GetPerson(id); p.Name != "alice-baru" {
+		t.Fatalf("nama = %q", p.Name)
+	}
+
+	// nama duplikat: 200 + pesan, bukan redirect
+	if code, _ := post("/dataset/"+id+"/edit", "bob"); code != http.StatusOK {
+		t.Fatalf("rename duplikat = %d", code)
+	}
+
+	// nama kosong ditolak
+	if code, _ := post("/dataset/"+id+"/edit", "  "); code != http.StatusOK {
+		t.Fatalf("rename kosong = %d", code)
+	}
+
+	// tambah person tanpa foto: diarahkan balik dengan pesan
+	if code, loc := post("/dataset/new", "tanpa-foto"); code != http.StatusSeeOther ||
+		!strings.Contains(loc, "/dataset/new?error=") {
+		t.Fatalf("create tanpa foto = %d %q", code, loc)
+	}
+}
+
+func TestDatasetRowColumns(t *testing.T) {
+	srv, st, _, _ := testServer(t)
+	client := loginSession(t, srv)
+	emb, err := store.EncodeEmbedding([]float32{1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreatePerson("alice", "", [][]byte{emb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertIdentifyLog(id, "", "req", 0.2, "MATCH", "api"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Get(srv.URL + "/dataset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	text := string(body)
+	for _, want := range []string{">Vectors<", ">Edit<", "dari total 1 data", "Tampilkan"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("dataset tidak memuat %q", want)
+		}
+	}
+	if strings.Contains(text, "Validations") || strings.Contains(text, "person-link") {
+		t.Fatalf("kolom Validations/link nama masih ada")
+	}
+	if !strings.Contains(text, "alice") {
+		t.Fatal("nama person hilang")
+	}
+}

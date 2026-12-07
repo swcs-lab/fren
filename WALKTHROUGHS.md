@@ -1300,3 +1300,38 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada.
 
+
+---
+
+## 2026-12-07T18:07:15Z — PLAN — API key: switch dan delete berdampingan
+
+# PLAN — API key: switch dan delete berdampingan
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Saat mengubah kolom Action menjadi switch aktif/non-aktif, tombol delete dihapus. Itu keliru: switch (nonaktifkan sementara) dan delete (hapus permanen) adalah dua aksi berbeda.
+
+## 2. Tujuan
+- Kolom Action memuat keduanya: switch dan tombol delete.
+- Delete benar-benar menghapus baris key (bukan sekadar revoke), memakai dialog konfirmasi reusable.
+
+## 3. Perubahan
+- `internal/store/store.go`: `DeleteAPIKey(id)` menghapus baris; `ErrNotFound` kalau tidak ada. `RevokeAPIKey` dihapus karena tidak terpakai.
+- `internal/api/handlers.go`: kolom Action = `apiKeySwitch(...)` + `confirmForm("/api-keys/{id}/delete", ...)`; handler `deleteAPIKey` menggantikan `revokeAPIKey`.
+- `internal/api/api.go`: route `POST /api-keys/{id}/delete` (dari `/revoke`).
+- Test: `TestDeleteAPIKey` (store), pengecekan di `TestAPIKeyListShowsOnlyPrefixSuffix` bahwa switch dan delete sama-sama ada, E2E memeriksa keduanya.
+
+## 4. Fase
+- [x] Delete permanen di store + route + handler
+- [x] Switch dan delete tampil berdampingan di kolom Action
+- [x] Test Go + E2E hijau, `./test.sh` 9/9
+- [x] Arsip PLAN + commit
+
+## 5. Risiko
+- Delete tidak bisa dibatalkan; dialog menyebutkan akibatnya (integrasi akan 401).
+- Key yang dihapus hilang dari daftar; pemiliknya harus membuat key baru.
+
+## 6. Pertanyaan terbuka
+- Tidak ada.
+

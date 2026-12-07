@@ -266,7 +266,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /playground", s.requireSession(http.HandlerFunc(s.playgroundSubmit)))
 	mux.Handle("GET /api-keys", s.requireSession(http.HandlerFunc(s.pageAPIKeys)))
 	mux.Handle("POST /api-keys", s.requireSession(http.HandlerFunc(s.createAPIKey)))
-	mux.Handle("POST /api-keys/{id}/revoke", s.requireSession(http.HandlerFunc(s.revokeAPIKey)))
+	mux.Handle("POST /api-keys/{id}/delete", s.requireSession(http.HandlerFunc(s.deleteAPIKey)))
 	mux.Handle("PATCH /api-keys/{id}", s.requireSession(http.HandlerFunc(s.toggleAPIKey)))
 	mux.Handle("GET /origins", s.requireSession(http.HandlerFunc(s.pageOrigins)))
 	mux.Handle("POST /origins", s.requireSession(http.HandlerFunc(s.addOrigin)))

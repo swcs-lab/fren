@@ -556,9 +556,17 @@ func (s *Store) InsertAPIKey(name, prefix, suffix, hash string) (string, error) 
 	return id, err
 }
 
-func (s *Store) RevokeAPIKey(id string) error {
-	_, err := s.db.Exec(`UPDATE api_keys SET revoked_at=CURRENT_TIMESTAMP WHERE id=?`, id)
-	return err
+// DeleteAPIKey menghapus baris key permanen. Berbeda dengan menonaktifkan
+// (revoked_at), key yang dihapus tidak bisa diaktifkan lagi.
+func (s *Store) DeleteAPIKey(id string) error {
+	res, err := s.db.Exec(`DELETE FROM api_keys WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetAPIKeyActive mengaktifkan kembali (revoked_at=NULL) atau menonaktifkan key.

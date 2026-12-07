@@ -868,7 +868,8 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 		if k.LastUsedAt.Valid {
 			last = k.LastUsedAt.Time.Format("02 Jan 2006 15:04")
 		}
-		action := actionRow(apiKeySwitch(k.ID, active))
+		action := actionRow(apiKeySwitch(k.ID, active), string(confirmForm("/api-keys/"+stdhtml.EscapeString(k.ID)+"/delete",
+			"Hapus API key?", "Key \""+k.Name+"\" dihapus permanen dan tidak bisa diaktifkan lagi. Integrasi yang memakainya akan 401.", "Hapus API key")))
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(k.Name)),
 			safeHTML(stdhtml.EscapeString(k.Prefix)),
@@ -1070,8 +1071,11 @@ func (s *Server) toggleAPIKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "active": active, "status": status})
 }
 
-func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
-	_ = s.st.RevokeAPIKey(r.PathValue("id"))
+func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.DeleteAPIKey(r.PathValue("id")); err != nil && !errors.Is(err, store.ErrNotFound) {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	http.Redirect(w, r, "/api-keys", http.StatusSeeOther)
 }
 

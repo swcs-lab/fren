@@ -903,12 +903,13 @@ func TestAPIKeyListShowsOnlyPrefixSuffix(t *testing.T) {
 	client := loginSession(t, srv)
 	plain := "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
 	prefix, suffix := plain[:8], plain[len(plain)-4:]
-	if _, err := st.InsertAPIKey("produksi", prefix, suffix, auth.HashAPIKey(plain)); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := client.Get(srv.URL + "/api-keys")
+	id, err := st.InsertAPIKey("produksi", prefix, suffix, auth.HashAPIKey(plain))
 	if err != nil {
 		t.Fatal(err)
+	}
+	resp, getErr := client.Get(srv.URL + "/api-keys")
+	if getErr != nil {
+		t.Fatal(getErr)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
@@ -927,6 +928,10 @@ func TestAPIKeyListShowsOnlyPrefixSuffix(t *testing.T) {
 	}
 	if !strings.Contains(text, "data-api-key-toggle") {
 		t.Fatal("switch aktif/non-aktif tidak ada")
+	}
+	// delete (permanen) harus tetap ada berdampingan dengan switch
+	if !strings.Contains(text, "/api-keys/"+id+"/delete") || !strings.Contains(text, "data-confirm-title=") {
+		t.Fatal("tombol delete permanen tidak ada / tidak memakai dialog")
 	}
 }
 

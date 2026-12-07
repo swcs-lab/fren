@@ -84,6 +84,9 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator(".dt-table thead")).toContainText("Suffix");
     await expect(page.locator(".dt-table tbody")).not.toContainText(apiKey);
     await expect(page.locator('.dt-tools a[title="Buat API key"]')).toHaveCount(0);
+    // switch DAN delete permanen harus ada berdampingan
+    await expect(page.locator(".dt-action .switch").first()).toHaveCount(1);
+    await expect(page.locator(".dt-action .dt-icon.danger").first()).toHaveCount(1);
 
     // switch aktif/non-aktif lewat PATCH
     const sw = page.locator(".switch").first();

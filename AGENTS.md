@@ -29,6 +29,14 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   - Baca `WALKTHROUGHS.md` sebelum menyusun PLAN baru, supaya pekerjaan lama tidak terlupa/terulang.
 - Script menolak arsip kalau masih ada `- [ ]` (belum selesai) atau PLAN masih template kosong.
 
+### Bagian "Pertanyaan terbuka" di PLAN
+
+- **Satu pertanyaan hanya boleh muncul sekali.** Sebelum menambah pertanyaan baru, baca ulang bagian itu dan jangan menduplikasi yang sudah ada.
+- **Sudah dijawab user = hapus dari daftar.** Jangan biarkan pertanyaan terjawab menumpuk dengan label "sudah dijawab" atau pindah ke daftar lain.
+- Jawaban yang sudah final **dipindahkan ke bagian yang mengikat**: keputusan masuk ke `## 2. Tujuan` / fase di `## 4. Fase` / catatan di bagian teknisnya. Bagian `## 6. Pertanyaan terbuka` hanya berisi pertanyaan yang **belum** dijawab.
+- Kalau semua pertanyaan terjawab, tulis satu baris: `Tidak ada; semua pertanyaan sudah dijawab.` — jangan kosongkan heading-nya.
+- Saat revisi PLAN karena permintaan baru: **perbarui** bagian yang terdampak, jangan menumpuk catatan revisi berlapis di akhir dokumen.
+
 ## Aturan wajib
 
 1. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.

@@ -1,21 +1,136 @@
-# PLAN — <isi topik>
+# PLAN — Training berbasis review + tab Kamera di form person
 
 Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
 
 ## 1. Konteks
-- ...
 
-## 2. Tujuan
-- ...
+**Kondisi sekarang**
+- Menu **Training** (`/training`) = "Train new head": tombol Train + tabel `Model versions` (v0/v1/v2, status, progress, accuracy, active). Model = head classifier softmax (`internal/train`, **pure Go — bukan tfgo**) yang dilatih ulang dari snapshot `vectors`, disimpan `head.json`, lalu dipakai `matchFace()` sebagai override bila confidence ≥ 0.6.
+- Menu **Playground** (`/playground`) = upload foto → `DetectAll` → `matchFace` per wajah → hasil berupa teks + foto person + **datatable** `Box / Match / Distance / Status`. Kotak wajah hanya teks, tidak digambar.
+- Foto upload playground **tidak disimpan**; hanya `identify_log`.
+- Form tambah person (`/dataset/new`) hanya `<input type="file" multiple>`; tanpa opsi kamera.
+- Tabel: `persons`, `vectors`, `models`, `api_keys`, `identify_log`, `settings`.
+- Chip "model v0" di topbar, stat "Model accuracy" + jumlah model di dashboard, semuanya berasal dari tabel `models`.
 
-## 3. Perubahan
-- ...
+**Masalah**
+- Train head tidak menghasilkan nilai nyata (accuracy v0 = 0.000, v1/v2 = 1.000) dan memaksa user memahami istilah model/versi. Yang dibutuhkan: memperbaiki kualitas vektor lewat keputusan manusia atas hasil identifikasi nyata.
+- Hasil identifikasi tidak pernah disimpan beserta fotonya → tidak ada bahan training.
+- Menambah person hanya dari file; banyak kasus nyata justru "orangnya di depan kamera sekarang".
+
+## 2. Tujuan (sesuai keputusan)
+
+1. **Menu tetap bernama "Training"**, tapi isinya berubah menjadi **training berbasis review** (kartu gaya Tinder: kiri foto + tombol, kanan person). Tidak ada lagi "Train new head", versi model, atau accuracy.
+2. **Yang masuk antrean training hanya `MATCH` dengan `distance != 0`.** UNKNOWN, dan MATCH `distance == 0`, tidak masuk.
+3. Tekan **Ya** → vektor wajah di-insert ke person itu **lalu file foto dihapus dan baris `identify_reviews` dihapus**. Tekan **Tidak** → tidak menambah vektor; file + baris juga dibuang.
+4. **Urutan pengambilan data: random** (bukan FIFO), supaya review tidak monoton.
+5. **Hapus total train head & tabel `models`**: package `internal/train`, `head.json`, override head di `matchFace`, tabel `models` (DB), route/API terkait, chip "model v0", stat accuracy/jumlah model di dashboard, kolom `model_id` di `identify_log`, `dto.ModelVersion`.
+   - Catatan jujur: **tfgo tidak ada di repo ini** (tidak pernah jadi dependency); trainer lama pure Go. Yang di-uninstall adalah paket Go `internal/train` di atas.
+   - File **dlib** di `storage/models/*.dat` (mmod detector, shape predictor, resnet) **tetap** — itu dibutuhkan `go-face`, bukan tabel `models`.
+6. **Playground** dua sisi (kiri upload + kotak tergambar, kanan foto person), tanpa datatable.
+7. **Form tambah person** punya tab **File / Kamera** (default File); tab Kamera + tombol "Ambil" menghasilkan foto yang disimpan seperti dataset lain (foto pertama = `persons.photo`).
+8. Keputusan lain: cukup **reject** tanpa alasan; kamera 1280×720 JPEG 0.92; komponen kamera juga dipakai di Playground & form tambah vektor.
+9. Review menggantung dipangkas otomatis setelah **14 hari** (file + baris), dan jumlah antrean ditampilkan di header kartu.
+
+## 3. Perubahan (rencana teknis)
+
+### 3.1 Skema
+schemaVersion → 3.
+
+```sql
+CREATE TABLE identify_reviews (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,  -- selalu MATCH
+  distance REAL NOT NULL CHECK (distance > 0),
+  photo_path TEXT NOT NULL,
+  box_json TEXT NOT NULL,
+  embedding BLOB NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX identify_reviews_created ON identify_reviews(created_at);
+
+-- hapus jejak model
+DROP INDEX IF EXISTS models_one_active;
+DROP TABLE IF EXISTS models;
+ALTER TABLE identify_log DROP COLUMN model_id;
+```
+
+Migrasi v2→v3 dijalankan dalam satu transaksi; kalau `DROP COLUMN` tidak didukung versi SQLite tertentu, fallback: buat tabel `identify_log_new` tanpa `model_id`, salin, rename (didokumentasikan di kode).
+
+Store:
+- `CreateReview(personID, distance, photoPath, boxJSON, embedding) (id, error)`
+- `RandomPendingReview() (Review, error)` — pakai `ORDER BY RANDOM() LIMIT 1`
+- `CountReviews() (int, error)`
+- `ConsumeReview(id, approve bool) (photoPath, embedding, personID string, err error)` — transaksi: kalau approve `INSERT INTO vectors`, lalu **DELETE baris review**; kembalikan `photoPath` untuk dihapus handler.
+- `PruneReviews(olderThan time.Duration)` — buang review menggantung (file + baris).
+
+### 3.2 Menyimpan kandidat review
+- Di `identifyFaces` (`POST /api/v1/identify/faces`) dan `playgroundSubmit`: ambil wajah dengan `status == "MATCH" && distance > 0` (pilih distance terkecil bila lebih dari satu), simpan **JPEG normalisasi** (`face.DecodeBytes`) ke `storage/photos/tmp/<uuid>.jpg`, lalu `CreateReview`.
+- Maksimal **1 review per request**; wajah lain tetap hanya masuk `identify_log`.
+- UNKNOWN dan MATCH `distance == 0` → tidak menyimpan apa pun (tetap `identify_log`).
+
+### 3.3 Halaman Training (`/training`)
+- Tetap `/training` (bookmark lama aman), isi baru:
+  - `GET /training` → satu kartu review random + counter "N menunggu" + tombol refresh (CSR `?format=json`).
+  - **Kiri**: foto review (`/training/photo/{id}`, handler ber-sesi) + overlay kotak (persen dari `box_json` & ukuran gambar) + badge distance. Di bawah: **Ya** (`button.primary`, ikon check) dan **Tidak** (`button.danger`, ikon x), sejajar, ≥44px.
+  - **Kanan**: foto person `/media/{person_id}`, nama, distance, waktu masuk, tombol "Buka person".
+  - Empty state: "Tidak ada hasil identifikasi yang cocok untuk dilatih."
+- `POST /training/review/{id}` body `decision=approve|reject` → `ConsumeReview` → hapus file foto → `302 /training` (htmx swap `#page`) + toast ("Vektor ditambahkan" / "Ditolak").
+- Kalau person sudah dihapus, baris review ikut terhapus (`ON DELETE CASCADE`) sehingga kartu tidak menunjuk orang hilang.
+
+### 3.4 Playground
+- Datatable hasil dihapus; pakai partial kartu yang sama.
+- Kiri: foto upload dengan kotak tergambar (`box`, `width`, `height` dari response). Kanan: foto person + nama + distance + status.
+- Foto upload disimpan sekali ke `storage/photos/tmp/<uuid>.jpg` dan dipakai ulang sebagai `photo_path` review (tidak duplikasi). Cleanup TTL 1 jam untuk foto playground yang tidak menjadi review.
+- Tombol Ya/Tidak **tidak** ada di Playground; keputusan hanya di `/training`.
+- Upload bisa dari File **atau** Kamera (komponen yang sama, §3.5).
+
+### 3.5 Komponen tab File / Kamera
+- `web/public/templates/components/photo-input.html` (reusable):
+  - `role="tablist"`: **File** (default, `aria-selected="true"`) | **Kamera**.
+  - Panel File: `<input type="file" name="image" accept="image/png,image/jpeg" multiple required>` + thumbnail.
+  - Panel Kamera: `<video autoplay playsinline muted>` + tombol **Ambil** + thumbnail hasil + hapus per foto + pesan error (izin ditolak / tanpa kamera / bukan secure context).
+  - Jepretan: `<canvas>` 1280×720 → `toBlob("image/jpeg", 0.92)` → `DataTransfer` → `input.files`. **Backend tidak berubah** (multipart sama; foto pertama tetap `persons.photo`).
+- Dipakai di: `/dataset/new`, `/dataset/{id}/new-vector`, `/playground`.
+- `getUserMedia` hanya saat tab Kamera aktif; `track.stop()` saat pindah tab/unmount.
+
+### 3.6 Menghapus model & train head
+- Hapus: `internal/train/` (+ test), `Server.head`, `headMu`, `currentHead()`, `reloadHead()`, override head di `matchFace()`.
+- Hapus route/UI: `POST /training/train`, `GET /training/status/{id}`, `POST /training/model/{id}/activate`, `POST /training/model/{id}/delete`, halaman "Train new head" & tabel Model versions.
+- Hapus API: `/api/v1/train`, `/api/v1/models`, `/api/v1/model/{id}`, `/api/v1/model/{id}/activate`, `DELETE /api/v1/model/{id}` + handler/DTO-nya (`dto.Model`, `dto.Train`).
+- Store: hapus `SeedV0`, `ActiveModel`, `GetModel`, `ListModels`, `NextVersion`, `CreateTrainingModel`, `SetProgress`, `FinishTraining`, `FailTraining`, `FailTrainingOnBoot`, `ActivateModel`, `SoftDeleteModel`, `ErrActiveModel`, field `Models` di stats.
+- `identify_log.model_id` dihapus; `InsertIdentifyLog` tanpa parameter model; `metrics`/log tidak lagi menyebut model.
+- Web: chip "model {{.ActiveModel}}" di topbar dihapus; dashboard: stat "Model accuracy" dan jumlah model dihapus; `dto.Identify.ModelVersion` & `dto.FacesResponse.ModelVersion` dihapus.
+- `cmd/sawangfr/main.go`: `SeedV0()` dihapus; mode `trainer`/`bin/trainer` (kalau ada di usage/Makefile/AGENTS) dihapus.
+- Docs: `AGENTS.md` (tabel mode, arsitektur `internal/train`, model versioning), `README.md` (bagian Training → Review-based training, backup `storage/models` tetap untuk file dlib).
+
+### 3.7 Test
+- Store: `TestCreateAndConsumeReview` (approve menambah tepat 1 vektor + baris review hilang), `TestRejectReview` (tidak menambah vektor + baris hilang), `TestReviewRequiresPositiveDistance` (distance 0 ditolak/CHECK), `TestRandomPendingReview` (beberapa baris → terpilih salah satu), `TestPruneReviews`.
+- Handler: `GET /training` memuat kartu + tombol Ya/Tidak dan **tidak** memuat tabel Model versions; `POST /training/review/{id}` approve/reject → 302 dan efeknya; file foto terhapus; `GET /training/photo/{id}` butuh sesi.
+- Playground: respons memuat `photo_url`, `box`, `width/height`; **tidak** memuat `dt-table`.
+- Hapus model: `GET /api/v1/models` → 404, `POST /api/v1/train` → 404; chip model tidak ada di HTML; dashboard tanpa "Model accuracy".
+- Form person: tab File/Kamera ada di HTML; Vitest untuk helper `blobToFile`/`setInputFiles` (tanpa kamera nyata).
+- E2E: playground (2 sisi + kotak, tanpa tabel) → `/training` tekan **Ya** → vektor person +1 & file terhapus; **Tidak** → vektor tetap; semua bebas error konsol.
 
 ## 4. Fase
-- [ ] ...
+- [ ] F1 — Skema v3 (`identify_reviews`, drop `models`, drop `identify_log.model_id`) + store review + test
+- [ ] F2 — Simpan kandidat review dari `identifyFaces` & `playgroundSubmit` (MATCH, distance>0, 1/request) + test
+- [ ] F3 — Halaman `/training` baru: kartu 2 sisi, Ya/Tidak, overlay kotak, empty state, CSR refresh + test handler
+- [ ] F4 — Playground baru: 2 sisi + overlay, hapus datatable, cleanup TTL foto tmp
+- [ ] F5 — Komponen tab File/Kamera di `/dataset/new`, `/new-vector`, `/playground` + unit test
+- [ ] F6 — Hapus train head + tabel `models` + API/DTO/store/UI/dashboard yang bergantung padanya + test 404
+- [ ] F7 — Dokumentasi (`AGENTS.md`, `README.md`, `DESIGN.md` bila perlu)
+- [ ] F8 — Loop Engineering: `make test`, `./test.sh` 9/9, `make e2e`, screenshot 1280 & 390 light+dark
+- [ ] F9 — Arsip PLAN + commit
 
 ## 5. Risiko
-- ...
+1. **Menghapus tabel `models` tidak bisa dibatalkan**; data versi model lama hilang. Baseline `v0` memang tidak lagi bermakna karena tidak ada override head.
+2. **`identify_log.model_id` hilang** → query statistik yang menyebut model harus dibersihkan (dashboard, metrics); dicek satu per satu.
+3. **Migrasi `DROP COLUMN`** butuh SQLite ≥ 3.35 (modernc.org/sqlite 1.45 sudah mendukung); fallback tabel-baru disiapkan.
+4. **Review menggantung** menumpuk di disk → prune > 14 hari saat boot + counter terlihat.
+5. **Random order** membuat review yang sama bisa muncul lagi sebelum diputuskan; tidak masalah karena idempoten setelah diputuskan (baris dihapus).
+6. **Kamera** butuh secure context (https/localhost); di HTTP LAN fitur mati — UI menjelaskan, bukan gagal diam-diam.
+7. **Foto person dari jepretan kamera**: resolusi 1280×720 cukup untuk deteksi; kalau wajah terlalu kecil, backend menolak dengan pesan "exactly one face is required" (perilaku lama).
+8. **Privasi**: foto review di `storage/` (gitignored) dan dihapus setelah keputusan; didokumentasikan di README.
 
 ## 6. Pertanyaan terbuka
-- ...
+Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (§2) serta bagian teknis.

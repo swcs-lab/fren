@@ -30,6 +30,13 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 7. **Form tambah person** punya tab **File / Kamera** (default File); tab Kamera + tombol "Ambil" menghasilkan foto yang disimpan seperti dataset lain (foto pertama = `persons.photo`).
 8. Keputusan lain: cukup **reject** tanpa alasan; kamera 1280×720 JPEG 0.92; komponen kamera juga dipakai di Playground & form tambah vektor.
 9. Review menggantung dipangkas otomatis setelah **14 hari** (file + baris), dan jumlah antrean ditampilkan di header kartu.
+10. **Rapikan UI (berlaku global, bukan cuma halaman baru):**
+    - Chip "model v0" di kanan atas topbar **dihapus** (sudah pasti, karena tabel `models` hilang).
+    - Tombol ikon di topbar (tema) **simetris**: ikon benar-benar di tengah kotak, kotak persegi sama sisi, baik light maupun dark.
+    - **Semua** input upload file memakai satu komponen reusable dengan tab **File / Kamera** (form person, form vektor, playground).
+    - Label pemisah sidebar `MAIN / ACCESS / SYSTEM` **dihapus**.
+    - Tombol **Logout** merah saat hover (bukan hanya teks merah).
+    - Semua tombol sidebar punya animasi hover (geser halus + latar + ikon beraksen), konsisten dengan animasi tombol lain yang sudah ada.
 
 ## 3. Perubahan (rencana teknis)
 
@@ -160,13 +167,22 @@ Store:
 - `cmd/sawangfr/main.go`: `SeedV0()` dihapus; mode `trainer`/`bin/trainer` (kalau ada di usage/Makefile/AGENTS) dihapus.
 - Docs: `AGENTS.md` (tabel mode, arsitektur `internal/train`, model versioning), `README.md` (bagian Training → Review-based training, backup `storage/models` tetap untuk file dlib).
 
-### 3.7 Test
+### 3.7 Rapikan UI global
+- **Topbar**: hapus `<span class="chip">model {{.ActiveModel}}</span>` dari `layouts/app.html`; `base()` tidak lagi memanggil `ActiveModel()` dan tidak mengisi `ActiveModel` (field dihapus dari `pageData`); semua referensi `{{.ActiveModel}}` di template (topbar + dashboard) dibuang.
+- **Tombol ikon simetris**: `.theme-toggle` dan `.sidebar-toggle` memakai `display:grid;place-items:center;` dengan `padding:0`, ukuran tetap 40×40, `line-height:0`, dan `svg{display:block;margin:auto}`. Penyebab ikon tampak meleset: `button` global punya `padding:0 14px` yang ikut terhitung pada tombol ikon — disetel ulang lewat selektor khusus.
+- **Nav sidebar tanpa label grup**: hapus tiga `<span class="nav-label">` (MAIN/ACCESS/SYSTEM) beserta aturannya di CSS (`body.sidebar-collapsed .nav-label`, `@media` `.nav-label`, `html.dark .nav-label`). Jarak antar grup diganti `margin-top` pada item pertama tiap grup agar pemisahan tetap terasa tanpa label.
+- **Hover animasi semua tombol sidebar**: `.nav-item` mendapat `transition: background-color .16s ease, color .16s ease, transform .16s ease, box-shadow .16s ease`; hover → `translateX(2px)` + latar + ikon jadi `var(--accent)`; active tetap seperti sekarang; `prefers-reduced-motion` mematikan transform.
+- **Logout merah saat hover**: `.logout:hover{background:rgba(224,82,82,.12);color:var(--danger);border-color:transparent}` dan varian dark; tombol submit logout saat ini tidak punya hover sama sekali.
+- **Komponen upload berkamera (§3.5)** dipakai di 3 tempat; tambahkan tab bar yang sama persis di semua, tanpa duplikasi HTML.
+
+### 3.8 Test
 - Store: `TestCreateAndConsumeReview` (approve menambah tepat 1 vektor + baris review hilang), `TestRejectReview` (tidak menambah vektor + baris hilang), `TestReviewRequiresPositiveDistance` (distance 0 ditolak/CHECK), `TestRandomPendingReview` (beberapa baris → terpilih salah satu), `TestPruneReviews`.
 - Handler: `GET /training` memuat kartu + tombol Ya/Tidak dan **tidak** memuat tabel Model versions; `POST /training/review/{id}` approve/reject → 302 dan efeknya; file foto terhapus; `GET /training/photo/{id}` butuh sesi.
 - Playground: respons memuat `photo_url`, `box`, `width/height`; **tidak** memuat `dt-table`.
 - Hapus model: `GET /api/v1/models` → 404, `POST /api/v1/train` → 404; chip model tidak ada di HTML; dashboard tanpa "Model accuracy".
 - Form person: tab File/Kamera ada di HTML; Vitest untuk helper `blobToFile`/`setInputFiles` (tanpa kamera nyata).
-- E2E: playground (2 sisi + kotak, tanpa tabel) → `/training` tekan **Ya** → vektor person +1 & file terhapus; **Tidak** → vektor tetap; semua bebas error konsol.
+- UI global: HTML tidak memuat `.nav-label` dan tidak memuat `chip` model; `.theme-toggle` 40×40 dengan `padding:0` & svg terpusat (dicek via Playwright `boundingBox` + beda `clientWidth/offsetWidth`).
+- E2E: playground (2 sisi + kotak, tanpa tabel) → `/training` tekan **Ya** → vektor person +1 & file terhapus; **Tidak** → vektor tetap; hover nav & logout berubah warna; semua bebas error konsol.
 
 ## 4. Fase
 - [ ] F1 — Skema v3 (`identify_reviews`, drop `models`, drop `identify_log.model_id`) + store review + test
@@ -176,8 +192,9 @@ Store:
 - [ ] F5 — Komponen tab File/Kamera di `/dataset/new`, `/new-vector`, `/playground` + unit test
 - [ ] F6 — Hapus train head + tabel `models` + API/DTO/store/UI/dashboard yang bergantung padanya + test 404
 - [ ] F7 — Dokumentasi (`AGENTS.md`, `README.md`, `DESIGN.md` bila perlu)
-- [ ] F8 — Loop Engineering: `make test`, `./test.sh` 9/9, `make e2e`, screenshot 1280 & 390 light+dark
-- [ ] F9 — Arsip PLAN + commit
+- [ ] F8 — Rapikan UI global: hapus chip model, tombol ikon simetris, hapus label grup sidebar, hover animasi semua tombol sidebar, logout merah saat hover (+ test)
+- [ ] F9 — Loop Engineering: `make test`, `./test.sh` 9/9, `make e2e`, screenshot 1280 & 390 light+dark
+- [ ] F10 — Arsip PLAN + commit
 
 **Alur fase:**
 
@@ -191,11 +208,12 @@ flowchart TD
     F3 --> F7["F7 — Dokumentasi"]
     F5 --> F7
     F6 --> F7
-    F7 --> F8["F8 — Loop Engineering"]
-    F8 --> F9["F9 — Arsip PLAN + commit"]
+    F7 --> F8["F8 — Rapikan UI global"]
+    F8 --> F9["F9 — Loop Engineering"]
+    F9 --> F10["F10 — Arsip PLAN + commit"]
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F1,F2,F3,F4,F5,F6,F7,F8,F9 todo
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
 ```
 
 ## 5. Risiko
@@ -207,6 +225,8 @@ flowchart TD
 6. **Kamera** butuh secure context (https/localhost); di HTTP LAN fitur mati — UI menjelaskan, bukan gagal diam-diam.
 7. **Foto person dari jepretan kamera**: resolusi 1280×720 cukup untuk deteksi; kalau wajah terlalu kecil, backend menolak dengan pesan "exactly one face is required" (perilaku lama).
 8. **Privasi**: foto review di `storage/` (gitignored) dan dihapus setelah keputusan; didokumentasikan di README.
+9. **Hapus label grup sidebar** mengurangi pemisahan visual; dikompensasi jarak `margin-top` pada item pertama tiap grup, jadi tetap jelas tanpa teks MAIN/ACCESS/SYSTEM.
+10. **Tombol ikon simetris** bergantung pada reset `padding` khusus; kalau nanti ada ikon baru tanpa class khusus, masalah padding bisa muncul lagi — makanya aturannya ditulis di `DESIGN.md`.
 
 ## 6. Pertanyaan terbuka
 Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (§2) serta bagian teknis.

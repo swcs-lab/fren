@@ -1,80 +1,146 @@
-# PLAN — htmx via Vite, banner startup, CI release multi-OS, ERD jujur
+# PLAN — htmx via Vite, banner startup, CI release satu runner, ERD jujur
 
 Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
 
 ## 1. Konteks
-- **htmx** saat ini di-vendor ke `web/public/htmx.min.js` (di-copy oleh `deno task vendor`) dan dimuat lewat `<script src="/static/htmx.min.js" defer>` di `layouts/app.html`. Artinya aset ini di luar bundle Vite: tidak ikut minify/hash/cache-busting dan harus disalin manual tiap build.
-- **Startup** hanya mencetak satu baris `2026/12/08 09:02:09 sawangfr listening on :5050`. Untuk produk yang dijual, terminal pertama adalah kesan pertama — perlu banner branding (produk, versi, build, OS/arch, port, path storage).
-- **Distribusi**: belum ada CI/CD maupun artefak rilis. Build saat ini hanya lokal/Docker, dan Dockerfile memakai cgo (dlib) sehingga tidak bisa langsung dipakai untuk rilis lintas OS tanpa dlib terpasang.
-- **Dokumentasi skema**: PLAN sebelumnya menampilkan ERD, tetapi tipe data di diagram sempat tidak jujur (mis. `confidence REAL NOT NULL` tidak ada, `dim INTEGER NOT NULL` padahal nullable) dan tidak mencantumkan panjang/constraint yang sebenarnya.
-- Tidak ada `.github/` dan belum ada tag rilis.
+- **htmx** di-vendor ke `web/public/htmx.min.js` (di-copy `deno task vendor`) lalu dimuat `<script src="/static/htmx.min.js" defer>`. Aset di luar bundle Vite: tanpa hash/cache-busting, harus di-copy manual tiap build.
+- **Startup** hanya mencetak `sawangfr listening on :PORT`. Produk yang dijual butuh branding di terminal.
+- **Distribusi**: belum ada CI/CD. **Fakta penting**: `internal/face` memakai `go-face` yang **wajib cgo** (dlib). `CGO_ENABLED=0 go build` gagal (`undefined: gofface.NewRecognizer`), jadi matriks build lintas OS **tidak mungkin** hanya dengan `GOOS/GOARCH` di ubuntu — binary hasilnya akan mati di bagian face.
+- **Dokumentasi skema**: ERD sebelumnya tidak jujur (tipe/constraint tidak sesuai SQL, panjang kolom dikarang).
 
-## 2. Tujuan
-1. htmx diimpor dari `web/src/main.js` (`import "htmx.org"`) sehingga ikut bundle Vite; hapus `public/htmx.min.js`, script tag, dan task `vendor`.
-2. Banner startup profesional (ASCII branding + info build) yang tampil sekali saat app berjalan, tidak berisik di log selanjutnya, dan aman untuk CI/`healthcheck`/Docker (bisa dimatikan).
-3. GitHub Actions: build 3 OS × 2 arsitektur (linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64) → release baru bertag, dengan **release notes terkelompok** dari commit (bukan daftar mentah).
-4. ERD jujur: tipe data sesuai SQL, `NOT NULL`/`UNIQUE`/`CHECK`/`DEFAULT`/`REFERENCES` ditulis apa adanya, dan panjang kolom (`VARCHAR(n)`) ditulis hanya kalau memang dibatasi di kode.
+## 2. Tujuan (sesuai jawaban)
+1. htmx diimpor di `web/src/main.js` dengan **versi penuh** (`import htmx from "htmx.org"`), hapus file vendor + script tag + task `vendor`.
+2. Banner startup **polos**, warna hanya kalau diaktifkan lewat env **`NO_BANNER`**… **catatan**: `NO_BANNER` untuk **mematikan** banner; warna diaktifkan lewat `BANNER_COLOR=1`. Semua env memakai prefix `SAWANGFR_`? **Tidak** — sesuai permintaan: nama env `NO_BANNER` dan `BANNER_COLOR` (tanpa prefix).
+3. GitHub Actions: **satu runner (ubuntu-latest)** yang mem-build semua target. Karena cgo, target dicapai lewat **cross-compiler per target** (lihat §3.3 untuk konsekuensi jujurnya).
+4. Release notes **terkelompok** per Conventional Commit + menyebut tanggal dan daftar artefak di akhir.
+5. Versi produk dari **tag git** dengan **Semantic Versioning** yang divalidasi (`vMAJOR.MINOR.PATCH`, boleh `-prerelease`); tag non-semver ditolak workflow.
+6. ERD wajib Mermaid dengan tipe jujur (aturan ini juga sudah ditulis di `AGENTS.md`).
 
 ## 3. Perubahan (rencana teknis)
 
-### 3.1 htmx masuk bundle Vite
-- `web/src/main.js`: `import "htmx.org";` **sebelum** `./legacy.js` (legacy memakai `window.htmx` untuk `htmx.ajax`/`htmx.process`).
+### 3.1 htmx versi penuh via Vite
+- `web/src/main.js`: `import "htmx.org";` (versi penuh, bukan ESM minimal) **sebelum** `./legacy.js`.
 - `web/public/templates/layouts/app.html`: hapus `<script src="/static/htmx.min.js" defer></script>`.
-- `web/public/htmx.min.js` dihapus (file generated, tidak lagi dipakai).
-- `web/package.json`: hapus script `vendor`; `Makefile` target `web` jadi `deno install && deno task build`.
-- Catatan urutan eksekusi: bundle Vite di-load dengan `type="module"` (defer implisit), sehingga htmx siap sebelum elemen di-scan? **Perlu uji**: htmx memproses DOM saat load; kalau atribut `hx-*` sudah ada di HTML server-side, htmx tetap memprosesnya setelah init (`htmx.process(document.body)` otomatis). Bundel tetap di akhir body seperti sekarang.
-- Verifikasi: `grep -r "htmx.min.js"` = 0; Network tab tidak ada request `/static/htmx.min.js`; navigasi sidebar & form htmx tetap jalan; E2E lama tetap hijau.
+- Hapus `web/public/htmx.min.js`; hapus script `vendor` di `web/package.json`; `Makefile` `web:` → `cd web && deno install && deno task build`.
+- Uji: `grep -r "htmx.min.js"` = 0; tidak ada request `/static/htmx.min.js` di Network; navigasi sidebar, search datatable, submit form tetap jalan; E2E hijau.
 
 ### 3.2 Banner startup
-- File baru `cmd/sawangfr/banner.go` (+ `banner_test.go`):
-  - `printBanner(w io.Writer, info BannerInfo)` — ASCII logo sederhana (tanpa warna ANSI agar aman di Windows `cmd`), berisi: nama produk, versi, commit, tanggal build, Go version, OS/arch, port, path storage, dan URL dashboard + health.
-  - Warna **opt-in** hanya kalau `w` adalah TTY dan `NO_COLOR` tidak diset; default polos.
-- Info build lewat `-ldflags` (variabel `var version`, `commit`, `buildDate` di `main`), dengan fallback `debug.ReadBuildInfo()` bila kosong.
-- Dimatikan saat: argumen CLI selain `serve` (mis. `healthcheck`, `vector`, `learn`, `test`), `SAWANGFR_NO_BANNER=1`, atau `IS_DOCKER` (opsional; di Docker log lebih baik ringkas). Usul: tetap tampil di Docker sekali (branding), tapi bisa dimatikan env.
-- Log `listening on :port` tetap ada (untuk smoke test/healthcheck), dicetak setelah banner.
+- `cmd/sawangfr/banner.go` + `banner_test.go`:
+  - `printBanner(w io.Writer, info BannerInfo)`; ASCII polos default.
+  - Isi: nama produk, versi semver, commit pendek, tanggal build, Go version, OS/arch, port, path storage, URL dashboard, URL health.
+  - Warna: default **mati**. Aktif hanya bila `BANNER_COLOR=1` **dan** `w` adalah TTY **dan** `NO_COLOR` tidak diset.
+  - Mati total bila `NO_BANNER=1`, atau argumen CLI bukan `serve` (mis. `healthcheck`, `vector`, `learn`, `test`).
+- ldflags: `-X main.version=... -X main.commit=... -X main.buildDate=...`, fallback `debug.ReadBuildInfo()` → `dev`.
+- Log `listening on :PORT` tetap dicetak (setelah banner) untuk smoke test.
 
-### 3.3 GitHub Actions release multi-OS
-- `.github/workflows/release.yml`, trigger: push tag `v*` (dan `workflow_dispatch` dengan input tag untuk uji).
-- **Masalah utama**: `internal/face` memakai `go-face` (cgo + dlib). Cross-compile ke 6 target tanpa dlib tidak mungkin.
-  - **Opsi A (disarankan)**: build matrix di runner asli per OS/arch: `ubuntu-latest` (amd64), `ubuntu-24.04-arm` (arm64), `macos-13` (amd64), `macos-14` (arm64), `windows-latest` (amd64), `windows-11-arm` (arm64). Pasang dlib/libjpeg/openblas lewat package manager per OS (apt / brew / vcpkg-choco). Ini menghasilkan binary **asli** per platform.
-  - **Opsi B (fallback)**: rilis tanpa cgo (build tag `noface`) → binary tanpa fitur face; tidak berguna untuk produk ini.
-  - Risiko yang harus disepakati: **windows-arm64** butuh `dlib` yang tidak tersedia via vcpkg untuk arm64; kalau gagal, target itu ditandai `continue-on-error` dan dilaporkan di release notes (tidak menggagalkan rilis).
-- Artefak: `sawangfr-<os>-<arch>[.exe]` + `checksums.txt` (sha256), diunggah ke GitHub Release.
-- Tag otomatis: workflow membuat tag `v<YYYY.MM.DD>-<short-sha>` bila dipicu manual, atau memakai tag yang sudah di-push.
-- **Release notes terkelompok**: `.github/scripts/release_notes.sh` (atau langkah `actions/github-script`) yang mengambil commit sejak tag sebelumnya, lalu mengelompokkan berdasarkan prefix Conventional Commit:
-  ```markdown
-  ## ✨ Features
-  - feat(ui): ... (`abc1234`)
-  ## 🐛 Fixes
-  ## ♻️ Refactor
-  ## 🧪 Tests
-  ## 📝 Docs
-  ## 🔧 Chores
-  ## 💥 Breaking changes   (commit dengan `!:` atau footer BREAKING CHANGE)
-  ## 📦 Builds / CI
-  ```
-  - Commit yang tidak cocok prefix → grup "Lainnya", tidak ada yang hilang.
-  - Commit merge `Merge pull request` dilewati.
-  - Grup kosong tidak ditampilkan.
-- File pendukung: `.github/scripts/release_notes.py` (Python stdlib, mudah diuji) + test lokal dengan fixture log git.
+### 3.3 GitHub Actions — satu runner, target multi-OS
+Trigger: push tag `v[0-9]+\.[0-9]+\.[0-9]+` (validasi semver, prerelease `-rc.1` juga diterima) dan `workflow_dispatch` dengan input `tag`.
 
-### 3.4 ERD jujur (dokumentasi)
-- Tulis ulang ERD di PLAN/WALKTHROUGHS dengan tipe nyata dari `internal/store/store.go` (SQLite):
-  - `persons`: `id TEXT PK`, `name TEXT NOT NULL UNIQUE COLLATE NOCASE` (batas 64 karakter ditegakkan di handler, **bukan** di skema), `photo TEXT NULL`, `created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`.
-  - `vectors`: `id TEXT PK`, `person_id TEXT NOT NULL FK → persons(id) ON DELETE CASCADE`, `embedding BLOB NOT NULL` (128 × float32 = 512 byte, ditegakkan kode), `created_at`.
-  - `identify_reviews`: `id TEXT PK`, `person_id TEXT NOT NULL FK ON DELETE CASCADE`, `distance REAL NOT NULL CHECK (distance > 0)`, `photo_path TEXT NOT NULL`, `box_json TEXT NOT NULL`, `embedding BLOB NOT NULL`, `created_at`.
-  - `identify_log`: `id INTEGER PK AUTOINCREMENT`, `person_id TEXT NULL FK ON DELETE SET NULL`, `distance REAL NOT NULL`, `status TEXT NOT NULL` (MATCH/UNKNOWN di kode), `source TEXT NOT NULL` (api/playground), `request_id TEXT NOT NULL DEFAULT ''`, `created_at`.
-  - `api_keys`: `id TEXT PK`, `name TEXT NOT NULL`, `prefix TEXT(8) NOT NULL` (panjang ditegakkan `auth.KeyParts`), `suffix TEXT NOT NULL DEFAULT ''` (4 karakter di kode), `hash TEXT NOT NULL UNIQUE` (sha256 hex 64), `created_at`, `last_used_at DATETIME NULL`, `revoked_at DATETIME NULL`.
-  - `settings`: `key TEXT PK`, `value TEXT NOT NULL`, `updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`.
-- Aturan baru: kalau panjang/format ditegakkan **di kode**, tulis di catatan ERD ("ditegakkan handler/auth"), jangan pura-pura jadi `VARCHAR(n)`.
+Matriks target (semua di `ubuntu-latest`):
+
+| Target | Cara build | Catatan |
+|---|---|---|
+| linux/amd64 | `CGO_ENABLED=1` native | paket apt: libdlib-dev, libjpeg, openblas |
+| linux/arm64 | `CGO_ENABLED=1 GOARCH=arm64` + `gcc-aarch64-linux-gnu` | butuh sysroot dlib arm64 → **kemungkinan gagal** |
+| darwin/amd64 | `CGO_ENABLED=1 GOOS=darwin` + `osxcross` | butuh SDK Apple (lisensi) → **kemungkinan gagal** |
+| darwin/arm64 | idem arm64 | idem |
+| windows/amd64 | `CGO_ENABLED=1 GOOS=windows` + `x86_64-w64-mingw32` + dlib mingw | butuh dlib hasil build mingw |
+| windows/arm64 | ~~dihapus~~ | **tidak jadi target** (sesuai keputusan: arch arm di Windows dihilangkan) |
+
+**Keputusan arsitektur yang jujur (wajib disepakati):** klaim "Go bisa build semua OS dari satu OS" benar **hanya untuk pure Go**. Karena project ini cgo + dlib, tiap target non-linux butuh toolchain + library dlib untuk OS tersebut. Dua pilihan:
+- **A. Tetap satu runner** → pakai `zig cc` / `osxcross` / mingw + build dlib untuk target tsb. Kompleks, rawan, dan untuk darwin/dlib paling rapuh.
+- **B. Rilis nyata per OS** (rekomendasi tetap): linux/amd64 + linux/arm64 di ubuntu, darwin amd64+arm64 di macOS runner, windows amd64 di windows runner. Hasilnya bisa di-jalankan; jumlah runner tetap 3 (bukan 6).
+- **C. Rilis tanpa cgo** (build tag `noface`): binary kecil untuk semua target, **fitur face mati**. Tidak layak untuk produk ini.
+
+Workflow ditulis **fleksibel**: satu job `build` dengan matriks `os × arch`, default konfigurasi B; A bisa dicoba dengan mengganti `runs-on: ubuntu-latest` + langkah toolchain. Fase F3 menguji B; bila kamu tetap mau A, dicatat sebagai eksperimen terpisah.
+
+Artefak: `sawangfr-<os>-<arch>[.exe]` + `checksums.txt` (sha256) → GitHub Release pada tag tersebut.
+
+### 3.4 Release notes terkelompok
+`.github/scripts/release_notes.py` (stdlib) + fixture test lokal:
+- Ambil commit sejak tag sebelumnya (`git log <prev>..<tag>`), lewati commit merge.
+- Kelompokkan per prefix Conventional Commit:
+  - `feat` → **✨ Features**, `fix` → **🐛 Fixes**, `refactor` → **♻️ Refactor**, `perf` → **⚡ Performance**, `test` → **🧪 Tests**, `docs` → **📝 Docs**, `style` → **🎨 Style**, `chore` → **🔧 Chores**, `build`/`ci` → **📦 Build & CI**
+  - `type(scope)!:` atau footer `BREAKING CHANGE` → **💥 Breaking changes** (menggantikan grup aslinya)
+  - Selain itu → **🗂 Lainnya** (tidak ada yang hilang)
+- Ekor release notes: ✅ daftar artefak + sha256, tanggal rilis, perbandingan `prev...tag`.
+- Grup kosong tidak ditampilkan. Output dipakai `gh release create --notes-file`.
+
+### 3.5 ERD jujur
+- Ditulis ulang dengan tipe sesuai `internal/store/store.go`, plus catatan penegakan di kode. (Lihat §3.6 diagram.)
+
+### 3.6 Skema saat ini (tidak ada perubahan skema di PLAN ini)
+PLAN ini **tidak** mengubah skema; ERD di bawah adalah kondisi **sekarang** setelah schemaVersion 3 (untuk dokumentasi).
+
+**ERD skema v3:**
+
+```mermaid
+erDiagram
+    persons ||--o{ vectors : "punya referensi"
+    persons ||--o{ identify_reviews : "kandidat match"
+    persons ||--o{ identify_log : "hasil identify"
+
+    persons {
+        TEXT id PK
+        TEXT name UK "NOT NULL, UNIQUE COLLATE NOCASE"
+        TEXT photo "NULL, path di storage/photos"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+    vectors {
+        TEXT id PK
+        TEXT person_id FK "NOT NULL, ON DELETE CASCADE"
+        BLOB embedding "NOT NULL"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+    identify_reviews {
+        TEXT id PK
+        TEXT person_id FK "NOT NULL, ON DELETE CASCADE"
+        REAL distance "NOT NULL, CHECK (distance > 0)"
+        TEXT photo_path "NOT NULL"
+        TEXT box_json "NOT NULL"
+        BLOB embedding "NOT NULL"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+    identify_log {
+        INTEGER id PK "AUTOINCREMENT"
+        TEXT person_id FK "NULL, ON DELETE SET NULL"
+        REAL distance "NOT NULL"
+        TEXT status "NOT NULL"
+        TEXT source "NOT NULL"
+        TEXT request_id "NOT NULL DEFAULT ''"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+    api_keys {
+        TEXT id PK
+        TEXT name "NOT NULL"
+        TEXT prefix "NOT NULL"
+        TEXT suffix "NOT NULL DEFAULT ''"
+        TEXT hash UK "NOT NULL, sha256 hex 64"
+        DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        DATETIME last_used_at "NULL"
+        DATETIME revoked_at "NULL = aktif"
+    }
+    settings {
+        TEXT key PK
+        TEXT value "NOT NULL"
+        DATETIME updated_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    }
+```
+
+Catatan (ditegakkan **di kode**, bukan di skema — jangan dipalsukan sebagai `VARCHAR(n)`):
+- `persons.name`: 1–64 karakter (handler `enroll`/`renamePersonDash`).
+- `vectors.embedding`: 128 × float32 = 512 byte (`store.EncodeEmbedding`).
+- `identify_log.status`: `MATCH` | `UNKNOWN` (kode `matchFace`); `source`: `api` | `playground`.
+- `api_keys.prefix`: 8 karakter pertama key; `suffix`: 4 karakter terakhir (`auth.KeyParts`); `hash`: sha256 hex (64).
+- Index: `vectors_person_id`, `identify_reviews_created`, `identify_log_created_at`.
 
 ## 4. Fase
-- [ ] F1 — htmx dipindah ke `import "htmx.org"` di main.js; hapus vendor/public file; verifikasi navigasi + E2E
-- [ ] F2 — Banner startup (`banner.go` + test) + ldflags versi/commit/tanggal; hormati `NO_COLOR`, non-TTY, dan mode CLI
-- [ ] F3 — `.github/workflows/release.yml`: 6 target, checksums, artefak → Release
-- [ ] F4 — Release notes terkelompok (script + fixture test), dipakai workflow
-- [ ] F5 — ERD jujur ditulis ulang di dokumentasi (tipe, constraint, catatan penegakan di kode)
-- [ ] F6 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`; banner dicek di TTY dan non-TTY
+- [ ] F1 — htmx penuh via `import "htmx.org"`; hapus vendor/public/script tag; verifikasi navigasi + E2E
+- [ ] F2 — Banner startup polos + `BANNER_COLOR`/`NO_BANNER` + ldflags versi; test
+- [ ] F3 — `.github/workflows/release.yml`: validasi tag semver, matriks target, checksums, upload release
+- [ ] F4 — `release_notes.py` terkelompok + fixture test; dipakai workflow
+- [ ] F5 — ERD jujur didokumentasikan (sudah di §3.6; salin ke README bila perlu)
+- [ ] F6 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
 - [ ] F7 — Arsip PLAN + commit
 
 **Alur fase:**
@@ -93,19 +159,20 @@ flowchart TD
 ```
 
 ## 5. Risiko
-1. **htmx via bundle**: htmx memproses DOM saat init. Karena bundle `type="module"` dimuat setelah body, elemen sudah ada — tapi `hx-boost`/`hx-trigger` pada elemen yang di-render server harus tetap terproses. Diuji lewat E2E (navigasi sidebar, search datatable, submit form).
-2. **Banner di CI**: banyak output mengotori log runner. Mitigasi: env `SAWANGFR_NO_BANNER=1` dipakai di workflow/test.
-3. **cgo lintas OS**: build Windows/macOS butuh dlib di runner. macOS via brew mudah, Windows via vcpkg (amd64 OK, arm64 belum tentu). Kegagalan target arm64 Windows tidak memblok rilis, tapi diberi tanda jelas di release notes.
-4. **Ukuran binary**: dlib statis membuat binary besar (~60 MB). Artefak rilis tetap di-upload apa adanya + checksum.
-5. **ERD jujur**: beberapa constraint tidak ada di skema (panjang nama, status enum). Ditulis sebagai catatan, bukan kolom bohongan.
-6. **Release notes**: pengelompokan berbasis prefix commit; commit non-konvensional masuk "Lainnya" agar tidak hilang.
+1. **cgo vs "satu runner"**: tanpa toolchain + dlib per target, binary non-linux tidak akan berfungsi (bukan sekadar gagal build). Ini alasan rekomendasi B (3 runner, 5 target). Kalau tetap A, harus menerima risiko gagal/rapuh di darwin/windows.
+2. **htmx via bundle**: urutan init penting (`htmx` sebelum `legacy.js`); diuji E2E.
+3. **Banner di CI**: log kotor; workflow menyetel `NO_BANNER=1`.
+4. **Semver**: tag non-`vX.Y.Z` ditolak workflow → rilis tidak terbit (disengaja, mencegah tag sampah).
+5. **Release notes**: commit non-konvensional masuk "Lainnya" agar tidak hilang; merge commit dilewati.
+6. **Binary besar** (~60 MB karena dlib) → artefak + checksum.
 
 ## 6. Pertanyaan terbuka
-1. Banner: perlu **warna ANSI** (hanya TTY) atau polos saja supaya aman di Windows `cmd`? Usul: polos + opsi warna via `SAWANGFR_BANNER_COLOR=1`.
-2. Target rilis: 6 target (linux/darwin/windows × amd64/arm64) atau cukup 4 (tanpa windows-arm64) karena dlib arm64 Windows belum tersedia? Usul: 6 target, windows-arm64 `continue-on-error`.
-3. htmx: impor penuh (`import "htmx.org"`) atau versi kecil (`htmx.org/dist/htmx.esm.js`)? Usul: penuh (ukuran kecil, ~50 KB).
-4. Release notes: perlu menyebutkan tanggal & daftar artefak di badan release? Usul: ya, ringkas di akhir.
-5. Versi produk untuk banner: ambil dari tag git (`v1.2.3`) atau `@version` swagger? Usul: tag git, fallback `dev`.
+1. Untuk §3.3: tetap **satu runner ubuntu** (opsi A, risiko tinggi di darwin/windows) atau **3 runner per OS** (opsi B, hasil dijamin jalan)? Usul: B.
+2. Banner: ascii art logo (2–4 baris) atau wordmark teks saja? Usul: wordmark + garis, tanpa art besar.
+3. Format tag: `v1.2.3` saja, atau perlu `v1.2.3-rc.1`? Usul: dukung prerelease.
+4. Release notes: sertakan daftar kontributor/authors? Usul: tidak (repo internal).
+5. Checksums: satu file `checksums.txt` gabungan atau per-artefak `.sha256`? Usul: satu file gabungan.
+6. Versi di banner saat build lokal (tanpa ldflags): tampilkan `dev (+5 commit, dirty)`? Usul: `dev`, plus commit pendek bila ada.
 
 ## 7. Perubahan WALKTHROUGHS
 - Tidak ada perubahan.

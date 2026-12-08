@@ -79,6 +79,8 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 - **Skema database**: kalau PLAN menyentuh skema (tabel/kolom/index baru, migrasi, drop), tulis **query SQL-nya dulu**, lalu **di bawahnya diagram Mermaid ERD** (`erDiagram`) yang mencerminkan kondisi setelah perubahan. Jangan hanya salah satu.
   urutan: query SQL → ` ```mermaid erDiagram ... ``` ` → catatan migrasi (versi schema, fallback).
   ERD wajib memuat relasi antar tabel yang berubah (mis. `persons ||--o{ vectors`), primary key, dan kolom penting hasil perubahan.
+- **Mermaid wajib, bukan opsional.** ERD dan flowchart fase ditulis sebagai blok ` ```mermaid ` (bukan gambar, bukan tabel ASCII, bukan tautan). PLAN/entri WALKTHROUGHS yang menyentuh skema **wajib** memuat `erDiagram`; semua PLAN **wajib** memuat `flowchart` fase. Kalau salah satu tidak ada, PLAN dianggap belum lengkap.
+- **Tipe data jujur**: di ERD tulis tipe/constraint sesuai SQL (`TEXT NOT NULL`, `CHECK (distance > 0)`, `ON DELETE CASCADE`, `UNIQUE`). Panjang/format yang hanya ditegakkan di kode (mis. nama maks 64, prefix 8 karakter, embedding 128 float32) ditulis di catatan **bawah** diagram, jangan dipalsukan sebagai `VARCHAR(n)`.
 - **Fase**: daftar fase (`## 4. Fase`) diikuti **diagram Mermaid** (`flowchart`) yang menggambarkan urutan/ketergantungan fase, supaya alur kerja terlihat jelas. Node = fase (F1, F2, …), edge = urutan atau ketergantungan. Fase yang belum selesai boleh ditandai berbeda (mis. `classDef todo`).
 
 ## Aturan wajib

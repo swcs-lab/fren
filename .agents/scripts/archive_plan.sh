@@ -21,19 +21,25 @@ if grep -q "PLAN — <isi topik>" "$plan"; then
 	exit 1
 fi
 
+# PLAN kosong hasil reset tidak perlu diarsipkan lagi.
+if ! grep -qE '^## [0-9]+\.' "$plan"; then
+	echo "PLAN.md tidak berisi rencana (tidak ada bagian bernomor); tidak ada yang diarsipkan." >&2
+	exit 1
+fi
+
 if grep -qE '^[[:space:]]*- \[ \]' "$plan"; then
 	echo "PLAN.md masih punya checklist '- [ ]'. Selesaikan dulu (Loop Engineering 100%)." >&2
 	exit 1
 fi
 
 # --- Bagian 7 wajib ada dan sudah diisi -------------------------------------
-section8=$(awk '/^## 7\. Perubahan WALKTHROUGHS/{flag=1; next} /^## /{flag=0} flag' "$plan")
-if [ -z "${section8//[$' \t\n']/}" ]; then
+section7=$(awk '/^## 7\. Perubahan WALKTHROUGHS/{flag=1; next} /^## /{flag=0} flag' "$plan")
+if [ -z "${section7//[$' \t\n']/}" ]; then
 	echo "PLAN.md belum punya '## 7. Perubahan WALKTHROUGHS' atau isinya kosong." >&2
 	echo "Isi minimal satu baris koreksi, atau tulis '- Tidak ada perubahan.'" >&2
 	exit 1
 fi
-if printf '%s\n' "$section8" | grep -qE '^[[:space:]]*- \.\.\.'; then
+if printf '%s\n' "$section7" | grep -qE '^[[:space:]]*- \.\.\.'; then
 	echo "'## 7. Perubahan WALKTHROUGHS' masih template ('- ...'); isi dulu." >&2
 	exit 1
 fi
@@ -157,30 +163,9 @@ PY
 } >>"$log"
 
 cat >"$plan" <<'TPL'
-# PLAN — <isi topik>
+# PLAN
 
-Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
-
-## 1. Konteks
-- ...
-
-## 2. Tujuan
-- ...
-
-## 3. Perubahan
-- ...
-
-## 4. Fase
-- [ ] ...
-
-## 5. Risiko
-- ...
-
-## 6. Pertanyaan terbuka
-- Tidak ada.
-
-## 7. Perubahan WALKTHROUGHS
-- ...
+Tidak ada rencana aktif. Riwayat pekerjaan ada di `WALKTHROUGHS.md` (append-only).
 TPL
 
 echo "PLAN.md diarsipkan ke $log (append-only); PLAN.md direset ke template."

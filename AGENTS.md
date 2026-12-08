@@ -33,20 +33,36 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 
 - Saat arsip, **`PLAN.md` adalah sumber kebenaran**. Jangan menyalin apa adanya lalu membiarkan riwayat lama bertentangan dengannya.
 - `archive_plan.sh` **wajib** menulis entri baru (append) **dan** menyelaraskan entri lama yang kini salah, dalam satu kali jalan:
-  1. **Tambahkan** bagian `## 8. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
+  1. **Tambahkan** bagian `## 7. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
   2. **Terapkan** butir-butir di bagian itu ke entri lama `WALKTHROUGHS.md` — mis. mengganti "chip model v0" menjadi "chip dihapus", menandai tabel `models` sebagai dihapus, memperbaiki path/route/port yang sudah berubah.
   3. **Jangan pernah** menghapus, memendekkan, atau menulis ulang entri lama secara keseluruhan; koreksi bersifat **minimal dan bersifat penyesuaian** (ganti frasa usang/tambahkan catatan `> Diperbarui: …`).
   4. Setiap koreksi harus tercatat pada entri baru (bagian 7), sehingga jejak "apa yang dianggap benar sekarang" jelas dan tidak hilang.
 - Script menolak arsip bila bagian 7 kosong/template, atau bila daftar koreksinya menunjuk entri yang tidak ada. Pelanggaran aturan ini = CRITICAL, sama beratnya dengan menulis `WALKTHROUGHS.md` manual.
+- Setelah reset, `PLAN.md` **wajib kosong** (lihat bagian "`PLAN.md` WAJIB kosong setelah selesai" di bawah).
 
 Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 
 ```markdown
-## 8. Perubahan WALKTHROUGHS
+## 7. Perubahan WALKTHROUGHS
 - [<judul entri lama / kata kunci>] ganti "<frasa lama>" → "<frasa baru>"
 - [<judul entri lama>] tandai <tabel/fitur> sebagai dihapus
 - Tidak ada perubahan bila semua entri lama masih akurat.
 ```
+
+### `PLAN.md` WAJIB kosong setelah selesai (CRITICAL ISSUE)
+
+- Begitu semua fase selesai + verifikasi hijau + arsip dijalankan, **`PLAN.md` harus benar-benar kosong** — bukan template berisi `- ...`.
+- Bentuk akhir yang diwajibkan (hanya ini, tidak ada heading bagian 1–7):
+
+  ```markdown
+  # PLAN
+
+  Tidak ada rencana aktif. Riwayat pekerjaan ada di `WALKTHROUGHS.md` (append-only).
+  ```
+
+- Alasannya: PLAN yang masih berisi kerangka `- ...` mudah disalahartikan sebagai pekerjaan yang belum dikerjakan (sudah pernah terjadi).
+- `archive_plan.sh` yang melakukan reset ini; kalau script tidak menghasilkan bentuk di atas, itu **bug script** dan wajib diperbaiki, bukan diperbaiki manual di PLAN.
+- `WALKTHROUGHS.md` tetap tidak boleh disentuh manual — hanya script.
 
 ### Bagian "Pertanyaan terbuka" di PLAN
 

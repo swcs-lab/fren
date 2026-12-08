@@ -13,6 +13,9 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 - **Antrean training** saat ini hanya menerima MATCH `distance > 0`. Namun **UNKNOWN pun bernilai**: wajah di foto yang tidak cocok tetap bisa dipakai menambah referensi orang yang sama (atau sebagai bahan review). Aturan baru: **semua foto yang mengandung minimal satu wajah masuk antrean**, apa pun status match-nya; foto tanpa wajah tidak pernah masuk.
 - Satu orang yang di-identify berulang dalam hitungan detik akan membanjiri antrean dengan wajah yang sama → perlu pembatas per person: hanya boleh masuk antrean kalau **jarak waktu sejak insert review terakhir ≥ 1 menit**, diingat di tabel `persons`.
 
+- **Docker guard ganda**: `Dockerfile` menyetel `ENV IS_DOCKER=true` **dan** `-X main.dockerBuild=true`. Dua sumber kebenaran ini membuat seseorang bisa menimpa env (`docker run -e IS_DOCKER=false`) dan meloloskan mode CLI di container. Cukup `dockerBuild` dari ldflags.
+- **Log request** mencetak `req=108.4 KB res=10.1 KB` (ada spasi antara angka dan unit). Lebih rapat dibaca tanpa spasi.
+
 ## 2. Tujuan (sesuai jawaban)
 1. htmx diimpor **versi penuh** di `web/src/main.js` (`import "htmx.org"`); hapus `public/htmx.min.js`, script tag, dan task `vendor`.
 2. Banner startup: **ASCII art frame foto berisi wajah** (lihat §3.2.1), polos; warna opt-in `BANNER_COLOR=1`; matikan lewat `NO_BANNER=1`.
@@ -24,6 +27,8 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 8. **Antrean training menerima semua foto berpenghasilan wajah** (MATCH maupun UNKNOWN), tetapi **throttle per person**: hanya disimpan bila `now - persons.last_insert_review_at >= 1 menit`. Foto tanpa wajah tidak pernah disimpan.
 9. **Skema: tipe kolom jujur** — `id` & semua FK → `VARCHAR(36)`; `persons.name`, `api_keys.name/prefix/suffix/hash`, `identify_reviews.photo_path/box_json`, `identify_log.status/source/request_id` → `VARCHAR`.
 10. **Audit request API** — tabel `identify_logs` (di-rename dari `identify_log`) + kolom `request`/`response` (`TEXT` JSON apa adanya, **tanpa** pemangkasan), `review_id` (FK `identify_reviews`), `api_key_id` (FK `api_keys`, NULL untuk sesi dashboard).
+12. **Hapus `IS_DOCKER`** dari seluruh kode/dokumentasi: guard container hanya dari build flag `main.dockerBuild` (ldflags), tidak bisa ditimpa env.
+13. **Format log tanpa spasi**: `req=108.4KB res=10.1KB` (`formatBytes` untuk log tanpa spasi; ukuran di UI boleh tetap dengan spasi).
 11. **ID selalu UUIDv7** di semua tabel yang memakai `id` bertipe `VARCHAR(36)`; `identify_logs.id` tetap `INTEGER AUTOINCREMENT` (bukan UUID) karena itu log sekuensial.
 
 ## 3. Perubahan (rencana teknis)
@@ -142,7 +147,19 @@ go build -o dist/sawangfr-windows-amd64.exe ./cmd/sawangfr
 - 1 tag = 1 release, semua file barengan (sesuai permintaan).
 - macOS/arm64 tidak dirilis (di luar keputusan); pengguna macOS build sendiri, didokumentasikan di README.
 
-### 3.4 Release notes terkelompok
+### 3.4 Docker guard: hanya `main.dockerBuild`
+- Hapus `ENV IS_DOCKER=true` dari `Dockerfile`; pertahankan `-ldflags "-X main.dockerBuild=true"`.
+- Hapus `IsDocker` dari `internal/config/config.go` (field + `envBool("IS_DOCKER", ...)`).
+- `cmd/sawangfr/main.go`: guard jadi `if len(args) > 0 && dockerBuild == "true"`.
+- Hapus `IS_DOCKER` dari `docker-compose.yml`, `.env.example`, `README.md`, `AGENTS.md` (termasuk baris "Env hanya IS_DOCKER dan JWT_SECRET" → "Env hanya `JWT_SECRET`").
+- Test: build flag `dockerBuild=true` + argumen CLI → exit 1; tanpa flag → CLI boleh (sudah ada di `cli_test.go`, dicek ulang).
+
+### 3.5 Log request tanpa spasi
+- `formatBytes(n)` → untuk log pakai `formatBytesCompact(n)` yang mengembalikan `108.4KB`, `16B`, `1.2MB` (tanpa spasi). `formatBytes` lama tetap dipakai di tempat lain yang butuh spasi (bila ada).
+- Ubah satu pemanggil di middleware `logging`: `req=%s res=%s` → nilai compact.
+- Test: `TestFormatBytesCompact` (`16B`, `108.4KB`, `1.2MB`, `0B`).
+
+### 3.6 Release notes terkelompok
 `.github/scripts/release_notes.py` (stdlib) + fixture test lokal:
 - Ambil commit sejak tag sebelumnya (`git log <prev>..<tag>`), lewati commit merge.
 - Kelompokkan per prefix Conventional Commit:
@@ -152,23 +169,44 @@ go build -o dist/sawangfr-windows-amd64.exe ./cmd/sawangfr
 - Ekor release notes: ✅ daftar artefak + `checksums.txt` (satu file gabungan), tanggal rilis, perbandingan `prev...tag`, dan **daftar kontributor** (`@username` dari `Co-authored-by` trailer + author commit, dedup, tanpa bot) — repo akan dibuka untuk kontributor luar, jadi kredit wajib.
 - Grup kosong tidak ditampilkan. Output dipakai `gh release create --notes-file`.
 
-### 3.5 Judul halaman: "Sawang Face Recognition"
+### 3.7 Judul halaman: "Sawang Face Recognition"
 - Ganti semua kemunculan slug di **template**: `layouts/app.html` (`{{.Title}} · Sawang Face Recognition`), `views/auth/login.html` (title + `login-kicker`), `error/404.html`, `error/500.html` (title + kicker).
 - Sumber tunggal: konstanta `AppName = "Sawang Face Recognition"` di `internal/api` dipakai untuk variabel template `{{.AppName}}`, supaya tidak ada string tersebar lagi.
 - Test: `TestAllPagesRenderFullLayout` ditambah assertion bahwa setiap halaman memuat `<title>... · Sawang Face Recognition</title>` dan **tidak** memuat `sawang-face-recognition` di `<title>`/kicker. Slug repo di `go.mod`, path import, dan nama image Docker **tidak** diubah (itu bukan nama produk tampil).
 
-### 3.6 Antrean training: semua foto berwajah + throttle per person
-- **Semua foto dengan ≥1 wajah masuk kandidat review**, MATCH maupun UNKNOWN. Foto tanpa wajah **tidak pernah** masuk (`len(dets) == 0` → return).
-- Untuk UNKNOWN, `person_id` di review = person hasil pilihan reviewer? Tidak: kandidat UNKNOWN disimpan dengan `person_id` = person terdekat **hanya bila** ada kandidat; kalau tidak ada sama sekali, review disimpan dengan `person_id` NULL (artinya "belum ditentukan") dan baru diisi saat review diputuskan.
-  - Konsekuensi: `identify_reviews.person_id` jadi **NULLABLE** (sebelumnya NOT NULL).
-- Throttle per person memakai kolom **`persons.last_insert_review_at`** (ganti nama dari usulan `last_review_at`).
-  - Review dengan `person_id` NULL tidak bisa di-throttle per person → dibatasi lewat setting global `review_min_gap_seconds` terhadap review NULL terakhir (mencegah spam dari foto orang tak dikenal).
-- `TryCreateReview(...)` atomik: cek gap → insert review → `UPDATE persons SET last_insert_review_at=CURRENT_TIMESTAMP` (bila person_id ada). Default gap 60 detik, bisa diubah lewat setting.
-- Skenario 1: wajah yang sama di-identify 10× dalam 5 detik → hanya **1** kandidat.
-- Skenario 2: Playground upload foto **tanpa** wajah → tidak ada review, hanya redirect "no face detected".
-- Skenario 3: Playground upload foto berisi wajah orang tak dikenal → **masuk** review (UNKNOWN, `person_id` NULL) → muncul di Training untuk diputuskan.
+### 3.8 Antrean training: semua foto berwajah, tanpa distance 0, throttle per person
 
-### 3.7 Skema setelah perubahan (schemaVersion 4)
+**Aturan masuk antrean (final):**
+1. Foto **harus** mengandung ≥1 wajah. Tanpa wajah → tidak pernah masuk.
+2. **Distance 0 tidak pernah masuk** (foto identik dengan data training) — dicek untuk MATCH maupun UNKNOWN, sesuai keputusan #2.
+3. MATCH dengan `distance > 0` → review dengan `person_id` terisi.
+4. UNKNOWN dengan `distance > 0` → review dengan `person_id` **NULL** (belum diputuskan).
+5. Throttle per person: `now - persons.last_insert_review_at >= 1 menit` (setting `review_min_gap_seconds`, default 60). Untuk review `person_id` NULL dipakai throttle global terhadap review NULL terakhir.
+
+**UI halaman Training untuk kandidat UNKNOWN (keputusan #1):**
+- Tombol **Ya** dan **Tidak** **disembunyikan**.
+- Sisi kanan menampilkan pilihan: **dropdown person** *atau* tombol **+ Person baru**.
+- Memilih person / membuat person baru langsung diproses lewat `POST /training/review/{id}` dengan `decision=assign&person_id=...` (dropdown) atau `decision=promote&name=...` (person baru, foto review dipindah jadi foto person). Setelah itu baris review dihapus.
+- Kalau reviewer tidak ingin menyimpan: tombol **Lewati** (kecil, ghost) → `decision=reject` (file + baris dibuang).
+
+**Konsekuensi skema:**
+- `identify_reviews.person_id` **NULLABLE**; `CHECK (distance > 0)` tetap (bukan `>= 0`).
+- `TryCreateReview` atomik: cek gap → insert review → update `last_insert_review_at` (bila person ada).
+
+**Contoh skenario:**
+- 10× identify wajah sama dalam 5 detik → **1** kandidat.
+- Playground foto tanpa wajah → tidak ada review, redirect "no face detected".
+- Playground foto wajah tak dikenal, distance 0.42 → masuk review (UNKNOWN, `person_id` NULL) → muncul di Training dengan dropdown/+Person baru.
+- Foto identik dengan data training (distance 0.000) → **tidak** masuk review, hanya `identify_logs`.
+
+### 3.9 Retensi `identify_logs`: hapus otomatis > 30 hari
+- Saat ini `PurgeOldLogs(90)` dipanggil sekali saat boot. Ganti jadi **retensi 30 hari** + **penjadwal harian**.
+- Implementasi tanpa dependency baru: satu goroutine di `cmd/sawangfr` (`go scheduler(logsCleanup)`) dengan `time.Ticker` 24 jam, menjalankan `PurgeOldLogs(30 days)` pada **04:00 waktu lokal server** (dihitung sekali, lalu ticker 24 jam). Berhenti saat ctx dibatalkan (shutdown yang sudah ada).
+- Setting `log_retention_days` (default **30**) supaya bisa diubah tanpa rebuild; juga dipakai saat boot.
+- Test: fungsi `nextRunAt(now, hour)` (menghitung 04:00 berikutnya, termasuk pergantian hari) + `PurgeOldLogs` dengan baris berumur 31 hari terhapus, 29 hari tetap.
+- Catatan: upload body tidak disimpan di `identify_logs` (hanya JSON), jadi ukuran tetap terkendali.
+
+### 3.10 Skema setelah perubahan (schemaVersion 4)
 
 Semua tabel ditulis **dengan nama finalnya** (tidak ada `_new`, tidak ada tabel sementara yang bocor ke dokumentasi). Cara migrasi (rebuild) dijelaskan di §3.7.1, tapi **skema hasil akhir = nama tabel di bawah**.
 
@@ -205,8 +243,8 @@ CREATE TABLE api_keys (
 -- identify_reviews: person_id NULLABLE (kandidat UNKNOWN belum ditentukan)
 CREATE TABLE identify_reviews (
   id         VARCHAR(36) PRIMARY KEY,                             -- UUIDv7
-  person_id  VARCHAR(36) REFERENCES persons(id) ON DELETE CASCADE, -- NULL = UNKNOWN
-  distance   REAL NOT NULL CHECK (distance >= 0),                  -- UNKNOWN bisa 0
+  person_id  VARCHAR(36) REFERENCES persons(id) ON DELETE CASCADE, -- NULL = kandidat UNKNOWN
+  distance   REAL NOT NULL CHECK (distance > 0),                   -- distance 0 tidak masuk
   photo_path VARCHAR(255) NOT NULL,
   box_json   VARCHAR(255) NOT NULL,
   embedding  BLOB NOT NULL,
@@ -268,7 +306,7 @@ erDiagram
     identify_reviews {
         VARCHAR36 id PK "UUIDv7"
         VARCHAR36 person_id FK "NULL = kandidat UNKNOWN, ON DELETE CASCADE"
-        REAL distance "NOT NULL, CHECK (distance >= 0)"
+        REAL distance "NOT NULL, CHECK (distance > 0)"
         VARCHAR255 photo_path "NOT NULL"
         VARCHAR255 box_json "NOT NULL, JSON x,y,w,h"
         BLOB embedding "NOT NULL"
@@ -307,11 +345,11 @@ erDiagram
 Catatan (ditegakkan **di kode**, bukan constraint SQL):
 - Semua `id` bertipe `VARCHAR(36)` diisi **UUIDv7** (`uuid.Must(uuid.NewV7())`), kecuali `identify_logs.id` yang `INTEGER AUTOINCREMENT`.
 - `vectors.embedding` = 128 × float32 (512 byte); `api_keys.prefix/suffix` = 8/4 karakter pertama/terakhir key; `hash` = sha256 hex.
-- `identify_reviews.distance` kini `>= 0` karena kandidat UNKNOWN ikut masuk (dulu `> 0`).
+- `identify_reviews.distance` tetap `> 0`: kandidat UNKNOWN hanya masuk bila distance > 0 (distance 0 = foto identik, tidak pernah masuk).
 - `identify_logs.request`/`response` disimpan **apa adanya** (tanpa pemangkasan) sesuai keputusan #1; tetap dibatasi ukuran upload 10 MB di handler.
 - `api_key_id` NULL untuk request dashboard/playground (sesi cookie), `review_id` NULL bila request tidak menghasilkan review.
 
-### 3.7.1 Cara migrasi (v3 → v4)
+### 3.10.1 Cara migrasi (v3 → v4)
 SQLite tidak mendukung `ALTER COLUMN`, jadi implementasi memakai tabel bayangan sementara. **Nama bayangan itu tidak pernah muncul di dokumentasi/skema akhir** — di dokumen ini hanya ada skema final (§3.7) dan urutan langkah:
 
 1. `PRAGMA foreign_keys=OFF`, mulai transaksi.
@@ -322,56 +360,61 @@ SQLite tidak mendukung `ALTER COLUMN`, jadi implementasi memakai tabel bayangan 
 
 ## 4. Fase
 - [ ] F1 — htmx penuh via `import "htmx.org"`; hapus vendor/public/script tag; E2E navigasi
-- [ ] F2 — Banner: `go:embed banner.txt`, art persis file itu, `NO_BANNER`/`BANNER_COLOR`, skip bila non-TTY/terminal < 90 kolom, ldflags versi (`dev (+N commits, dirty)`) + test
+- [ ] F2 — Banner: `go:embed banner.txt`, art persis file itu, `NO_BANNER`/`BANNER_COLOR`, skip non-TTY / < 100 kolom, ldflags versi + test
 - [ ] F3 — Judul "Sawang Face Recognition" lewat `AppName` + assertion di `TestAllPagesRenderFullLayout`
-- [ ] F4 — Skema v4: rename `identify_log`→`identify_logs`, VARCHAR(36) + UUIDv7, `last_insert_review_at`, `person_id` review NULLABLE, `distance >= 0`, kolom `request/response/review_id/api_key_id`, index baru; migrasi rebuild + test dari DB v3 berisi data
-- [ ] F5 — Audit request: isi `request`/`response` JSON apa adanya, `api_key_id` dari middleware (NULL untuk sesi), `review_id` saat review dibuat
-- [ ] F6 — Antrean review menerima semua foto berwajah (MATCH & UNKNOWN), tolak foto tanpa wajah; throttle `last_insert_review_at` ≥ 1 menit (`review_min_gap_seconds`)
-- [ ] F7 — `.github/workflows/release.yml`: satu runner ubuntu, build linux/amd64 native + windows/amd64 via mingw+dlib, `publish` unggah SATU release + checksums
-- [ ] F8 — `release_notes.py`: kelompok Conventional Commit + kontributor + artefak + checksums; fixture test
-- [ ] F9 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
-- [ ] F10 — Arsip PLAN + commit
+- [ ] F4 — Hapus `IS_DOCKER` (config, Dockerfile, compose, .env.example, docs) + test guard `dockerBuild`
+- [ ] F5 — Log request compact (`108.4KB`) + `TestFormatBytesCompact`
+- [ ] F6 — Skema v4 (rename `identify_logs`, VARCHAR(36)+UUIDv7, `last_insert_review_at`, review `person_id` NULLABLE, `distance > 0`, kolom audit, index) + migrasi rebuild + test dari DB v3
+- [ ] F7 — Audit request: `request`/`response` JSON apa adanya, `api_key_id` (NULL untuk sesi), `review_id`
+- [ ] F8 — Antrean review: semua foto berwajah kecuali distance 0; UNKNOWN → `person_id` NULL + UI dropdown/+Person baru (Ya/Tidak disembunyikan); throttle `last_insert_review_at`
+- [ ] F9 — Retensi `identify_logs` 30 hari: setting `log_retention_days`, scheduler 04:00 lokal + ticker 24 jam, `PurgeOldLogs` dipakai saat boot
+- [ ] F10 — `.github/workflows/release.yml` (satu runner ubuntu: linux native + windows via mingw/dlib) + `release_notes.py` (kelompok + kontributor + artefak + checksums)
+- [ ] F11 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
+- [ ] F12 — Arsip PLAN + commit
 
 **Alur fase:**
 
 ```mermaid
 flowchart TD
-    F1["F1 — htmx via Vite"] --> F9["F9 — Verifikasi penuh"]
-    F2["F2 — Banner banner.txt"] --> F9
-    F3["F3 — Judul produk"] --> F9
-    F4["F4 — Skema v4 + rename identify_logs"] --> F5["F5 — Audit request/response"]
-    F4 --> F6["F6 — Review semua wajah + throttle"]
-    F5 --> F9
-    F6 --> F9
-    F7["F7 — Workflow satu runner"] --> F8["F8 — Release notes + kontributor"]
-    F8 --> F9
-    F9 --> F10["F10 — Arsip + commit"]
+    F1["F1 — htmx via Vite"] --> F11["F11 — Verifikasi penuh"]
+    F2["F2 — Banner banner.txt"] --> F11
+    F3["F3 — Judul produk"] --> F11
+    F4["F4 — Hapus IS_DOCKER"] --> F11
+    F5["F5 — Log compact"] --> F11
+    F6["F6 — Skema v4"] --> F7["F7 — Audit request"]
+    F6 --> F8["F8 — Review semua wajah"]
+    F8 --> F9["F9 — Retensi log 30 hari"]
+    F7 --> F11
+    F9 --> F11
+    F10["F10 — Workflow + release notes"] --> F11
+    F11 --> F12["F12 — Arsip + commit"]
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12 todo
 ```
 
 ## 5. Risiko
-1. **cgo cross-compile Windows**: butuh mingw + dlib mingw. Waktu build pertama lebih lama (kompilasi dlib) dan cache bisa basi saat versi dlib berubah. Kalau ini dirasa terlalu rapuh, alternatifnya tetap 1 release dengan 2 job (ubuntu + windows) — struktur release tidak berubah.
+1. **cgo cross-compile Windows**: butuh mingw + dlib mingw. Build pertama lama (kompilasi dlib), cache bisa basi saat versi dlib berubah. Alternatif: 2 job (ubuntu + windows) dengan struktur release sama.
 2. **htmx via bundle**: urutan init penting (`htmx` sebelum `legacy.js`); diuji E2E.
-3. **Banner di CI**: log kotor; workflow menyetel `NO_BANNER=1`.
-4. **Semver**: tag non-`vX.Y.Z` ditolak workflow → rilis tidak terbit (disengaja, mencegah tag sampah).
+3. **Banner** 90 kolom tidak tampil di terminal sempit/CI (sengaja) — dicek di test dengan terminal sempit; workflow menyetel `NO_BANNER=1`.
+4. **Semver**: tag non-`vX.Y.Z` ditolak workflow → tidak ada release (disengaja).
 5. **Release notes**: commit non-konvensional masuk "Lainnya" agar tidak hilang; merge commit dilewati.
 6. **Binary besar** (~60 MB karena dlib) → artefak + checksum.
-7. **Throttle 1 menit** berarti identifikasi berulang dalam <1 menit tidak menambah kandidat; ini disengaja, tapi bisa menghilangkan contoh wajah yang berbeda (sudut lain). Mitigasi: jarak waktu bisa diubah lewat setting `review_min_gap_seconds`.
-8. **Review UNKNOWN** memakai `person_id` NULL sampai diputuskan; kalau reviewer tidak pernah memutuskan, review menggantung dan dipangkas `PruneReviews(14 hari)`. Antrean juga bisa didominasi wajah tak dikenal; throttle global `review_min_gap_seconds` untuk review NULL membatasinya.
-9. **Banner 90 kolom** tidak tampil di terminal sempit (<100 kolom) dan di CI — sengaja, supaya tidak berantakan. Dicek dengan terminal sempit di test.
-10. **Migrasi v4 membangun ulang 5 tabel** — data lama disalin; wajib diuji dari DB v3 berisi data nyata (persons/vectors/reviews/api_keys/log), dan file foto di disk tidak disentuh. Backup `storage/database/face.db` disarankan sebelum upgrade.
-9. **`request`/`response` JSON** bisa memuat data pribadi (nama, jarak, base64 bila ada) dan memperbesar DB. Mitigasi: pangkas 8 KB, jangan simpan body biner, dan `PurgeOldLogs` tetap berlaku.
-10. **`review_id`** hanya terisi bila review benar-benar dibuat (throttle MATCH distance>0); kalau gagal simpan review, `review_id` NULL — dicatat eksplisit, bukan galat.
-11. **Ganti judul** menyentuh template error yang juga dirender tanpa sesi; dicek lewat test render semua halaman (termasuk 404).
+7. **Hapus `IS_DOCKER`**: tidak ada lagi jalan menimpa guard container lewat env; kalau butuh mode CLI di container, build tanpa ldflags. Didokumentasikan di README.
+8. **Migrasi v4 membangun ulang 5 tabel**: data disalin; wajib diuji dari DB v3 berisi data nyata, file foto di disk tidak disentuh. Backup `face.db` sebelum upgrade.
+9. **`request`/`response` JSON apa adanya** (tanpa pemangkasan): bisa memuat data pribadi dan memperbesar DB. Dibatasi retensi 30 hari (F9), bukan pemangkasan.
+10. **Retensi 30 hari** menghapus audit > 30 hari; setting `log_retention_days` bisa dinaikkan.
+11. **Scheduler 04:00** memakai waktu lokal server; container UTC membuatnya bergeser → disarankan `TZ=Asia/Jakarta` di compose.
+12. **Throttle 1 menit** bisa melewatkan contoh wajah berbeda (sudut lain) dari orang yang sama; gap bisa diubah lewat `review_min_gap_seconds`.
+13. **Review UNKNOWN** (`person_id` NULL) menggantung bila tidak diputuskan → dipangkas `PruneReviews(14 hari)`; throttle global `review_min_gap_seconds` membatasi spam.
+14. **`review_id`** NULL bila request tidak menghasilkan review (distance 0 / kena throttle) — dicatat eksplisit, bukan galat.
 
 ## 6. Pertanyaan terbuka
-1. Kandidat UNKNOWN dengan `person_id` NULL: saat reviewer menekan **Ya** tanpa memilih person, tombol harus disabled (sudah ada di halaman Training) — perlu tombol "Buat person baru dari sini"? Usul: ya, di fase terpisah setelah F6.
-2. `identify_reviews.distance >= 0` sekarang mengizinkan 0. Untuk MATCH distance 0 (foto identik) tetap masuk antrean? Usul: **ya** masuk, karena foto asli tetap bisa dipakai menambah referensi.
-3. `identify_logs` menyimpan JSON `response` termasuk embedding? Usul: **tidak**, response API memang tidak memuat embedding.
-4. Kolom `request`/`response` tanpa pemangkasan: batas atas praktis = 10 MB upload. Perlu index/kompresi nanti? Usul: tidak untuk sekarang, catat sebagai `shortcut:` di kode.
-5. Ada data `identify_log` lama (v3) → setelah rename jadi `identify_logs`, `request`/`response` NULL. Setuju tanpa backfill?
+1. Setelah menghapus `IS_DOCKER`, `docker run -e IS_DOCKER=false` tidak lagi bisa meloloskan mode CLI. Apakah perlu tetap ada cara darurat (mis. `--allow-cli-in-container`) atau container selalu menolak mode CLI? Usul: selalu menolak (aman).
+2. Cronjob retensi: 04:00 **waktu lokal server**. Kalau server di UTC (container default), 04:00 UTC = 11:00 WIB. Pakai env `TZ=Asia/Jakarta` di Dockerfile/compose, atau biarkan UTC? Usul: set `TZ=Asia/Jakarta` di compose (bukan Dockerfile, agar fleksibel).
+3. Retensi juga berlaku untuk file foto review yang menggantung (`PruneReviews`)? Usul: ya, 14 hari seperti sebelumnya.
+4. Log request compact: unit pakai `KB/MB/GB` (desimal 1024) — tetap 1024 atau ganti 1000 (SI)? Usul: tetap 1024, konsisten dengan UI.
+5. Endpoint `POST /training/review/{id}` sekarang punya 4 aksi (`approve`, `reject`, `assign`, `promote`). Gabung jadi satu endpoint dengan field `decision` + opsional `person_id`/`name`, atau pecah jadi 2 endpoint? Usul: satu endpoint, validasi di handler.
 
 ## 7. Perubahan WALKTHROUGHS
 - Tidak ada perubahan.

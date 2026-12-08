@@ -297,7 +297,8 @@ Catatan route: `GET /` → 303 `/dashboard` bila ada sesi, selain itu `/login`; 
 Switch API key dikirim klien sebagai `PATCH` dengan body form `active=<bool>`; respons JSON memperbarui tombol tanpa reload.
 
 Validasi & batas (kode): upload max **10 MiB** (`MaxBytesReader` + `ParseMultipartForm`); 40 MP hanya di jalur enroll/tambah gambar;
-`name` 1–64 char, `per_page` ≤ 100 (default 20 dari `settings.page_size`), rate limit identify
+`name` 1–64 char. Paginasi punya **dua semantik**: API `/api/v1/persons` `per_page` bebas ≤ 100 (default `settings.page_size`=20);
+halaman dashboard hanya menerima `per_page` ∈ {10,25,50,100} selain itu 10. Rate limit identify
 **30/menit per IP** (`identify_rate_limit_per_min`, key `id:<ip>`) dan login **5/menit per IP**
 (`login_rate_limit_per_min`, key `login:<ip>`). Identify yang diblokir → **429** + `Retry-After: 60`; login yang diblokir
 → tetap **200** dengan pesan "too many attempts, try again later" (tanpa `Retry-After`).
@@ -364,7 +365,7 @@ flowchart LR
 | Sidebar | Brand `sawangfr` → Dashboard · Dataset · Training · Playground · API Keys · Origins · Settings · Logout; label grup (`MAIN/ACCESS/SYSTEM`) dihapus, jarak grup via `nav-group-start` |
 | Topbar | Hanya tombol tema (light/dark); chip model v0 sudah dihapus |
 | Toast | Dikirim out-of-band (`hx-swap-oob`) karena berada di luar `#page`; sukses auto-dismiss, error bertahan |
-| Refresh tabel | Tombol refresh → `fetch(url + '?format=json')` → `renderDatatable()`; gagal → fallback `htmx.ajax` fragmen |
+| Refresh tabel | Tombol refresh → `fetch(url + '?format=json')` → `renderDatatable()`; gagal → fallback `htmx.ajax` fragmen. `dtJSON.page` selalu `0` (field tak diisi) — klien mengabaikannya |
 | 404 dalam app | `notFound()` merender layout penuh; `TestAllPagesRenderFullLayout` menjaga regresi template |
 | WebSocket | Hanya pada `/dashboard`; pesan `{"type":"dashboard:refresh"}` → debounce 250ms lalu `htmx.ajax("GET","/dashboard")`; reconnect 2s; write deadline 2s per klien; server tidak mengirim data selain broadcast |
 
@@ -420,6 +421,7 @@ flowchart LR
 | Titik baca | `swaggerUI()` dan `swaggerDoc()` di `internal/api/api.go` |
 | Saat mati | Kedua route mengembalikan **404** (bukan redirect) |
 | Generator | `make swagger` → `swag init -g cmd/sawangfr/main.go -o docs --parseInternal` |
+| Skrip doc | `docs/swagger.yaml` & `docs.go` **basi**: masih memuat `/train`, `/models`, `/model/{id}`, `/model/{id}/activate` dan `dto.Model*` yang sudah dihapus (route-nya 404/405, ada test) |
 | Anotasi | `@BasePath /api/v1`, security `ApiKeyAuth` header `X-API-Key`; endpoint dashboard tidak didokumentasikan |
 
 ### 6.4 Switch swagger
@@ -448,8 +450,8 @@ flowchart TD
 | Batas wajah | 20 (lebih → 422 `too many faces (max 20)`); 0 wajah → 200 dengan `faces: []` |
 | Koordinat box | Piksel gambar asli (`width`/`height` di respons), bukan persen |
 | Review per request | Satu kandidat review per wajah, dengan throttle masing-masing |
-| Audit | Satu baris `identify_logs` **per wajah** (`source='api'`, `request_id` sama) |
-| Dashboard/Playground | Tidak memakai batas 20; memakai `DetectAll` yang sama |
+| Audit | Satu baris `identify_logs` **per wajah** (`source='api'`, `request_id` sama). `api_key_id` **selalu NULL**: `apiKeyIDKey` tidak pernah diisi middleware (bug) |
+| Dashboard/Playground | Tidak memakai batas 20; memakai `DetectAll` yang sama. `/playground` **tidak** di-rate-limit dan tidak mengecek 40 MP |
 
 ### 6.5 Identify banyak wajah
 
@@ -459,7 +461,7 @@ flowchart TD
 | `APP_ENV` | `development` | `production` mewajibkan `JWT_SECRET` dan menolak password default |
 | `JWT_SECRET` | konstanta dev | Signing key JWT; wajib env proses di production |
 | `API_KEY` | — | Bootstrap API key (hanya bila tabel kosong); tidak disetup di `.env` |
-| `MAX_CONCURRENT_IDENTIFY` | `0` | Batas concurrency identify (bukan batas wajah per frame) |
+| `MAX_CONCURRENT_IDENTIFY` | `0` | **Di-parse tapi tidak dipakai** (tidak ada semaphore di `internal/api`) — dead config |
 | `CORS_ORIGINS` | — | Fallback allowlist origin bila `settings.allowed_origins` kosong |
 | `TRUSTED_PROXIES` | — | CIDR/IP proxy; hanya dari sini `X-Forwarded-Proto` dipercaya |
 | `NO_BANNER` | — | `1` = tanpa banner |
@@ -475,7 +477,7 @@ flowchart TD
 | `review_min_gap_seconds` | `60` | throttle antrean review |
 | `swagger_enabled` | nyala | `false` → 404 |
 | `page_size` | `20` | 10–100 (di luar itu → 20); **tidak ada form di Setting**, hanya bisa lewat DB |
-| `allowed_origins` | kosong | menimpa `CORS_ORIGINS` |
+| `allowed_origins` | kosong | menimpa `CORS_ORIGINS`, **tetapi allowlist CORS dibekukan saat `Routes()`** → origin baru/terhapus butuh restart |
 | `dashboard_password_hash` | kosong | kosong = password default `12345678` |
 | `auto_activate_training` | `false` | disimpan & ditampilkan; tanpa trainer, tidak berefek |
 
@@ -548,7 +550,7 @@ flowchart LR
 |---|---|
 | Middleware chain | `recoverer(requestID(cors(logging(mux))))` — urutan eksekusi dari luar: recoverer → requestID → cors → logging → handler |
 | requestID | UUIDv7 per request, header `X-Request-ID`, disimpan di context, dipakai semua error DTO |
-| cors | Hanya origin di `settings.allowed_origins` (fallback env `CORS_ORIGINS`); `OPTIONS` → 204 |
+| cors | Allowlist dibangun **sekali saat `Routes()`** dari `settings.allowed_origins` (fallback env `CORS_ORIGINS`); semua `OPTIONS` → 204, termasuk origin yang tidak diizinkan. Tanpa header credentials |
 | logging | Skip `/static/`; format `\| 200 GET /path 12ms \| req=1.2KB res=3.4KB` (basis 1024, tanpa spasi) |
 | recoverer | Panic → 500 tanpa mematikan server |
 | HTTP server | ReadHeader 5s, Read 30s, Write 60s, Idle 60s; shutdown 10s pada SIGINT/SIGTERM |
@@ -586,6 +588,7 @@ flowchart LR
 - Training hanya menambah vektor lewat keputusan review; **tidak ada** training head/CNN dari folder foto dan tidak ada model versioning.
 - `storage/` satu-satunya state runtime; konfigurasi runtime di tabel `settings`, bukan env. State UI tidak disimpan di localStorage.
 - Tanpa CDN, tanpa font eksternal, tanpa emoji sebagai ikon, tanpa gradient text/hero marketing; token warna/radius/blur dari `DESIGN.md`.
-- Security default aman: cookie HttpOnly, CSP ketat, rate limit, pagination wajib; longgar harus opt-in. `JWT_SECRET` wajib di production (yang juga menolak password default).
+- Security default aman: cookie HttpOnly, rate limit, pagination wajib; longgar harus opt-in. `JWT_SECRET` wajib di production (yang juga menolak password default).
+- **Belum ada header keamanan** (CSP/X-Frame-Options/X-Content-Type-Options/HSTS) di layer HTTP — hanya `Cache-Control: no-store` pada halaman sesi.
 - Non-goal: multi-tenant, liveness/anti-spoof, mobile SDK. Deteksi banyak wajah **sudah** ada di API (`/identify/faces`, max 20) dan dashboard.
 - Jangan commit `storage/`, `.env`, `dataset/`, `uji/`, model besar, atau secret. Commit per pekerjaan selesai, stage eksplisit, tanpa push/amend tanpa diminta.

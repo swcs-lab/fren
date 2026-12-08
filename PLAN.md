@@ -8,17 +8,21 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 - **Distribusi**: belum ada CI/CD. **Fakta penting**: `internal/face` memakai `go-face` yang **wajib cgo** (dlib). `CGO_ENABLED=0 go build` gagal (`undefined: gofface.NewRecognizer`), jadi matriks build lintas OS **tidak mungkin** hanya dengan `GOOS/GOARCH` di ubuntu — binary hasilnya akan mati di bagian face.
 - **Dokumentasi skema**: ERD sebelumnya tidak jujur (tipe/constraint tidak sesuai SQL, panjang kolom dikarang).
 - **Judul halaman** masih memakai slug repo: `Login · sawang-face-recognition` (juga di layout, 404, 500, dan kicker login). Untuk produk yang dijual, nama tampil harus "Sawang Face Recognition".
+- **Tipe kolom** di skema masih `TEXT` semua, padahal isinya UUID/string berukuran tertentu. Untuk kejelasan kontrak, kolom `id` dan semua foreign key jadi `VARCHAR(36)` (UUIDv7), dan kolom teks pendek jadi `VARCHAR` sesuai isinya.
+- **Audit API**: `identify_log` hanya menyimpan distance/status/source. Tidak ada jejak request/response JSON, tidak tahu review mana yang lahir dari request itu, dan tidak tahu API key mana yang dipakai.
 - **Antrean training** saat ini menerima setiap request `identify` yang MATCH (distance > 0). Satu orang yang di-identify berulang dalam hitungan detik akan membanjiri antrean dengan wajah yang sama. Perlu pembatas per person: hanya boleh masuk antrean kalau **jarak waktu sejak kandidat terakhir ≥ 1 menit**, dan waktu itu diingat di tabel `persons`.
 
 ## 2. Tujuan (sesuai jawaban)
-1. htmx diimpor di `web/src/main.js` dengan **versi penuh** (`import htmx from "htmx.org"`), hapus file vendor + script tag + task `vendor`.
-2. Banner startup **polos**, warna hanya kalau diaktifkan lewat env **`NO_BANNER`**… **catatan**: `NO_BANNER` untuk **mematikan** banner; warna diaktifkan lewat `BANNER_COLOR=1`. Semua env memakai prefix `SAWANGFR_`? **Tidak** — sesuai permintaan: nama env `NO_BANNER` dan `BANNER_COLOR` (tanpa prefix).
-3. GitHub Actions: **satu runner (ubuntu-latest)** yang mem-build semua target. Karena cgo, target dicapai lewat **cross-compiler per target** (lihat §3.3 untuk konsekuensi jujurnya).
-4. Release notes **terkelompok** per Conventional Commit + menyebut tanggal dan daftar artefak di akhir.
-5. Versi produk dari **tag git** dengan **Semantic Versioning** yang divalidasi (`vMAJOR.MINOR.PATCH`, boleh `-prerelease`); tag non-semver ditolak workflow.
-6. ERD wajib Mermaid dengan tipe jujur (aturan ini juga sudah ditulis di `AGENTS.md`).
-7. **Judul halaman** di seluruh aplikasi memakai nama produk **"Sawang Face Recognition"** (title tab, error page, kicker login), bukan slug repo.
-8. **Throttle antrean training per person**: kandidat review hanya disimpan bila `now - persons.last_review_at >= 1 menit`; waktu terakhir dicatat di kolom baru `persons.last_review_at`. Lookup `identify` tetap berjalan seperti biasa, hanya penyimpanan review yang dibatasi.
+1. htmx diimpor **versi penuh** di `web/src/main.js` (`import "htmx.org"`); hapus `public/htmx.min.js`, script tag, dan task `vendor`.
+2. Banner startup: **ASCII art frame foto berisi wajah** (lihat §3.2.1), polos; warna opt-in `BANNER_COLOR=1`; matikan lewat `NO_BANNER=1`.
+3. GitHub Actions: **2 target** (linux/amd64, windows/amd64) di runner masing-masing, dan **semua file diunggah ke SATU release** pada tag yang sama.
+4. Release notes **terkelompok** per Conventional Commit + tanggal + daftar artefak + **kontributor**.
+5. Versi dari **tag git `vX.Y.Z`** (semver ketat, tanpa prerelease).
+6. ERD wajib Mermaid dengan tipe jujur (aturan juga ada di `AGENTS.md`).
+7. **Judul halaman** memakai nama produk **"Sawang Face Recognition"** di seluruh app (title, kicker, error page), bukan slug repo.
+8. **Throttle antrean training per person**: kandidat review hanya disimpan bila `now - persons.last_review_at >= 1 menit`; lookup identify tetap jalan.
+9. **Skema: tipe kolom jujur** — `id` & semua FK → `VARCHAR(36)`; `persons.name`, `api_keys.name/prefix/suffix/hash`, `identify_reviews.photo_path/box_json`, `identify_log.status/source/request_id` → `VARCHAR`.
+10. **Audit request API** — `identify_log` + kolom `request`/`response` (`TEXT` JSON), `review_id` (FK `identify_reviews`) dan `api_key_id` (FK `api_keys`).
 
 ## 3. Perubahan (rencana teknis)
 
@@ -37,16 +41,26 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 
 #### 3.2.1 Desain ASCII art (usulan, ditampilkan di PLAN)
 
-```
-   ____    _    __        ___    _   _  ____    _____ ____
-  / ___|  / \   \ \      / / \  | \ | |/ ___|  |  ___|  _ \
-  \___ \ / _ \   \ \ /\ / / _ \ |  \| | |  _   | |_  | |_) |
-   ___) / ___ \   \ V  V / ___ \| |\  | |_| |  |  _| |  _ <
-  |____/_/   \_\   \_/\_/ /   \_\_| \_|\____|  |_|   |_| \_\
-```
-Wordmark **SAWANG FR** ASCII 5 baris, **lebar maksimum 60 kolom** (aman di terminal 80 kolom termasuk `cmd.exe`), hanya karakter ASCII supaya tidak jadi mojibake di code page Windows lama. Padding kiri 2 spasi agar tidak menempel tepi.
+Bukan wordmark teks, tapi **frame foto berisi wajah** (kiri) + informasi produk (kanan):
 
-Alternatif (kalau ingin lebih "brand"): blok art logo sawangfr (bentuk bulat) 4 baris. Usul final: wordmark teks (lebih mudah dipelihara, tidak pecah di font terminal yang berbeda).
+```
++----------------------------------------------------------+
+|                                                          |
+|   .--------------.   SAWANG FACE RECOGNITION             |
+|  /  .-.    .-.    \                                      |
+| |  (   )  (   )    | face recognition, self-hosted       |
+| |   `-'    `-'     |                                     |
+| |        .-.       | enroll | identify | review          |
+| |       ( o )      |                                     |
+| |        `-'       | sawang.id                           |
+| |    \________/    |                                     |
+|  \                /                                      |
+|   '--------------'                                       |
+|                                                          |
++----------------------------------------------------------+
+```
+
+Lebar maksimum **60 kolom** (aman di `cmd.exe` 80 kolom), hanya ASCII (anti-mojibake di code page Windows lama), padding 2 spasi dari tepi. Hanya tampil bila `w` adalah terminal.
 
 Setelah art, baris info:
 
@@ -61,34 +75,24 @@ Build lokal tanpa ldflags: `dev (+5 commits, dirty)` — persis seperti keputusa
 - ldflags: `-X main.version=... -X main.commit=... -X main.buildDate=...`, fallback `debug.ReadBuildInfo()` → `dev`.
 - Log `listening on :PORT` tetap dicetak (setelah banner) untuk smoke test.
 
-### 3.3 GitHub Actions — 3 runner per OS, satu release gabungan
-Trigger: push tag `v[0-9]+\.[0-9]+\.[0-9]+` (validasi semver, prerelease `-rc.1` juga diterima) dan `workflow_dispatch` dengan input `tag`.
+### 3.3 GitHub Actions — 2 target (linux/amd64, windows/amd64), satu release gabungan
 
-Matriks target (semua di `ubuntu-latest`):
+Trigger: push tag `v[0-9]+\.[0-9]+\.[0-9]+` (semver ketat, tanpa prerelease) dan `workflow_dispatch` dengan input `tag`.
 
-| Target | Cara build | Catatan |
+Target final (**hanya 2**, sesuai keputusan):
+
+| Target | Runner | Cara build |
 |---|---|---|
-| linux/amd64 | `CGO_ENABLED=1` native | paket apt: libdlib-dev, libjpeg, openblas |
-| linux/arm64 | `CGO_ENABLED=1 GOARCH=arm64` + `gcc-aarch64-linux-gnu` | butuh sysroot dlib arm64 → **kemungkinan gagal** |
-| darwin/amd64 | `CGO_ENABLED=1 GOOS=darwin` + `osxcross` | butuh SDK Apple (lisensi) → **kemungkinan gagal** |
-| darwin/arm64 | idem arm64 | idem |
-| windows/amd64 | `CGO_ENABLED=1 GOOS=windows` + `x86_64-w64-mingw32` + dlib mingw | butuh dlib hasil build mingw |
-| windows/arm64 | ~~dihapus~~ | **tidak jadi target** (sesuai keputusan: arch arm di Windows dihilangkan) |
+| linux/amd64 | `ubuntu-latest` | `CGO_ENABLED=1` native; apt: libdlib-dev, libjpeg62-turbo-dev, libopenblas-dev |
+| windows/amd64 | `windows-latest` | native `CGO_ENABLED=1`; dlib + libjpeg lewat vcpkg (`vcpkg install dlib:x64-windows`), `CGO_CFLAGS/CXXFLAGS/LDFLAGS` diarahkan ke vcpkg |
 
-**Keputusan arsitektur yang jujur (wajib disepakati):** klaim "Go bisa build semua OS dari satu OS" benar **hanya untuk pure Go**. Karena project ini cgo + dlib, tiap target non-linux butuh toolchain + library dlib untuk OS tersebut. Dua pilihan:
-- **A. Tetap satu runner** → pakai `zig cc` / `osxcross` / mingw + build dlib untuk target tsb. Kompleks, rawan, dan untuk darwin/dlib paling rapuh.
-- **B. Rilis nyata per OS** (rekomendasi tetap): linux/amd64 + linux/arm64 di ubuntu, darwin amd64+arm64 di macOS runner, windows amd64 di windows runner. Hasilnya bisa di-jalankan; jumlah runner tetap 3 (bukan 6).
-- **C. Rilis tanpa cgo** (build tag `noface`): binary kecil untuk semua target, **fitur face mati**. Tidak layak untuk produk ini.
+Struktur:
+- job `build` (matriks 2 target) → `actions/upload-artifact`.
+- job `publish` (`needs: build`, `ubuntu-latest`) → unduh semua artefak, buat `checksums.txt` gabungan, generate release notes, lalu **satu** `gh release create <tag> --notes-file ... <semua file>`.
+- Jadi **1 tag = 1 release** berisi: `sawangfr-linux-amd64`, `sawangfr-windows-amd64.exe`, `checksums.txt`. Bukan tiga release terpisah.
+- Tag non-semver → gagal di langkah validasi, tidak ada release.
 
-**Keputusan akhir: opsi B (3 runner per OS), tapi artefak dikumpulkan lalu diunggah dalam SATU release dari SATU job `publish`** — bukan tiga release terpisah.
-
-Struktur workflow:
-- job `build` (matriks 5 target: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64) → `actions/upload-artifact` per target ke artefak workflow (bukan Release).
-- job `publish` (`needs: build`, `runs-on: ubuntu-latest`) → unduh semua artefak matriks, buat `checksums.txt` gabungan, generate release notes, lalu **satu** `gh release create <tag> --notes-file ... <semua file>`.
-  - Jadi 1 tag = 1 release berisi semua file (5 binary + checksums), sesuai permintaan "file-nya barengan".
-- Tag non-semver (`v[0-9]+.[0-9]+.[0-9]+` saja, tanpa prerelease sesuai keputusan #3) → gagal di langkah validasi, tidak ada release.
-
-Artefak penamaan: `sawangfr-<os>-<arch>[.exe]`, contoh `sawangfr-linux-amd64`, `sawangfr-darwin-arm64`, `sawangfr-windows-amd64.exe`.
+Catatan jujur: darwin dan linux/arm64 **tidak** dirilis (keputusan), karena membutuhkan toolchain/dlib tambahan. Bisa ditambah nanti tanpa mengubah struktur workflow.
 
 ### 3.4 Release notes terkelompok
 `.github/scripts/release_notes.py` (stdlib) + fixture test lokal:
@@ -114,9 +118,87 @@ Artefak penamaan: `sawangfr-<os>-<arch>[.exe]`, contoh `sawangfr-linux-amd64`, `
 
 ### 3.7 Skema setelah perubahan (schemaVersion 4)
 
+SQLite longgar soal tipe, tapi deklarasi `VARCHAR(n)`/`TEXT` tetap ditulis jujur sesuai isi kolom. Migrasi v3→v4 membangun ulang tabel yang berubah (SQLite tidak bisa `ALTER COLUMN`), menyalin data lama, lalu menaikkan `user_version`.
+
 ```sql
--- v3 -> v4: penanda waktu kandidat review per person
-ALTER TABLE persons ADD COLUMN last_review_at DATETIME;
+-- v3 -> v4: tipe kolom + audit request
+
+-- persons
+CREATE TABLE persons_new (
+  id             VARCHAR(36) PRIMARY KEY,                    -- UUIDv7
+  name           VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
+  photo          VARCHAR(255),                                -- NULL, path storage/photos
+  created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_review_at DATETIME                                     -- NULL = belum pernah
+);
+INSERT INTO persons_new (id, name, photo, created_at, last_review_at)
+  SELECT id, name, photo, created_at, NULL FROM persons;
+
+-- vectors
+CREATE TABLE vectors_new (
+  id         VARCHAR(36) PRIMARY KEY,
+  person_id  VARCHAR(36) NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+  embedding  BLOB NOT NULL,                                   -- 128 x float32 = 512 byte
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO vectors_new SELECT id, person_id, embedding, created_at FROM vectors;
+
+-- api_keys
+CREATE TABLE api_keys_new (
+  id           VARCHAR(36) PRIMARY KEY,
+  name         VARCHAR(64) NOT NULL,
+  prefix       VARCHAR(8)  NOT NULL,
+  suffix       VARCHAR(4)  NOT NULL DEFAULT '',
+  hash         VARCHAR(64) NOT NULL UNIQUE,                   -- sha256 hex
+  created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at DATETIME,
+  revoked_at   DATETIME                                       -- NULL = aktif
+);
+INSERT INTO api_keys_new SELECT id, name, prefix, suffix, hash, created_at, last_used_at, revoked_at FROM api_keys;
+
+-- identify_reviews
+CREATE TABLE identify_reviews_new (
+  id         VARCHAR(36) PRIMARY KEY,
+  person_id  VARCHAR(36) NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+  distance   REAL NOT NULL CHECK (distance > 0),
+  photo_path VARCHAR(255) NOT NULL,
+  box_json   VARCHAR(255) NOT NULL,
+  embedding  BLOB NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO identify_reviews_new SELECT id, person_id, distance, photo_path, box_json, embedding, created_at FROM identify_reviews;
+
+-- identify_log: tambah request/response JSON, review_id, api_key_id
+CREATE TABLE identify_log_new (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id  VARCHAR(36) REFERENCES persons(id) ON DELETE SET NULL,
+  api_key_id VARCHAR(36) REFERENCES api_keys(id) ON DELETE SET NULL,
+  review_id  VARCHAR(36) REFERENCES identify_reviews(id) ON DELETE SET NULL,
+  distance   REAL NOT NULL,
+  status     VARCHAR(16) NOT NULL,                            -- MATCH | UNKNOWN
+  source     VARCHAR(16) NOT NULL,                            -- api | playground | dashboard
+  request_id VARCHAR(64) NOT NULL DEFAULT '',
+  request    TEXT,                                            -- JSON body/params apa adanya
+  response   TEXT,                                            -- JSON response apa adanya
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO identify_log_new (id, person_id, api_key_id, review_id, distance, status, source, request_id)
+  SELECT id, person_id, NULL, NULL, distance, status, source, request_id FROM identify_log;
+
+DROP TABLE identify_log;
+ALTER TABLE identify_log_new RENAME TO identify_log;
+DROP TABLE identify_reviews; ALTER TABLE identify_reviews_new RENAME TO identify_reviews;
+DROP TABLE api_keys;         ALTER TABLE api_keys_new         RENAME TO api_keys;
+DROP TABLE vectors;          ALTER TABLE vectors_new          RENAME TO vectors;
+DROP TABLE persons;          ALTER TABLE persons_new          RENAME TO persons;
+
+CREATE INDEX vectors_person_id         ON vectors(person_id);
+CREATE INDEX identify_reviews_created  ON identify_reviews(created_at);
+CREATE INDEX identify_log_created_at   ON identify_log(created_at);
+CREATE INDEX identify_log_api_key      ON identify_log(api_key_id);
+CREATE INDEX identify_log_review       ON identify_log(review_id);
+
+-- settings tidak berubah
 ```
 
 **ERD skema v4:**
@@ -126,44 +208,50 @@ erDiagram
     persons ||--o{ vectors : "punya referensi"
     persons ||--o{ identify_reviews : "kandidat match"
     persons ||--o{ identify_log : "hasil identify"
+    api_keys ||--o{ identify_log : "dipakai request"
+    identify_reviews ||--o{ identify_log : "lahir dari request"
 
     persons {
-        TEXT id PK
-        TEXT name UK "NOT NULL, UNIQUE COLLATE NOCASE"
-        TEXT photo "NULL, path di storage/photos"
+        VARCHAR36 id PK
+        VARCHAR64 name UK "NOT NULL, UNIQUE COLLATE NOCASE"
+        VARCHAR255 photo "NULL, path storage/photos"
         DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
-        DATETIME last_review_at "NULL = belum pernah, dipakai throttle 1 menit"
+        DATETIME last_review_at "NULL = belum pernah, throttle 1 menit"
     }
     vectors {
-        TEXT id PK
-        TEXT person_id FK "NOT NULL, ON DELETE CASCADE"
-        BLOB embedding "NOT NULL"
+        VARCHAR36 id PK
+        VARCHAR36 person_id FK "NOT NULL, ON DELETE CASCADE"
+        BLOB embedding "NOT NULL, 128 x float32"
         DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
     }
     identify_reviews {
-        TEXT id PK
-        TEXT person_id FK "NOT NULL, ON DELETE CASCADE"
+        VARCHAR36 id PK
+        VARCHAR36 person_id FK "NOT NULL, ON DELETE CASCADE"
         REAL distance "NOT NULL, CHECK (distance > 0)"
-        TEXT photo_path "NOT NULL"
-        TEXT box_json "NOT NULL"
+        VARCHAR255 photo_path "NOT NULL"
+        VARCHAR255 box_json "NOT NULL, JSON {x,y,w,h}"
         BLOB embedding "NOT NULL"
         DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
     }
     identify_log {
         INTEGER id PK "AUTOINCREMENT"
-        TEXT person_id FK "NULL, ON DELETE SET NULL"
+        VARCHAR36 person_id FK "NULL, ON DELETE SET NULL"
+        VARCHAR36 api_key_id FK "NULL = dashboard/playground"
+        VARCHAR36 review_id FK "NULL = tidak menghasilkan review"
         REAL distance "NOT NULL"
-        TEXT status "NOT NULL"
-        TEXT source "NOT NULL"
-        TEXT request_id "NOT NULL DEFAULT ''"
+        VARCHAR16 status "NOT NULL, MATCH|UNKNOWN"
+        VARCHAR16 source "NOT NULL, api|playground|dashboard"
+        VARCHAR64 request_id "NOT NULL DEFAULT ''"
+        TEXT request "NULL, JSON request"
+        TEXT response "NULL, JSON response"
         DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
     }
     api_keys {
-        TEXT id PK
-        TEXT name "NOT NULL"
-        TEXT prefix "NOT NULL"
-        TEXT suffix "NOT NULL DEFAULT ''"
-        TEXT hash UK "NOT NULL, sha256 hex 64"
+        VARCHAR36 id PK
+        VARCHAR64 name "NOT NULL"
+        VARCHAR8 prefix "NOT NULL"
+        VARCHAR4 suffix "NOT NULL DEFAULT ''"
+        VARCHAR64 hash UK "NOT NULL, sha256 hex"
         DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
         DATETIME last_used_at "NULL"
         DATETIME revoked_at "NULL = aktif"
@@ -175,56 +263,63 @@ erDiagram
     }
 ```
 
-Catatan (ditegakkan **di kode**, bukan di skema — jangan dipalsukan sebagai `VARCHAR(n)`):
-- `persons.name`: 1–64 karakter (handler `enroll`/`renamePersonDash`).
+Catatan (ditegakkan **di kode**, bukan constraint SQL):
 - `vectors.embedding`: 128 × float32 = 512 byte (`store.EncodeEmbedding`).
-- `identify_log.status`: `MATCH` | `UNKNOWN` (kode `matchFace`); `source`: `api` | `playground`.
-- `api_keys.prefix`: 8 karakter pertama key; `suffix`: 4 karakter terakhir (`auth.KeyParts`); `hash`: sha256 hex (64).
-- Index: `vectors_person_id`, `identify_reviews_created`, `identify_log_created_at`.
+- `identify_log.request`/`response`: JSON mentah; dipangkas 8 KB bila lebih (penanda `"truncated":true`), supaya log tidak meledak.
+- `api_keys.prefix`: 8 karakter pertama key; `suffix`: 4 karakter terakhir (`auth.KeyParts`).
+- `identify_reviews.box_json`: JSON `{"x","y","w","h"}` piksel gambar asli.
+- `api_key_id` diisi dari API key yang lolos middleware; `review_id` diisi saat `captureReview` berhasil membuat review untuk request tersebut (dalam transaksi yang sama dengan insert `identify_log`, atau `UPDATE ... SET review_id=?` setelah review dibuat).
 
 ## 4. Fase
-- [ ] F1 — htmx penuh via `import "htmx.org"`; hapus vendor/public/script tag; verifikasi navigasi + E2E
-- [ ] F2 — Banner ASCII art + `BANNER_COLOR`/`NO_BANNER` + ldflags versi (`dev (+N commits, dirty)`); test
-- [ ] F3 — Judul "Sawang Face Recognition" lewat `AppName` + test di `TestAllPagesRenderFullLayout`
-- [ ] F4 — Throttle review 1 menit: kolom `persons.last_review_at`, `TryCreateReview`, setting `review_min_gap_seconds` + test
-- [ ] F5 — `.github/workflows/release.yml`: validasi tag semver, matriks 5 target, `publish` mengunggah SATU release berisi semua file
-- [ ] F6 — `release_notes.py`: kelompok commit + kontributor + artefak + checksums; fixture test
-- [ ] F7 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
-- [ ] F8 — Arsip PLAN + commit
+- [ ] F1 — htmx penuh via `import "htmx.org"`; hapus vendor/public/script tag; E2E navigasi
+- [ ] F2 — Banner ASCII art frame foto + `NO_BANNER`/`BANNER_COLOR` + ldflags versi (`dev (+N commits, dirty)`) + test
+- [ ] F3 — Judul "Sawang Face Recognition" lewat `AppName` + assertion di `TestAllPagesRenderFullLayout`
+- [ ] F4 — Skema v4: migrasi rebuild tabel (VARCHAR, `last_review_at`, `identify_log.request/response/review_id/api_key_id`) + index baru + test migrasi dari DB v3
+- [ ] F5 — Audit request: isi `request`/`response` JSON, `api_key_id` dari middleware, `review_id` saat review dibuat (transaksi) + test
+- [ ] F6 — Throttle review 1 menit (`TryCreateReview`, setting `review_min_gap_seconds`) + test
+- [ ] F7 — `.github/workflows/release.yml`: validasi tag semver, 2 target (linux/windows amd64), `publish` unggah SATU release + checksums
+- [ ] F8 — `release_notes.py`: kelompok commit + kontributor + artefak + checksums; fixture test
+- [ ] F9 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
+- [ ] F10 — Arsip PLAN + commit
 
 **Alur fase:**
 
 ```mermaid
 flowchart TD
-    F1["F1 — htmx via Vite"] --> F7["F7 — Verifikasi penuh"]
-    F2["F2 — Banner ASCII art"] --> F7
-    F3["F3 — Judul produk"] --> F7
-    F4["F4 — Throttle review 1 menit"] --> F7
-    F5["F5 — Workflow release"] --> F6["F6 — Release notes + kontributor"]
-    F6 --> F7
-    F7 --> F8["F8 — Arsip + commit"]
+    F1["F1 — htmx via Vite"] --> F9["F9 — Verifikasi penuh"]
+    F2["F2 — Banner ASCII frame"] --> F9
+    F3["F3 — Judul produk"] --> F9
+    F4["F4 — Skema v4 (VARCHAR + kolom audit)"] --> F5["F5 — Audit request/response"]
+    F4 --> F6["F6 — Throttle review 1 menit"]
+    F5 --> F9
+    F6 --> F9
+    F7["F7 — Workflow release (2 target)"] --> F8["F8 — Release notes + kontributor"]
+    F8 --> F9
+    F9 --> F10["F10 — Arsip + commit"]
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F1,F2,F3,F4,F5,F6,F7,F8 todo
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
 ```
 
 ## 5. Risiko
-1. **cgo vs "satu runner"**: tanpa toolchain + dlib per target, binary non-linux tidak akan berfungsi (bukan sekadar gagal build). Ini alasan rekomendasi B (3 runner, 5 target). Kalau tetap A, harus menerima risiko gagal/rapuh di darwin/windows.
+1. **cgo**: hanya linux/amd64 dan windows/amd64 yang dirilis. macOS/arm64 sengaja tidak, karena butuh SDK Apple/toolchain tambahan; pengguna macOS harus build sendiri (`make build`) dan itu didokumentasikan di README.
 2. **htmx via bundle**: urutan init penting (`htmx` sebelum `legacy.js`); diuji E2E.
 3. **Banner di CI**: log kotor; workflow menyetel `NO_BANNER=1`.
 4. **Semver**: tag non-`vX.Y.Z` ditolak workflow → rilis tidak terbit (disengaja, mencegah tag sampah).
 5. **Release notes**: commit non-konvensional masuk "Lainnya" agar tidak hilang; merge commit dilewati.
 6. **Binary besar** (~60 MB karena dlib) → artefak + checksum.
 7. **Throttle 1 menit** berarti identifikasi berulang dalam <1 menit tidak menambah kandidat; ini disengaja, tapi bisa menghilangkan contoh wajah yang berbeda (sudut lain). Mitigasi: jarak waktu bisa diubah lewat setting `review_min_gap_seconds`.
-8. **Ganti judul** menyentuh template error yang juga dirender tanpa sesi; dicek lewat test render semua halaman (termasuk 404).
+8. **Migrasi v4 membangun ulang 5 tabel** — data lama disalin; wajib diuji dari DB v3 berisi data nyata (persons/vectors/reviews/api_keys/log), dan file foto di disk tidak disentuh. Backup `storage/database/face.db` disarankan sebelum upgrade.
+9. **`request`/`response` JSON** bisa memuat data pribadi (nama, jarak, base64 bila ada) dan memperbesar DB. Mitigasi: pangkas 8 KB, jangan simpan body biner, dan `PurgeOldLogs` tetap berlaku.
+10. **`review_id`** hanya terisi bila review benar-benar dibuat (throttle MATCH distance>0); kalau gagal simpan review, `review_id` NULL — dicatat eksplisit, bukan galat.
+11. **Ganti judul** menyentuh template error yang juga dirender tanpa sesi; dicek lewat test render semua halaman (termasuk 404).
 
 ## 6. Pertanyaan terbuka
-1. Banner ASCII art: pakai wordmark `SAWANG FR` (usulan di §3.2.1, lebar ≤56 kolom) atau blok art logo bulat 4 baris?
-2. Throttle: gap 1 menit itu dihitung per **person** (setelah match) — apakah juga perlu berlaku untuk kasus kandidat yang sama sekali beda person? Usul: hanya per person, sesuai permintaan.
-3. `last_review_at` di `persons`: apakah perlu juga ditampilkan di dashboard/tabel dataset (kolom "terakhir jadi kandidat")? Usul: tidak, cukup kolom internal.
-4. Judul: apakah nama produk juga harus dipakai di `@title` swagger dan nama window/`<h1>` login, atau hanya `<title>` + kicker? Usul: `<title>`, kicker, dan swagger `@title`.
-5. Rilis: aset wajib menyertakan `models/*.dat` (dlib) di release, atau cukup binary (user ambil model dari repo)? Usul: cukup binary + `checksums.txt`, karena model di-`go:embed`.
-6. Tag lama: karena belum ada tag sama sekali, rilis pertama pakai `v1.0.0`? Usul: ya.
+1. `identify_log.request` & `response` menyimpan JSON penuh: perlu dipangkas (mis. maks 8 KB) atau apa adanya? Usul: pangkas 8 KB dengan penanda `"truncated":true`.
+2. `api_key_id` di `identify_log`: untuk request dashboard/playground (tanpa API key) diisi NULL — setuju?
+3. `review_id` di `identify_log`: kalau satu request menghasilkan review, isi id review; kalau tidak, NULL. Setuju?
+4. Konversi kolom `id`/FK ke `VARCHAR`: cukup tipe deklaratif SQLite (tetap `VARCHAR(36)`), bukan validasi panjang UUID? Usul: deklaratif + catatan.
+5. Karena skema berubah total (v4), perlu backfill data lama (`identify_log` tanpa request/response) atau biarkan NULL? Usul: biarkan NULL.
 
 ## 7. Perubahan WALKTHROUGHS
 - Tidak ada perubahan.

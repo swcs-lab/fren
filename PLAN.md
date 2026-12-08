@@ -37,10 +37,12 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 1. **Playground tab `Identify` | `Stream`**: `Identify` = perilaku sekarang (unggah foto), `Stream` = realtime dari kamera.
 2. **Transport WebRTC** (`github.com/pion/webrtc/v4`): browser mengirim track video, server menerima; hasil deteksi dikirim balik lewat **data channel** `results`.
 3. **Decode dengan ffmpeg** (keputusan tetap, bukan fase sementara): RTP → ffmpeg (`rawvideo`/`image2pipe`) → frame siap deteksi. Alasan: sumber berikutnya **CCTV (RTSP)** memakai jalur decode yang sama.
-4. **Settings stream** di tabel `settings`: `stream_resolution` (`320x240`/`640x480`/`1280x720`, default `640x480`), `stream_fps` (1–30, default `5`), `stream_max_faces` (1–20, default `3`). Dipakai Playground Stream **dan** endpoint stream. `MAX_CONCURRENT_IDENTIFY` **bukan** pengatur jumlah wajah.
+4. **Settings stream** di tabel `settings`: `stream_resolution` (`320x240`/`640x480`/`1280x720`, default `640x480`), `stream_fps` (1–30, default `5`), `stream_max_faces` (1–**20** maks, default `3`). **Hanya settings** yang membatasi — tidak ada cap keras terpisah di kode, batas 20 ditegakkan lewat validasi settings. Dipakai Playground Stream **dan** endpoint stream. `MAX_CONCURRENT_IDENTIFY` **bukan** pengatur jumlah wajah.
 5. **Endpoint** `POST /ws/stream/offer` (auth sesi dashboard **atau** header `X-API-Key`, bukan query string agar tidak tercatat di log akses) dan `GET /api/v1/stream/config` (API key) untuk membagikan nilai settings ke klien.
 6. **Overlay box + nama** digambar di `<canvas>` 2D di atas `<video>`. Hijau = MATCH (nama + distance), kuning = UNKNOWN. **Tanpa ringkasan sesi.**
 7. **Tanpa kamera / izin ditolak** → pesan "camera unavailable", tombol disabled, **tanpa** fallback unggah per frame. ffmpeg tidak ada → pesan jelas, tab Stream tidak crash.
+7a. **Kandidat review dari stream** mengikuti throttle yang sama seperti jalur lain: hanya kalau `person.last_insert_review_at` sudah lewat `review_min_gap_seconds` (default 60 detik). Jadi wajah yang sama tidak membanjiri antrean walau stream terus berjalan, tetapi tetap boleh masuk lagi setelah 1 menit.
+7b. **Log per sesi stream**: satu baris `identify_logs` dengan `status` = status **wajah pertama** yang terdeteksi (MATCH/UNKNOWN, tanpa nilai baru) dan `source='stream'`. Kontrak kolom `status` tidak berubah.
 8. **Menu Evaluate** (`/evaluate`): halaman murni FE (tanpa tabel). `Add person` → dropdown → kartu: foto person kiri, **line chart** kanan. Intra-person saja (pasangan unik, **pasangan distance 0 diabaikan**), garis putus-putus merah = `match_threshold`.
 9. **Endpoint** `GET /api/v1/person/{id}/distances` menghitung jarak di SQL (`vec_l2`), **tanpa tabel baru**.
 10. **State Evaluate hanya di memori halaman** (bukan localStorage/sessionStorage): pindah halaman via htmx = hilang.
@@ -56,7 +58,7 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
   |---|---|---|
   | `stream_resolution` | `640x480` | hanya `320x240`, `640x480`, `1280x720` |
   | `stream_fps` | `5` | 1–30 |
-  | `stream_max_faces` | `3` | 1–20 |
+  | `stream_max_faces` | `3` | 1–20 (**batas keras 20 hanya di sini**, tidak ada cap kedua di kode) |
 
 - `web/public/templates/views/app/setting.html`: dropdown resolusi + input fps + input max wajah.
 - `saveSetting` memvalidasi ketiganya bersama threshold/rate limit/retensi yang sudah ada (gagal → `?error=stream`).
@@ -67,7 +69,8 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 - Auth: `requireSession` **atau** `requireAPIKey` (header), bukan query string.
 - RTP → ffmpeg (stdin) → frame ke detektor; sampling mengikuti `stream_fps`; wajah per frame dibatasi `stream_max_faces`.
 - Hasil per sampel ke data channel: `{"w":..,"h":..,"faces":[{"box":{x,y,w,h},"match":"..","distance":0.31,"status":"MATCH"}]}`.
-- Idle 30 detik → tutup peer; `identify_logs` tetap **1 baris per sesi** (`source='stream'`).
+- Idle 30 detik → tutup peer; `identify_logs` **1 baris per sesi** dengan `status` wajah pertama + `source='stream'`.
+- Kandidat review dari frame stream memakai `captureReviews` yang sudah ada → otomatis menghormati `review_min_gap_seconds` per person (dan throttle global UNKNOWN). Tidak ada jalur review baru.
 - ffmpeg wajib ada: `Dockerfile` menambah paket `ffmpeg`; host dev `brew install ffmpeg`. Bila biner tidak ada → error jelas di endpoint + pesan di UI.
 
 ### 3.3 Playground: tab Identify | Stream
@@ -98,6 +101,9 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 - `TestTrainingReviewDecline` — sudah tercakup `TestReviewThrottleAndDecisions`; tambahkan bila belum ada.
 - `TestStreamConfig` (validasi + endpoint), `TestStreamOfferAuth` (sesi vs API key), `TestFFmpegMissing` (pesan error).
 - `TestPersonDistances` — abaikan pasangan `distance = 0`, person dengan 1 vektor → `pairs: []`.
+- `TestStreamMaxFacesLimit` — settings menolak `stream_max_faces` > 20 dan `stream_fps` di luar 1–30.
+- `TestStreamLogStatus` — log sesi memakai status wajah pertama dan `source='stream'`.
+- `TestStreamReviewThrottle` — wajah sama dalam < 60 detik tidak membuat review kedua; setelah lewat 60 detik boleh lagi.
 - E2E **tanpa WebRTC**: tab Stream render, tombol disabled tanpa kamera, validasi settings, auth endpoint offer.
 
 ### 3.6 Cegah rencana hilang lagi (aturan repo)
@@ -107,10 +113,10 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 ## 4. Fase
 
 - [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting`
-- [ ] F2 — `internal/api/stream.go`: `POST /ws/stream/offer` (pion), decode ffmpeg, sampling fps, `stream_max_faces`, data channel, log 1 baris/sesi; Dockerfile + `ffmpeg`
+- [ ] F2 — `internal/api/stream.go`: `POST /ws/stream/offer` (pion), decode ffmpeg, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via throttle 60 detik; Dockerfile + `ffmpeg`
 - [ ] F3 — Playground tab Identify/Stream (`web/src/stream.js`), overlay canvas 2D, start/stop, pesan "camera unavailable"
 - [ ] F4 — Menu Evaluate: sidebar + route + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
-- [ ] F5 — Test Go (`TestStreamConfig`, `TestStreamOfferAuth`, `TestFFmpegMissing`, `TestPersonDistances`) + E2E UI tanpa WebRTC
+- [ ] F5 — Test Go (`TestStreamConfig`, `TestStreamOfferAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
 - [ ] F6 — `AGENTS.md`: larangan mengganti PLAN saat masih ada fase belum selesai + cara verifikasi
 - [ ] F7 — Verifikasi penuh (`make test`, `./test.sh` 9/9, `make e2e`, `make build`), screenshot 1280px, revisi snapshot `WALKTHROUGHS.md`, commit
 
@@ -130,7 +136,7 @@ flowchart TD
 
 ## 5. Risiko
 1. **WebRTC tidak diuji E2E** (keputusan #11): regresi pipeline kamera bisa lolos CI; mitigasi = checklist manual di jawaban + test unit endpoint auth/offer.
-2. **Beban CPU stream**: `stream_fps` × `stream_max_faces` = descriptor/detik (default 5×3 = 15), ditambah proses ffmpeg per sesi. Menaikkan nilai = beban linear.
+2. **Beban CPU stream**: `stream_fps` × `stream_max_faces` = descriptor/detik (default 5×3 = 15), ditambah proses ffmpeg per sesi. Batas atas keduanya lewat settings (fps ≤ 30, wajah ≤ 20) → maksimum teoretis 600 descriptor/detik kalau keduanya dipasang mentok; dokumentasikan di halaman Setting.
 3. **ffmpeg adalah dependency biner baru**: menambah ukuran image, wajib ada di host dev. Bila hilang → fitur Stream gagal (pesan jelas), bukan crash.
 4. **Data pribadi di stream**: frame video diproses di memori; pastikan tidak ada penyimpanan frame kecuali kandidat review (yang memang butuh keputusan user).
 5. **`api_key_id` masih tidak pernah diisi** (bug lama): `identify_logs` dari stream juga akan NULL. Jangan mengklaim audit per-key berfungsi sebelum diperbaiki.
@@ -138,6 +144,9 @@ flowchart TD
 7. **Rencana bisa hilang lagi** bila aturan §3.6 tidak ditegakkan; ini risiko proses, bukan teknis.
 
 ## 6. Pertanyaan terbuka
-1. Batas wajah per frame: pakai `stream_max_faces` dari settings saja, atau tambah cap keras di kode (mis. 20) untuk mencegah penyalahgunaan? Usul: **keduanya** — alasan: settings untuk operasional, cap keras melindungi dari nilai yang tidak masuk akal.
-2. `identify_logs` per sesi stream: satu baris dengan status apa (MATCH terakhir, UNKNOWN, atau `stream`)? Usul: **status dari wajah pertama + kolom `source='stream'`** — alasan: kolom `status` hanya menerima MATCH/UNKNOWN, dan menambah nilai baru berarti mengubah kontrak yang sudah dipakai dashboard.
-3. Menu Evaluate: ikut ditampilkan di sidebar untuk semua user, atau disembunyikan di balik switch settings? Usul: **tampil biasa** — alasan: halaman baca-saja dari data yang sudah ada, tanpa risiko.
+Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (§2), teknis (§3), serta di bawah ini.
+
+### 6.1 Keputusan yang mengikat
+1. **Batas wajah per frame** cukup dari **settings** (`stream_max_faces`, maks **20**); tidak ada cap keras terpisah di kode. Validasi settings yang menolak nilai > 20 (`?error=stream`).
+2. **Log per sesi stream**: `status` = status **wajah pertama**, `source='stream'`; kolom `status` tetap hanya MATCH/UNKNOWN. Review dari stream mengikuti throttle `review_min_gap_seconds`: `last_insert_review_at` > 1 menit → boleh masuk antrean lagi.
+3. **Menu Evaluate tampil biasa** di sidebar (baca-saja, tanpa switch settings).

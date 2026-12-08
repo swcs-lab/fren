@@ -1023,3 +1023,53 @@ func TestTrainingReviewRejectKeepsVectors(t *testing.T) {
 		t.Fatalf("review tersisa = %d", n)
 	}
 }
+
+// Setiap halaman (termasuk 404 di dalam app) harus bisa dirender utuh:
+// layout memakai "confirm" dan "toast", jadi keduanya wajib ikut di-parse.
+func TestAllPagesRenderFullLayout(t *testing.T) {
+	srv, st, _, _ := testServer(t)
+	client := loginSession(t, srv)
+	emb, err := store.EncodeEmbedding([]float32{0.31, 0.32, 0.33})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := st.CreatePerson("alice", "", [][]byte{emb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertAPIKey("k", "abcdefgh", "1234", auth.HashAPIKey("abcdefgh1234")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateReview(pid, 0.33, filepath.Join(t.TempDir(), "r.jpg"), "{}", emb)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pages := []string{
+		"/dashboard", "/dataset", "/dataset/" + pid, "/training",
+		"/playground", "/api-keys", "/origins", "/setting", "/dataset/new",
+		"/dataset/" + pid + "/edit", "/dataset/" + pid + "/new-vector",
+		"/does-not-exist",
+	}
+	for _, p := range pages {
+		resp, err := client.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		text := string(body)
+		if strings.Contains(text, "no such template") || strings.Contains(text, "template:") {
+			t.Fatalf("%s: template error: %.160s", p, text)
+		}
+		if resp.StatusCode >= 500 {
+			t.Fatalf("%s: status %d", p, resp.StatusCode)
+		}
+		if !strings.Contains(text, "<!doctype") {
+			t.Fatalf("%s: layout tidak lengkap", p)
+		}
+		if p == "/does-not-exist" && !strings.Contains(text, "Page not found") {
+			t.Fatalf("%s: halaman 404 tidak dirender", p)
+		}
+	}
+}

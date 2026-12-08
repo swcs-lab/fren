@@ -302,11 +302,12 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request, message, backU
 	files := []string{
 		"dist/templates/layouts/app.html",
 		"dist/templates/components/confirm-dialog.html",
+		"dist/templates/components/toast.html",
 		"dist/templates/components/page-header.html",
 		"dist/templates/views/app/error.html",
 	}
 	if r.Header.Get("HX-Request") == "true" {
-		files = files[3:]
+		files = []string{"dist/templates/components/page-header.html", "dist/templates/views/app/error.html"}
 	}
 	t, err := template.New("x").Funcs(templateFuncs()).ParseFS(web.Dist, files...)
 	if err != nil {

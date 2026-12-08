@@ -1645,3 +1645,69 @@ Tidak ada; semua pertanyaan sudah dijawab.
 ## 8. Perubahan WALKTHROUGHS
 - Tidak ada perubahan.
 
+
+---
+
+## 2026-12-08T01:51:22Z — PLAN — fix 404 di dalam app (template toast tidak ikut di-parse)
+
+# PLAN — fix 404 di dalam app (template toast tidak ikut di-parse)
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Kondisi sekarang: membuka `/dataset/{id}/new-vector` langsung (reload/bookmark) menampilkan `html/template:app.html:14:11: no such template "toast"`, sedangkan membuka `/dashboard` dulu lalu navigasi htmx berjalan normal.
+- Masalah: `notFound()` (dan jalur error di dalam app) mem-parse `layouts/app.html` tanpa menyertakan komponen `toast.html`, padahal layout memanggil `{{template "toast" .}}`. Jalur htmx tidak terpengaruh karena hanya mem-parse fragmen. Penyebab lain: `files[3:]` mengasumsikan urutan slice, jadi rawan saat komponen ditambah.
+
+## 2. Tujuan
+- Halaman 404 di dalam app dirender utuh (sidebar, topbar, toast) tanpa error template.
+- Ada test yang menutup semua halaman agar regresi template ketahuan lebih awal.
+
+## 3. Perubahan (rencana teknis)
+- `internal/api/handlers.go`: `notFound()` memuat `confirm-dialog.html`, `toast.html`, `page-header.html`; cabang htmx memakai daftar eksplisit (bukan `files[3:]`).
+- `internal/api/api_test.go`: `TestAllPagesRenderFullLayout` mengiterasi semua halaman app + 404, gagal bila ada `no such template`, status ≥500, atau layout tidak utuh.
+
+<!-- Kalau menyentuh skema database: tulis query SQL dulu, lalu diagram Mermaid di bawahnya.
+     Contoh:
+```sql
+CREATE TABLE contoh (id TEXT PRIMARY KEY);
+```
+
+**ERD setelah perubahan:**
+
+```mermaid
+erDiagram
+    persons ||--o{ contoh : "relasi"
+    contoh {
+        TEXT id PK
+    }
+```
+-->
+
+## 4. Fase
+- [x] F1 — notFound() memuat confirm-dialog + toast + page-header
+- [x] F2 — test TestAllPagesRenderFullLayout (semua halaman + 404)
+- [x] F3 — verifikasi: test terbukti gagal sebelum fix, `make test`, `./test.sh` 9/9, `make e2e` hijau
+
+**Alur fase:**
+
+```mermaid
+flowchart TD
+    F1["F1 — ..."] --> F2["F2 — ..."]
+
+    classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
+    class F1,F2 todo
+```
+
+## 5. Risiko
+- Menambah komponen baru di layout tanpa mendaftarkannya di setiap `ParseFS` akan memunculkan bug yang sama; test di atas menangkapnya.
+
+## 6. Pertanyaan terbuka
+Tidak ada; semua pertanyaan sudah dijawab.
+
+## 7. Perubahan WALKTHROUGHS
+- Tidak ada perubahan.
+
+## 7. Hasil eksekusi
+- Sebelum fix, `TestAllPagesRenderFullLayout` gagal dengan pesan yang sama seperti laporan: `no such template "toast"`. Setelah fix, lulus.
+- `go test ./...` 42 paket hijau, golangci-lint 0 issue, `./test.sh` 9/9, `make e2e` hijau.
+

@@ -1596,3 +1596,52 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (�
 - [sawang-face-recognition] tandai "CREATE UNIQUE INDEX models_one_active" sebagai dihapus
 - [sawang-face-recognition] ganti "| Embed model `models/` + ekstraksi `storage/models/_embedded` | selesai |" → "| Embed model `models/` + ekstraksi `storage/models/_embedded` (file dlib, bukan tabel `models`) | selesai |"
 
+
+---
+
+## 2026-12-08T01:26:15Z — PLAN — sejajarkan ikon & teks tombol foto
+
+# PLAN — sejajarkan ikon & teks tombol foto
+
+Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+- Tombol tab File/Kamera dan tombol Ambil/Ulangi pada komponen upload menampilkan ikon di atas teks (menumpuk), bukan sejajar.
+
+## 2. Tujuan
+- Ikon dan label pada tab File/Kamera serta tombol Ambil/Ulangi sejajar horizontal, terpusat vertikal.
+
+## 3. Perubahan
+- `web/src/app.css`: `.photo-tab` dan `.photo-actions button` jadi `inline-flex; align-items:center; gap`; `svg{display:block}` (svg adalah elemen block secara default sehingga mendorong label ke bawah); tinggi tombol aksi disamakan 38px.
+
+## 4. Fase
+- [x] CSS sejajar (tab + tombol aksi)
+- [x] Verifikasi: `svgCenter == btnCenter` (332 vs 332), screenshot komponen
+- [x] Gerbang: `make test`, `./test.sh` 9/9, `make e2e`
+- [x] Arsip PLAN + commit
+
+**Alur fase:**
+
+```mermaid
+flowchart LR
+    A["Ubah CSS .photo-tab/.photo-actions"] --> B["make web + make build"]
+    B --> C["Ukur pusat ikon vs tombol"]
+    C --> D{"Sejajar?"}
+    D -- tidak --> A
+    D -- ya --> E["make test + test.sh + e2e"]
+    E --> F["Arsip + commit"]
+```
+
+## 5. Risiko
+- `svg{display:block}` bisa memengaruhi ikon lain bila selektor terlalu luas; dibatasi ke `.photo-*`.
+
+## 6. Pertanyaan terbuka
+Tidak ada; semua pertanyaan sudah dijawab.
+
+## 7. Hasil eksekusi
+- Terukur: `ALIGN={"svgCenter":332,"btnCenter":332}` pada tab Kamera; tombol aksi 38px dengan ikon 16px.
+- `make test` hijau (7 Vitest), `./test.sh` 9/9, `make e2e` hijau.
+
+## 8. Perubahan WALKTHROUGHS
+- Tidak ada perubahan.
+

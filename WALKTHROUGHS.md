@@ -14,6 +14,7 @@ Direvisi setiap pekerjaan selesai: perbarui **hanya** bagian yang terdampak. Riw
 | Binary | `sawangfr` — mode app (`serve`, default), mode test CLI (`vector`, `learn`, `test`), `healthcheck` |
 | Pesan brand sidebar | `sawangfr` (mark + teks), link ke `/dashboard` |
 | Halaman | `/dashboard`, `/dataset`, `/training`, `/playground`, `/api-keys`, `/origins`, `/setting` (+ `/login`) |
+| Versi di UI | Halaman Setting masih menampilkan versi hardcoded `dev` (`data["Version"]`), sementara banner memakai `buildVersion()` — belum disatukan |
 | Bahasa UI | Campur dan belum konsisten: mayoritas halaman berbahasa Indonesia ("Simpan", "Batal", "Hapus", "Uji foto", "Hasil", "Kandidat UNKNOWN", "Menunggu training", "Latih dari hasil identifikasi"), sisa Inggris di dashboard ("Recognition analytics", "Recent activity", "Match rate", "Total stored vectors"), Setting ("General", tombol "Save"), dan pesan error API/login |
 | Tema | Light + dark, transisi GSAP, `prefers-reduced-motion` dihormati |
 | Stack FE | Vite + Tailwind + Chart.js + htmx (dibundel) + GSAP, semua di-`go:embed` (`web/dist`) |
@@ -233,13 +234,14 @@ flowchart TD
 |---|---|
 | Fungsi keputusan | `matchFace()` di `internal/api/api.go` |
 | Metrik jarak | `vec_l2` (Euclidean) atas 128 float32 dari resnet dlib |
-| Threshold | `settings.match_threshold`, **fallback kode 0.45**; valid 0.1–1.0; halaman Setting menampilkan nilai efektif |
+| Threshold | `settings.match_threshold`, **fallback kode 0.45**; pola `0.1 < t <= 1.0` (form Setting menolak `<= 0.1` dan `> 1.0`); nilai tidak sah di DB jatuh ke 0.45 |
 | Efek threshold | `distance <= threshold` → MATCH; selebihnya UNKNOWN |
-| `distance 0` | Berarti vektor identik (wajah yang sama dari foto yang sama). **Tidak** masuk antrean review (`distance > 0` wajib, juga `CHECK` di SQL) |
+| `distance 0` | Terjadi bila **belum ada vektor sama sekali** (`Nearest` → ErrNotFound → 0) atau vektor **identik**. Tidak masuk antrean review (`distance > 0` wajib; foto tmp langsung dihapus) |
 | Yang dicatat | `identify_logs.person_id` diisi **kandidat terdekat** meski UNKNOWN (untuk statistik validasi), `status` menyimpan hasil keputusan |
 | Single face API | `POST /api/v1/identify` memakai `DetectSingle` → 0 atau >1 wajah = **422** |
 | Multi face API | `POST /api/v1/identify/faces` memakai `DetectAll`; >20 wajah = **422**, respons memuat `width`/`height` asli + box per wajah |
 | Dashboard/Playground | `DetectAll`, tanpa batas 20; respons HTML memuat box + status + distance 3 desimal |
+| Batas piksel | 40 MP (`maxPixels`) hanya dicek di `embedUpload` (enroll & tambah gambar); endpoint identify **tidak** mengecek jumlah piksel |
 | Urutan respons | Urutan deteksi dlib (kiri→kanan, atas→bawah sesuai detektor), tidak diurutkan ulang |
 
 ## 5. Identity, MATCH / UNKNOWN
@@ -270,6 +272,7 @@ Error API selalu `{"error":"...","request_id":"..."}`.
 | POST | `/dataset/{id}/vectors/{vectorID}/delete` | session | — | 303 kembali | 302, 404 |
 | GET/POST | `/dataset/{id}/new-vector` | session | form `image` 1..n | 303 kembali | 302, 404, 422 |
 | GET | `/training` | session | `format=json` | 200 HTML kartu review / JSON `{pending,review}` | 302 |
+| GET | `/` | — | — | 303 `/dashboard` (ada sesi) atau `/login` | — |
 | GET | `/training/photo/{id}` | session | — | 200 JPEG | 302, 404 |
 | POST | `/training/review/{id}` | session | form `decision` (`approve\|reject\|assign\|promote`), `person_id`, `name` | 303 `/training` | 302, 404, 422 |
 | GET/POST | `/playground` | session | form `image` | 200 HTML (box + hasil) / 303 dengan toast | 302 |
@@ -282,7 +285,7 @@ Error API selalu `{"error":"...","request_id":"..."}`.
 | POST | `/origins` | session | form `origin` | 303 | 302 |
 | POST | `/origins/delete` | session | form `origin` | 303 | 302 |
 | GET | `/setting` | session | — | 200 HTML | 302 |
-| POST | `/setting` | session | `threshold` 0.1–1.0, `login_limit` 1–100, `identify_limit` 1–1000, `log_retention_days` 1–365, `swagger`, `auto_activate` | 303 `/setting?saved=1` | 302 `?error=threshold\|limit` |
+| POST | `/setting` | session | `threshold` (0.1, 1.0], `login_limit` 1–100, `identify_limit` 1–1000, `log_retention_days` 1–365, `swagger`, `auto_activate` | 303 `/setting?saved=1` | 302 `?error=threshold\|limit` |
 | POST | `/setting/password` | session | `new` (≥8), `confirm` | 303 `/login` (cookie dihapus) | 302 `?error=password` |
 | GET | `/media/{id}` | session | — | 200 JPEG person | 302, 404 |
 | GET | `/ws/dashboard` | session | WebSocket (`same host` origin) | pesan `{"type":"dashboard:refresh"}` | upgrade gagal |
@@ -293,10 +296,11 @@ Catatan route: `GET /` → 303 `/dashboard` bila ada sesi, selain itu `/login`; 
 (pesan Indonesia). Error API memakai `request_id` yang sama dengan header `X-Request-ID`. `POST /logout` (bukan GET).
 Switch API key dikirim klien sebagai `PATCH` dengan body form `active=<bool>`; respons JSON memperbarui tombol tanpa reload.
 
-Validasi & batas (kode): upload max **10 MiB** (`MaxBytesReader` + `ParseMultipartForm`), gambar max **40 MP**,
+Validasi & batas (kode): upload max **10 MiB** (`MaxBytesReader` + `ParseMultipartForm`); 40 MP hanya di jalur enroll/tambah gambar;
 `name` 1–64 char, `per_page` ≤ 100 (default 20 dari `settings.page_size`), rate limit identify
 **30/menit per IP** (`identify_rate_limit_per_min`, key `id:<ip>`) dan login **5/menit per IP**
-(`login_rate_limit_per_min`, key `login:<ip>`), keduanya → **429** (login menampilkan pesan di halaman login).
+(`login_rate_limit_per_min`, key `login:<ip>`). Identify yang diblokir → **429** + `Retry-After: 60`; login yang diblokir
+→ tetap **200** dengan pesan "too many attempts, try again later" (tanpa `Retry-After`).
 
 ### 5.1 API
 
@@ -330,8 +334,8 @@ sequenceDiagram
 | JWT | HS256, secret `JWT_SECRET` (production wajib env; dev pakai konstanta), claims `sub=dashboard`, `iat`, `exp` (+24 jam), `pv` |
 | `pv` | 8 char HMAC-SHA256(secret, hash password). Password berubah → `pv` berubah → **semua token lama mati** |
 | Password default | `12345678` bila `dashboard_password_hash` kosong; halaman login menandai "DefaultPassword" |
-| Ganti password | `POST /setting/password`; butuh sesi + same-origin; `new` ≥ 8 char dan `new == confirm`; disimpan bcrypt (`DefaultCost`); cookie langsung dihapus → 303 `/login` |
-| CSRF | Tidak ada token CSRF; proteksi = `SameSite=Lax` + cek `sameOrigin()` untuk POST/PATCH dashboard (403 `invalid origin`) |
+| Ganti password | `POST /setting/password`; butuh sesi + same-origin; **tidak** meminta password lama; `new` ≥ 8 char dan `new == confirm`; bcrypt `DefaultCost` (10); tanpa rate limit; cookie langsung dihapus → 303 `/login`; tidak ada audit log |
+| CSRF | Tidak ada token CSRF; proteksi = `SameSite=Lax` + cek `sameOrigin()` (bandingkan host `Origin` dengan `r.Host`) untuk POST/PATCH dashboard → 403 `invalid origin`. **`Origin` kosong diizinkan**, dan `POST /login` berada di luar `requireSession` sehingga tanpa cek origin |
 | Rate limit login | 5/menit per IP, dihitung termasuk percobaan gagal; pesan "too many attempts, try again later" |
 
 ## 6. Alur fitur
@@ -362,7 +366,7 @@ flowchart LR
 | Toast | Dikirim out-of-band (`hx-swap-oob`) karena berada di luar `#page`; sukses auto-dismiss, error bertahan |
 | Refresh tabel | Tombol refresh → `fetch(url + '?format=json')` → `renderDatatable()`; gagal → fallback `htmx.ajax` fragmen |
 | 404 dalam app | `notFound()` merender layout penuh; `TestAllPagesRenderFullLayout` menjaga regresi template |
-| WebSocket | Hanya pada `/dashboard`; pesan `{"type":"dashboard:refresh"}` → debounce 250ms lalu `htmx.ajax("GET","/dashboard")` |
+| WebSocket | Hanya pada `/dashboard`; pesan `{"type":"dashboard:refresh"}` → debounce 250ms lalu `htmx.ajax("GET","/dashboard")`; reconnect 2s; write deadline 2s per klien; server tidak mengirim data selain broadcast |
 
 ### 6.2 Navigasi dashboard
 
@@ -390,7 +394,7 @@ flowchart TD
 |---|---|
 | Kandidat | `captureReviews()`: semua wajah `distance > 0` (MATCH & UNKNOWN), 1 review per wajah per request |
 | Lokasi foto | `storage/photos/tmp/<uuidv7>.jpg` (0o600) |
-| Throttle | `settings.review_min_gap_seconds` (default **60**); MATCH per person via `persons.last_insert_review_at`, UNKNOWN via baris `person_id IS NULL` terakhir |
+| Throttle | `settings.review_min_gap_seconds` (default **60**); MATCH per person via `persons.last_insert_review_at`, UNKNOWN **global** (maks 1 kandidat UNKNOWN per 60 detik untuk seluruh sistem, bukan per IP) |
 | Pemilihan antrean | `ORDER BY RANDOM() LIMIT 1` (`RandomPendingReview`) |
 | Queue count | `CountReviews()` → `Pending` di header kartu + stat "Menunggu training" di dashboard |
 | Keputusan | `POST /training/review/{id}` `decision=approve\|reject\|assign\|promote` (+ `person_id` untuk assign, `name` untuk promote) |
@@ -467,7 +471,7 @@ flowchart TD
 | `match_threshold` | `0.45` | 0.1–1.0; batas MATCH |
 | `login_rate_limit_per_min` | `5` | 1–100 |
 | `identify_rate_limit_per_min` | `30` | 1–1000; juga dipakai `/identify/faces` |
-| `log_retention_days` | `30` | 1–365; dipakai scheduler |
+| `log_retention_days` | `30` | 1–365; dibaca **sekali saat boot** → ubah butuh restart |
 | `review_min_gap_seconds` | `60` | throttle antrean review |
 | `swagger_enabled` | nyala | `false` → 404 |
 | `page_size` | `20` | 10–100 (di luar itu → 20); **tidak ada form di Setting**, hanya bisa lewat DB |

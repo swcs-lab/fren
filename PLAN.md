@@ -44,7 +44,7 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 5a. **Satu sesi stream per identitas** (sesi dashboard atau API key): permintaan kedua saat sesi masih aktif → `409` dengan pesan jelas. Mencegah proses ffmpeg menumpuk.
 6. **Overlay box + nama** digambar di `<canvas>` 2D di atas `<video>`. Hijau = MATCH (nama + distance), kuning = UNKNOWN. **Tanpa ringkasan sesi.**
 7. **Tanpa kamera / izin ditolak** → pesan "camera unavailable", tombol disabled, **tanpa** fallback unggah per frame. ffmpeg tidak ada → pesan jelas, tab Stream tidak crash.
-7a. **Kandidat review dari stream** mengikuti throttle yang sama seperti jalur lain: hanya kalau `person.last_insert_review_at` sudah lewat `review_min_gap_seconds` (default 60 detik). Jadi wajah yang sama tidak membanjiri antrean walau stream terus berjalan, tetapi tetap boleh masuk lagi setelah 1 menit.
+7a. **Kandidat review dari stream** memakai throttle **per person** yang sudah ada (`persons.last_insert_review_at`, `review_min_gap_seconds` default 60 detik) — **bukan** throttle per sesi. Konsekuensi yang harus dipahami: pada frame pertama, **setiap person** yang belum punya review dalam 60 detik terakhir mendapat satu review (3 wajah berbeda = 3 baris). Setelah 60 detik, person yang sama boleh masuk lagi; di antaranya tidak ada insert. Tidak ada kode throttle baru — cukup pakai `captureReviews` / `TryCreateReview`.
 7b. **Log per sesi stream**: satu baris `identify_logs` dengan `status` = status **wajah pertama** yang terdeteksi (MATCH/UNKNOWN, tanpa nilai baru) dan `source='stream'`. Kontrak kolom `status` tidak berubah.
 8. **Menu Evaluate** (`/evaluate`): halaman murni FE (tanpa tabel). `Add person` → dropdown → kartu: foto person kiri, **line chart** kanan. Intra-person saja (pasangan unik, **pasangan distance 0 diabaikan**), garis putus-putus merah = `match_threshold`.
 9. **Endpoint** `GET /api/v1/person/{id}/distances` menghitung jarak di SQL (`vec_l2`), **tanpa tabel baru**.
@@ -90,7 +90,8 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 - **Sesi unik**: satu peer per identitas (sesi/key); koneksi WS kedua saat sesi aktif → pesan WS `{"type":"error","message":"stream session already active"}` lalu ditutup (`close 1008`); sesi lama ditutup saat koneksi putus/idle.
 - Hasil per sampel ke data channel: `{"w":..,"h":..,"faces":[{"box":{x,y,w,h},"match":"..","distance":0.31,"status":"MATCH"}]}`.
 - Idle 30 detik → tutup peer; `identify_logs` **1 baris per sesi** dengan `status` wajah pertama + `source='stream'`.
-- Kandidat review dari frame stream memakai `captureReviews` yang sudah ada → otomatis menghormati `review_min_gap_seconds` per person (dan throttle global UNKNOWN). Tidak ada jalur review baru.
+- Kandidat review dari frame stream memakai `captureReviews` yang sudah ada → otomatis menghormati `review_min_gap_seconds` **per person** (dan throttle global untuk UNKNOWN). Tidak ada jalur review baru, tidak ada state throttle tambahan per sesi.
+- Konsekuensi yang diterima: satu frame dengan beberapa person yang masing-masing lolos throttle akan menghasilkan beberapa baris `identify_reviews` sekaligus. Yang dijaga adalah "tiap person maksimal 1 review per 60 detik", bukan "1 review per sesi per menit".
 - **Catatan implementasi penting**: `normalizedJPEGs()` yang sekarang menerima **satu** JPEG untuk semua wajah. Frame stream perlu di-encode **satu JPEG per frame** (`image/jpeg` quality 100, sama seperti `face.DecodeBytes`) lalu dipakai semua wajah pada frame itu — jangan mengubah signature `captureReviews`, cukup siapkan `[][]byte` dari frame RGB.
 - **Resolusi**: `stream_resolution` hanya constraint `getUserMedia` di klien; server **tidak** men-scale. Payload `{"w","h"}` memakai dimensi frame nyata dari ffmpeg, dan overlay klien diskalakan dari nilai itu.
 - ffmpeg wajib ada: `Dockerfile` menambah paket `ffmpeg`; host dev `brew install ffmpeg`. Bila biner tidak ada → error jelas di endpoint + pesan di UI.
@@ -126,7 +127,7 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 - `TestIVFWriter` — header IVF valid (signature `DKIF`, codec `VP80`, width/height benar), ukuran frame & timestamp naik per frame.
 - `TestStreamMaxFacesLimit` — settings menolak `stream_max_faces` > 20 dan `stream_fps` di luar 1–30.
 - `TestStreamLogStatus` — log sesi memakai status wajah pertama dan `source='stream'`.
-- `TestStreamReviewThrottle` — wajah sama dalam < 60 detik tidak membuat review kedua; setelah lewat 60 detik boleh lagi.
+- `TestStreamReviewThrottle` — per person: wajah sama < 60 detik tidak membuat review kedua, ≥ 60 detik boleh lagi; dua person berbeda di frame yang sama sama-sama mendapat review (membuktikan tidak ada throttle per sesi).
 - E2E **tanpa WebRTC**: tab Stream render, tombol disabled tanpa kamera, validasi settings, auth endpoint offer.
 
 ### 3.6 Cegah rencana hilang lagi (aturan repo)
@@ -136,7 +137,7 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 ## 4. Fase
 
 - [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting` + pesan error per kode (`?error=stream|threshold|limit|password`)
-- [ ] F2 — `internal/api/stream.go`: WebSocket `GET /ws/stream` (pion signaling offer/answer/ICE), decode SampleBuilder+ffmpeg (VP8→IVF, H264 annex-B), sesi unik per identitas, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel `results`, JPEG per frame untuk review, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via throttle 60 detik, **perbaikan `api_key_id` di `requireAPIKey`**; Dockerfile + `ffmpeg`
+- [ ] F2 — `internal/api/stream.go`: WebSocket `GET /ws/stream` (pion signaling offer/answer/ICE), decode SampleBuilder+ffmpeg (VP8→IVF, H264 annex-B), sesi unik per identitas, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel `results`, JPEG per frame untuk review, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via `captureReviews` (throttle **per person** 60 detik), **perbaikan `api_key_id` di `requireAPIKey`**; Dockerfile + `ffmpeg`
 - [ ] F3 — Playground tab Identify/Stream (`web/src/stream.js` + init di `main.js` dan `htmx:afterSwap`), overlay canvas 2D, start/stop, pesan "camera unavailable"
 - [ ] F4 — Menu Evaluate: sidebar + route + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
 - [ ] F5 — Test Go (`TestIVFWriter`, `TestStreamConfig`, `TestStreamSignalingAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
@@ -160,6 +161,7 @@ flowchart TD
 ## 5. Risiko
 1. **WebRTC tidak diuji E2E** (keputusan #11): regresi pipeline kamera bisa lolos CI; mitigasi = checklist manual di jawaban + test unit WS signaling (auth, pesan error, sesi ganda).
 2. **Beban CPU stream**: `stream_fps` × `stream_max_faces` = descriptor/detik (default 5×3 = 15), ditambah proses ffmpeg per sesi. Batas atas keduanya lewat settings (fps ≤ 30, wajah ≤ 20) → maksimum teoretis 600 descriptor/detik kalau keduanya dipasang mentok; dokumentasikan di halaman Setting.
+2b. **Review stream bisa lebih dari satu baris per frame** (karena throttle per person). Kalau antrean jadi terlalu ramai saat stream panjang, naikkan `review_min_gap_seconds` — bukan menambah throttle sesi.
 3a. **Codec**: hanya VP8/H264. VP8 butuh writer IVF sendiri (ffmpeg tanpa demuxer raw VP8) — risiko bug di header/timestamp IVF membuat frame rusak atau ffmpeg berhenti; mitigasi = unit test writer + log stderr ffmpeg. Codec lain ditolak saat offer, jangan diam-diam gagal.
 3. **ffmpeg adalah dependency biner baru**: menambah ukuran image, wajib ada di host dev. Bila hilang → fitur Stream gagal (pesan jelas), bukan crash.
 4. **Data pribadi di stream**: frame video diproses di memori; pastikan tidak ada penyimpanan frame kecuali kandidat review (yang memang butuh keputusan user).
@@ -172,7 +174,8 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (�
 
 ### 6.1 Keputusan yang mengikat
 1. **Batas wajah per frame** cukup dari **settings** (`stream_max_faces`, maks **20**); tidak ada cap keras terpisah di kode. Validasi settings yang menolak nilai > 20 (`?error=stream`).
-2. **Log per sesi stream**: `status` = status **wajah pertama**, `source='stream'`; kolom `status` tetap hanya MATCH/UNKNOWN. Review dari stream mengikuti throttle `review_min_gap_seconds`: `last_insert_review_at` > 1 menit → boleh masuk antrean lagi.
+2. **Log per sesi stream**: `status` = status **wajah pertama** (urutan detektor), `source='stream'`; kolom `status` tetap hanya MATCH/UNKNOWN.
+2a. **Review dari stream = throttle per person** (bukan per sesi): `persons.last_insert_review_at` > `review_min_gap_seconds` (60 detik) → person itu boleh masuk antrean lagi. Pada frame pertama, semua person yang lolos throttle ikut ter-insert; sesudahnya menunggu 60 detik per person. Ini perilaku `captureReviews` yang sudah ada — tidak ada kode throttle baru.
 3. **Menu Evaluate tampil biasa** di sidebar (baca-saja, tanpa switch settings).
 4. **Path signaling**: **WebSocket** `GET /ws/stream` (sama seperti `/ws/dashboard`), config di `GET /api/v1/stream/config`. Pengecualian prefix dicatat di `AGENTS.md`. Bukan HTTP POST — signaling butuh offer/answer/trickle-ICE dua arah.
 5. **Decode**: `pion.SampleBuilder` menyusun frame dari RTP, lalu pipe ke ffmpeg → `rawvideo rgb24`. VP8 dibungkus **IVF** dulu (ffmpeg tidak punya demuxer raw VP8), H264 dikirim annex-B. Tanpa port UDP baru.

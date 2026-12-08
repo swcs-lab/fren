@@ -21,9 +21,14 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 
 - **Aturan gerbang (CRITICAL ISSUE): prompt biasa = ubah `PLAN.md` saja, JANGAN sentuh kode.**
   - Permintaan/revisi apa pun yang datang sebagai prompt biasa → **hanya** update `PLAN.md` (Konteks, Tujuan, Perubahan, Fase, Risiko, Pertanyaan terbuka). **Nol** perubahan pada `*.go`, template, CSS/JS, Dockerfile, workflow, Makefile, atau skema.
-  - Kode **hanya** boleh diubah setelah user memberi perintah eksplisit: **"kerjakan PLAN.md"**, "gas", "eksekusi", "implementasikan", "lanjutkan fase", atau kalimat sejenis yang jelas meminta implementasi.
+  - Kode **hanya** boleh diubah setelah user memberi perintah eksplisit **yang menyebut `PLAN.md`**. Yang dihitung sebagai izin:
+    - `kerjakan PLAN.md`
+    - `gas PLAN.md` / `lanjut PLAN.md` / `eksekusi PLAN.md` / `implementasikan PLAN.md`
+    - `kerjakan F1 PLAN.md`, `kerjakan fase 3 PLAN.md` (menyebut fase **dan** `PLAN.md`)
+  - **Tidak dihitung izin** (tetap hanya boleh update `PLAN.md`): `eksekusi`, `gas`, `kerjakan`, `implementasikan`, `lanjutkan`, `lanjutkan fase`, `kerjakan F1` — **tanpa** kata `PLAN.md`. Kata kerja saja, atau nama fase saja, tidak pernah cukup.
+  - Perintah yang menyebut PLAN.md tapi maksudnya merevisi rencana (mis. "tambahkan ke PLAN.md: …") juga bukan izin: itu revisi, bukan implementasi.
   - Kalau ragu apakah prompt itu permintaan implementasi atau revisi rencana → **anggap revisi rencana**, tulis ke `PLAN.md`, lalu tanyakan sekali apakah boleh dikerjakan.
-  - User bilang "kerjakan sekarang" di tengah kalimat revisi → tetap tulis rencananya dulu ke `PLAN.md`, baru kerjakan.
+  - User bilang "kerjakan sekarang" di tengah kalimat revisi → tetap tulis rencananya dulu ke `PLAN.md`, baru kerjakan setelah ada perintah ber-flag `PLAN.md`.
   - **Jangan ngeyel**: alasan "perubahannya kecil", "cuma satu baris", "sudah jelas maksudnya", atau "sudah ada di PLAN sebelumnya" **bukan** izin untuk langsung mengedit kode.
   - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
   - `DESIGN.md`, `README.md`, dan `WALKTHROUGHS.md` **bukan** tempat menyimpan permintaan baru: permintaan masuk ke `PLAN.md`.
@@ -93,7 +98,7 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 
 ## Aturan wajib
 
-1. **PLAN dulu, kode belakangan.** Prompt biasa → hanya `PLAN.md`. Implementasi hanya setelah perintah eksplisit ("kerjakan PLAN.md" / "gas" / "eksekusi"). Tidak ada pengecualian "kecil" — lihat aturan gerbang di bagian siklus PLAN.
+1. **PLAN dulu, kode belakangan.** Prompt biasa → hanya `PLAN.md`. Implementasi **hanya** setelah perintah eksplisit **yang menyebut `PLAN.md`** (mis. "kerjakan PLAN.md", "gas PLAN.md", "eksekusi PLAN.md"). Kata kerja tanpa `PLAN.md` ("gas", "eksekusi", "lanjutkan") **bukan** izin. Tidak ada pengecualian "kecil" — lihat aturan gerbang di bagian siklus PLAN.
 2. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.
 3. **Vektor immutable.** Model/training tidak pernah menulis, mengubah, menghapus, atau memfilter baris `vectors`; training hanya membaca snapshot.
 4. **Tanpa CDN.** htmx (vendored), Chart.js, Tailwind, font dari `package.json`/`public` (Deno/Vite), hasil build `web/dist` di-`embed` lewat `web/embed.go`.

@@ -49,9 +49,11 @@ flowchart LR
 ## 0. Sebelum menyentuh kode
 
 0. **Gerbang PLAN (CRITICAL).** Prompt biasa dari user = **revisi `PLAN.md` saja**, nol perubahan kode.
-   Kode baru boleh disentuh setelah user menulis perintah eksplisit: "kerjakan PLAN.md", "gas",
-   "eksekusi", "implementasikan", atau "lanjutkan fase". Kalau ragu → anggap revisi rencana.
-   Tidak ada pengecualian "perubahannya kecil". Detail: `AGENTS.md` bagian "Aturan gerbang".
+   Kode baru boleh disentuh **hanya** setelah perintah eksplisit **yang menyebut `PLAN.md`**:
+   "kerjakan PLAN.md", "gas PLAN.md", "eksekusi PLAN.md", "implementasikan PLAN.md", "kerjakan F1 PLAN.md".
+   Kata kerja tanpa `PLAN.md` ("gas", "eksekusi", "lanjutkan", "gas kerjakan") **bukan** izin.
+   Kalau ragu → anggap revisi rencana, lalu tanya sekali. Tidak ada pengecualian "perubahannya kecil".
+   Detail: `AGENTS.md` bagian "Aturan gerbang".
 1. Baca `AGENTS.md` (aturan), `DESIGN.md` (kalau menyentuh UI).
 2. Baca `WALKTHROUGHS.md` — jangan mengulang pekerjaan yang sudah pernah selesai.
 3. Kalau pekerjaannya lebih dari satu baris: tulis `PLAN.md` (konteks, tujuan, perubahan,

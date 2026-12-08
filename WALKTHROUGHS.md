@@ -21,10 +21,69 @@ Direvisi setiap pekerjaan selesai: perbarui **hanya** bagian yang terdampak. Riw
 | Stack BE | Go 1.25, net/http ServeMux, SQLite pure Go + sqlite-vec, cgo hanya dlib (`go-face`) |
 | Test | Go unit/integration (`httptest`), Vitest, Playwright E2E; regresi `./test.sh` 9/9 |
 
-
 ## 2. Arsitektur
 
 ### 2.1 Runtime
+```mermaid
+flowchart LR
+  subgraph Client
+    BR["Browser<br/>htmx + Chart.js + GSAP"]
+    SW["Swagger UI<br/>/swagger/"]
+    CLI["CLI test mode<br/>vector · learn · test"]
+    API["API client<br/>X-API-Key"]
+  end
+
+  subgraph Server["sawangfr (Go; cgo hanya dlib)"]
+    MW["middleware:<br/>recoverer → requestID → cors → logging"]
+    MUX["http.ServeMux"]
+    DASH["dashboard handlers<br/>HTML + htmx fragment"]
+    JSONAPI["/api/v1 handlers<br/>JSON + DTO"]
+    WS["/ws/dashboard<br/>WebSocket hub"]
+    SC["scheduler 04:00<br/>PurgeOldLogs + PruneReviews"]
+    FACE["internal/face<br/>go-face/dlib 128-D"]
+    STORE["internal/store<br/>SQLite + vec_l2"]
+    AUTH["internal/auth<br/>JWT · bcrypt · API key hash"]
+  end
+
+  FS[("storage/<br/>database/face.db<br/>photos/ · photos/tmp<br/>models/")]
+  EMB[["web/dist<br/>go:embed"]]
+
+  BR --> MW
+  SW --> MW
+  API --> MW
+  CLI --> FACE
+  CLI --> STORE
+  MW --> MUX
+  MUX --> DASH
+  MUX --> JSONAPI
+  MUX --> WS
+  DASH --> EMB
+  DASH --> STORE
+  JSONAPI --> STORE
+  JSONAPI --> FACE
+  DASH --> AUTH
+  JSONAPI --> AUTH
+  WS -.broadcast refresh.-> BR
+  STORE --> FS
+  FACE --> FS
+  SC --> STORE
+  SC --> FS
+```
+
+| Komponen | Perilaku saat ini |
+|---|---|
+| Middleware chain | `recoverer(requestID(cors(logging(mux))))` — urutan eksekusi dari luar: recoverer → requestID → cors → logging → handler |
+| requestID | UUIDv7 per request, header `X-Request-ID`, disimpan di context, dipakai semua error DTO |
+| cors | Allowlist dibangun **sekali saat `Routes()`** dari `settings.allowed_origins` (fallback env `CORS_ORIGINS`); semua `OPTIONS` → 204, termasuk origin yang tidak diizinkan. Tanpa header credentials |
+| logging | Skip `/static/`; format `\| 200 GET /path 12ms \| req=1.2KB res=3.4KB` (basis 1024, tanpa spasi) |
+| recoverer | Panic → 500 tanpa mematikan server |
+| HTTP server | ReadHeader 5s, Read 30s, Write 60s, Idle 60s; shutdown 10s pada SIGINT/SIGTERM |
+| Scheduler | Goroutine saat `serve`: retention sekali saat boot, lalu tiap **04:00 lokal** |
+| WebSocket | Hub broadcast `{"type":"dashboard:refresh"}`; klien hanya connect saat path `/dashboard`; reconnect 2s; refresh di-debounce 250ms via `htmx.ajax("GET","/dashboard")` |
+| Settings cache | `map[string]string` in-memory, diisi saat start, di-update saat `SetSetting` (tanpa restart) |
+| Metrics | Counter in-memory + histogram `identify_duration_seconds`, disajikan Prometheus text di `/metrics` |
+
+### 2.2 Lapisan kode & SOLID
 
 ```mermaid
 flowchart TD
@@ -66,8 +125,7 @@ flowchart TD
 | Guard container | ldflags `-X main.dockerBuild=true`; `vector`/`learn`/`test` ditolak, `healthcheck` diizinkan |
 | Aturan repo | `.golangci.yml` tidak diubah, `.air.toml` hanya bila struktur folder berubah |
 
-### 2.2 Lapisan kode & SOLID
-
+## 3. Data model & query
 ```mermaid
 erDiagram
     persons ||--o{ vectors : "memiliki"
@@ -174,8 +232,7 @@ Migrasi: `migrate()` melihat `PRAGMA user_version`; bila tabel `persons` belum a
 Bila ada dan versi < 4 → `migrateLegacy()`: bangun tabel `*__v4`, salin dari v1/v3 (kolom baru NULL/default),
 drop tabel lama, rename, buat ulang index — dalam satu transaksi, `foreign_keys=OFF` sementara.
 
-## 3. Data model & query
-
+## 4. Alur
 ```mermaid
 flowchart TD
   A["Request masuk"] --> B{"Path"}
@@ -217,8 +274,7 @@ sequenceDiagram
   S->>B: WS {"type":"dashboard:refresh"} (bila halaman /dashboard)
 ```
 
-## 4. Alur
-
+## 5. Identity, MATCH / UNKNOWN
 ```mermaid
 flowchart TD
   A["wajah terdeteksi<br/>descriptor 128 float32"] --> B["EncodeEmbedding"]
@@ -244,8 +300,7 @@ flowchart TD
 | Batas piksel | 40 MP (`maxPixels`) hanya dicek di `embedUpload` (enroll & tambah gambar); endpoint identify **tidak** mengecek jumlah piksel |
 | Urutan respons | Urutan deteksi dlib (kiri→kanan, atas→bawah sesuai detektor), tidak diurutkan ulang |
 
-## 5. Identity, MATCH / UNKNOWN
-
+### 5.1 API
 Base path `/api/v1`. Auth API: header `X-API-Key` (SHA-256 dari key dibanding `api_keys.hash`, hanya baris `revoked_at IS NULL`).
 Error API selalu `{"error":"...","request_id":"..."}`.
 
@@ -303,8 +358,9 @@ halaman dashboard hanya menerima `per_page` ∈ {10,25,50,100} selain itu 10. Ra
 (`login_rate_limit_per_min`, key `login:<ip>`). Identify yang diblokir → **429** + `Retry-After: 60`; login yang diblokir
 → tetap **200** dengan pesan "too many attempts, try again later" (tanpa `Retry-After`).
 
-### 5.1 API
+## 6. Alur fitur
 
+### 6.1 Login & ganti password
 ```mermaid
 sequenceDiagram
   participant U as User
@@ -339,9 +395,7 @@ sequenceDiagram
 | CSRF | Tidak ada token CSRF; proteksi = `SameSite=Lax` + cek `sameOrigin()` (bandingkan host `Origin` dengan `r.Host`) untuk POST/PATCH dashboard → 403 `invalid origin`. **`Origin` kosong diizinkan**, dan `POST /login` berada di luar `requireSession` sehingga tanpa cek origin |
 | Rate limit login | 5/menit per IP, dihitung termasuk percobaan gagal; pesan "too many attempts, try again later" |
 
-## 6. Alur fitur
-
-### 6.1 Login & ganti password
+### 6.2 Navigasi dashboard
 
 ```mermaid
 flowchart LR
@@ -369,8 +423,7 @@ flowchart LR
 | 404 dalam app | `notFound()` merender layout penuh; `TestAllPagesRenderFullLayout` menjaga regresi template |
 | WebSocket | Hanya pada `/dashboard`; pesan `{"type":"dashboard:refresh"}` → debounce 250ms lalu `htmx.ajax("GET","/dashboard")`; reconnect 2s; write deadline 2s per klien; server tidak mengirim data selain broadcast |
 
-### 6.2 Navigasi dashboard
-
+### 6.3 Mulai training (review)
 ```mermaid
 flowchart TD
   A["Identify / Playground wajah terdeteksi"] --> B{"distance > 0?"}
@@ -404,8 +457,7 @@ flowchart TD
 | Retensi | `PruneReviews(14×24h)` saat boot + tiap 04:00; file review > 14 hari dihapus |
 | UNKNOWN di UI | Ya/Tidak disembunyikan; tersedia dropdown person + input nama baru untuk assign/promote |
 
-### 6.3 Mulai training (review)
-
+### 6.4 Switch swagger
 ```mermaid
 flowchart LR
   A["GET /swagger/ atau /swagger/doc.json"] --> B{"settings.swagger_enabled"}
@@ -424,8 +476,7 @@ flowchart LR
 | Skrip doc | `docs/swagger.yaml` & `docs.go` **basi**: masih memuat `/train`, `/models`, `/model/{id}`, `/model/{id}/activate` dan `dto.Model*` yang sudah dihapus (route-nya 404/405, ada test) |
 | Anotasi | `@BasePath /api/v1`, security `ApiKeyAuth` header `X-API-Key`; endpoint dashboard tidak didokumentasikan |
 
-### 6.4 Switch swagger
-
+### 6.5 Identify banyak wajah
 ```mermaid
 flowchart TD
   A["POST /api/v1/identify/faces"] --> B["rate limit 30/menit per IP"]
@@ -453,8 +504,7 @@ flowchart TD
 | Audit | Satu baris `identify_logs` **per wajah** (`source='api'`, `request_id` sama). `api_key_id` **selalu NULL**: `apiKeyIDKey` tidak pernah diisi middleware (bug) |
 | Dashboard/Playground | Tidak memakai batas 20; memakai `DetectAll` yang sama. `/playground` **tidak** di-rate-limit dan tidak mengecek 40 MP |
 
-### 6.5 Identify banyak wajah
-
+### 6.6 Konfigurasi
 | Env (bootstrap) | Default | Fungsi |
 |---|---|---|
 | `PORT` | `5000` | Port HTTP app |
@@ -483,8 +533,7 @@ flowchart TD
 
 `.env` opsional; precedence: env proses > `.env` > default kode. Yang di-commit hanya `.env.example`.
 
-### 6.6 Konfigurasi
-
+### 6.7 Banner & mode aplikasi
 | Perintah | Mode |
 |---|---|
 | `./sawangfr` / `./sawangfr serve` | App HTTP |
@@ -498,97 +547,4 @@ flowchart TD
 - Docker: `-ldflags "-X main.dockerBuild=true"`, entrypoint tanpa argumen, healthcheck `sawangfr healthcheck`,
   volume `./storage:/app/storage`, `TZ=Asia/Jakarta` untuk scheduler 04:00.
 
-### 6.7 Banner & mode aplikasi
-
-```mermaid
-flowchart LR
-  subgraph Client
-    BR["Browser<br/>htmx + Chart.js + GSAP"]
-    SW["Swagger UI<br/>/swagger/"]
-    CLI["CLI test mode<br/>vector · learn · test"]
-    API["API client<br/>X-API-Key"]
-  end
-
-  subgraph Server["sawangfr (Go; cgo hanya dlib)"]
-    MW["middleware:<br/>recoverer → requestID → cors → logging"]
-    MUX["http.ServeMux"]
-    DASH["dashboard handlers<br/>HTML + htmx fragment"]
-    JSONAPI["/api/v1 handlers<br/>JSON + DTO"]
-    WS["/ws/dashboard<br/>WebSocket hub"]
-    SC["scheduler 04:00<br/>PurgeOldLogs + PruneReviews"]
-    FACE["internal/face<br/>go-face/dlib 128-D"]
-    STORE["internal/store<br/>SQLite + vec_l2"]
-    AUTH["internal/auth<br/>JWT · bcrypt · API key hash"]
-  end
-
-  FS[("storage/<br/>database/face.db<br/>photos/ · photos/tmp<br/>models/")]
-  EMB[["web/dist<br/>go:embed"]]
-
-  BR --> MW
-  SW --> MW
-  API --> MW
-  CLI --> FACE
-  CLI --> STORE
-  MW --> MUX
-  MUX --> DASH
-  MUX --> JSONAPI
-  MUX --> WS
-  DASH --> EMB
-  DASH --> STORE
-  JSONAPI --> STORE
-  JSONAPI --> FACE
-  DASH --> AUTH
-  JSONAPI --> AUTH
-  WS -.broadcast refresh.-> BR
-  STORE --> FS
-  FACE --> FS
-  SC --> STORE
-  SC --> FS
-```
-
-| Komponen | Perilaku saat ini |
-|---|---|
-| Middleware chain | `recoverer(requestID(cors(logging(mux))))` — urutan eksekusi dari luar: recoverer → requestID → cors → logging → handler |
-| requestID | UUIDv7 per request, header `X-Request-ID`, disimpan di context, dipakai semua error DTO |
-| cors | Allowlist dibangun **sekali saat `Routes()`** dari `settings.allowed_origins` (fallback env `CORS_ORIGINS`); semua `OPTIONS` → 204, termasuk origin yang tidak diizinkan. Tanpa header credentials |
-| logging | Skip `/static/`; format `\| 200 GET /path 12ms \| req=1.2KB res=3.4KB` (basis 1024, tanpa spasi) |
-| recoverer | Panic → 500 tanpa mematikan server |
-| HTTP server | ReadHeader 5s, Read 30s, Write 60s, Idle 60s; shutdown 10s pada SIGINT/SIGTERM |
-| Scheduler | Goroutine saat `serve`: retention sekali saat boot, lalu tiap **04:00 lokal** |
-| WebSocket | Hub broadcast `{"type":"dashboard:refresh"}`; klien hanya connect saat path `/dashboard`; reconnect 2s; refresh di-debounce 250ms via `htmx.ajax("GET","/dashboard")` |
-| Settings cache | `map[string]string` in-memory, diisi saat start, di-update saat `SetSetting` (tanpa restart) |
-| Metrics | Counter in-memory + histogram `identify_duration_seconds`, disajikan Prometheus text di `/metrics` |
-
-
 ## 7. Riwayat pekerjaan & batasan
-
-### 7.1 Riwayat (ringkas, tanpa tanggal)
-
-| Area | Yang dikerjakan |
-|---|---|
-| Fondasi | CLI → app HTTP berlapis, JWT + API key, dashboard glassmorphism, Vite/Tailwind/Chart.js, swagger, E2E Playwright dari DB kosong, mode app vs CLI |
-| Datatable | toolbar ikon (tambah + refresh) kiri search, footer Indonesia, `AddURL`/`RefreshURL`, nama bukan link, satu kolom statistik, aksi per baris (vektor, edit nama), tambah person & edit nama dari dashboard, fokus search pulih |
-| Dialog & animasi | dialog konfirmasi reusable menggantikan `window.confirm` di semua aksi hapus, aksi hapus pindah dari card ke baris tabel, workflow pindah ke `.agents/workflows/development.md` + mermaid |
-| Refresh & tema | refresh tabel via JSON (`?format=json`) + render klien, sidebar/tema dengan GSAP (reduced-motion aman), dialog center, tombol destructive merah saat hover, route `/dataset/{id}/new-vector` |
-| Toast | satu komponen untuk semua pesan form; sukses auto-dismiss, error bertahan sampai ditutup, animasi + tombol tutup |
-| Animasi kontrol | transisi hover/active semua button (warna, shadow, angkat 1px) dan hover/focus semua input, konsisten light & dark |
-| API key | copy ke clipboard ("Tersalin"), tombol add dihapus dari datatable, switch aktif/nonaktif via `PATCH` berdampingan dengan delete permanen, prefix 8 + suffix 4 dipotong di backend |
-| Training review | train head/versi model/accuracy dihapus (tabel `models`, `internal/train`, `head.json`, `dto.ModelVersion`, chip model v0); kartu review Ya/Tidak/assign/promote, pengambilan acak, UNKNOWN ikut antre, prune 14 hari, jumlah antrean di header |
-| Playground | dua sisi: foto + box tergambar di kiri, foto person di kanan, datatable dihapus, foto tmp dibersihkan TTL |
-| Input foto | komponen reusable tab File/Kamera (1280×720 JPEG 0.92) di form person, form vektor, playground; ikon & label sejajar (diukur pusat svg vs tombol) |
-| Perapian UI | chip model v0 & label grup sidebar dihapus, tombol ikon topbar persegi & ikon terpusat, Logout merah saat hover, animasi hover semua nav sidebar |
-| Skema v4 | `identify_log` → `identify_logs`, `VARCHAR(36)` + UUIDv7, `last_insert_review_at`, review `person_id` nullable, `CHECK (distance > 0)`, kolom audit `request`/`response`/`api_key_id`/`review_id`, index, migrasi rebuild + test |
-| Retensi | cronjob 04:00 (`TZ=Asia/Jakarta`): log > 30 hari, review > 14 hari; juga saat boot; `nextRunAt` + test |
-| Branding & distribusi | judul produk "Sawang Face Recognition" lewat `AppName`, htmx penuh via Vite (vendor + task `vendor` dihapus), banner dari `banner.txt`, log `req=108.4KB`, `IS_DOCKER` dihapus (guard ldflags), release workflow satu runner + `release_notes.py` |
-| Perbaikan 404 | `notFound()` memuat komponen layout lengkap, tidak lagi bergantung urutan slice `files[3:]`, `TestAllPagesRenderFullLayout` menjaga regresi |
-
-### 7.2 Batasan & keputusan yang mengikat
-
-- Vektor **immutable**: hanya hapus person (CASCADE) atau hapus vektor manual dari dashboard yang mengurangi `vectors`.
-- Training hanya menambah vektor lewat keputusan review; **tidak ada** training head/CNN dari folder foto dan tidak ada model versioning.
-- `storage/` satu-satunya state runtime; konfigurasi runtime di tabel `settings`, bukan env. State UI tidak disimpan di localStorage.
-- Tanpa CDN, tanpa font eksternal, tanpa emoji sebagai ikon, tanpa gradient text/hero marketing; token warna/radius/blur dari `DESIGN.md`.
-- Security default aman: cookie HttpOnly, rate limit, pagination wajib; longgar harus opt-in. `JWT_SECRET` wajib di production (yang juga menolak password default).
-- **Belum ada header keamanan** (CSP/X-Frame-Options/X-Content-Type-Options/HSTS) di layer HTTP — hanya `Cache-Control: no-store` pada halaman sesi.
-- Non-goal: multi-tenant, liveness/anti-spoof, mobile SDK. Deteksi banyak wajah **sudah** ada di API (`/identify/faces`, max 20) dan dashboard.
-- Jangan commit `storage/`, `.env`, `dataset/`, `uji/`, model besar, atau secret. Commit per pekerjaan selesai, stage eksplisit, tanpa push/amend tanpa diminta.

@@ -68,8 +68,14 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 ### 3.2 Backend stream (`internal/api/stream.go`)
 - `POST /ws/stream/offer`: body JSON SDP offer `{sdp,type}`; server membuat `RTCPeerConnection` + data channel `results`, menerima track video (recvonly).
 - Auth: `requireSession` **atau** `requireAPIKey` (header), bukan query string.
-- **Pipeline decode** (keputusan tetap): RTP → `pion.SampleBuilder` (menyusun frame VP8/H264 dari paket RTP) → frame terkompresi di-pipe ke **ffmpeg** (`-i - -f rawvideo -pix_fmt rgb24 -`) → frame RGB ke detektor. Tidak ada port UDP tambahan; jalur yang sama bisa dipakai RTSP/CCTV nanti.
-- Codec yang didukung: **VP8 dan H264** (depacketizer disiapkan keduanya; browser memilih lewat SDP). Codec lain → tolak saat offer dengan pesan jelas.
+- **Pipeline decode** (keputusan tetap): RTP → `pion.SampleBuilder` (menyusun frame dari paket RTP) → **ffmpeg** → `rawvideo rgb24` → detektor. Tanpa port UDP tambahan; jalur yang sama bisa dipakai RTSP/CCTV nanti.
+- **Per codec** (karena ffmpeg di mesin ini **tidak punya demuxer raw VP8** — sudah dicek: hanya `ivf`, `h264`, `rawvideo`, `image2pipe`):
+  | Codec | Cara ke ffmpeg |
+  |---|---|
+  | **VP8** | bungkus jadi **IVF**: tulis header IVF 32 byte sekali (signature `DKIF`, codec `VP80`, width/height, timebase), lalu tiap frame diawali header frame 12 byte (size + timestamp) → `ffmpeg -f ivf -i - -f rawvideo -pix_fmt rgb24 -` |
+  | **H264** | payload annex-B apa adanya → `ffmpeg -f h264 -i - -f rawvideo -pix_fmt rgb24 -` |
+  | lain | tolak saat offer dengan pesan jelas |
+- Writer IVF adalah ~40 baris Go di `internal/api/stream.go` (tanpa dependency baru) dan wajib punya unit test kecil (header valid, ukuran frame, timestamp naik).
 - Sampling mengikuti `stream_fps`; wajah per frame dibatasi `stream_max_faces`.
 - **Sesi unik**: satu peer per identitas (sesi/key); offer kedua → `409 "stream session already active"`; sesi lama ditutup saat koneksi putus/idle.
 - Hasil per sampel ke data channel: `{"w":..,"h":..,"faces":[{"box":{x,y,w,h},"match":"..","distance":0.31,"status":"MATCH"}]}`.
@@ -105,6 +111,7 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 - `TestTrainingReviewDecline` — sudah tercakup `TestReviewThrottleAndDecisions`; tambahkan bila belum ada.
 - `TestStreamConfig` (validasi + endpoint), `TestStreamOfferAuth` (sesi vs API key), `TestFFmpegMissing` (pesan error).
 - `TestPersonDistances` — abaikan pasangan `distance = 0`, person dengan 1 vektor → `pairs: []`.
+- `TestIVFWriter` — header IVF valid (signature `DKIF`, codec `VP80`, width/height benar), ukuran frame & timestamp naik per frame.
 - `TestStreamMaxFacesLimit` — settings menolak `stream_max_faces` > 20 dan `stream_fps` di luar 1–30.
 - `TestStreamLogStatus` — log sesi memakai status wajah pertama dan `source='stream'`.
 - `TestStreamReviewThrottle` — wajah sama dalam < 60 detik tidak membuat review kedua; setelah lewat 60 detik boleh lagi.
@@ -120,7 +127,7 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 - [ ] F2 — `internal/api/stream.go`: `POST /ws/stream/offer` (pion), decode SampleBuilder+ffmpeg (VP8/H264), sesi unik per identitas, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via throttle 60 detik; Dockerfile + `ffmpeg`
 - [ ] F3 — Playground tab Identify/Stream (`web/src/stream.js` + init di `main.js` dan `htmx:afterSwap`), overlay canvas 2D, start/stop, pesan "camera unavailable"
 - [ ] F4 — Menu Evaluate: sidebar + route + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
-- [ ] F5 — Test Go (`TestStreamConfig`, `TestStreamOfferAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
+- [ ] F5 — Test Go (`TestIVFWriter`, `TestStreamConfig`, `TestStreamOfferAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
 - [ ] F6 — `AGENTS.md`: larangan mengganti PLAN saat masih ada fase belum selesai + cara verifikasi
 - [ ] F7 — Verifikasi penuh (`make test`, `./test.sh` 9/9, `make e2e`, `make build`), screenshot 1280px, revisi snapshot `WALKTHROUGHS.md`, commit
 
@@ -141,7 +148,7 @@ flowchart TD
 ## 5. Risiko
 1. **WebRTC tidak diuji E2E** (keputusan #11): regresi pipeline kamera bisa lolos CI; mitigasi = checklist manual di jawaban + test unit endpoint auth/offer.
 2. **Beban CPU stream**: `stream_fps` × `stream_max_faces` = descriptor/detik (default 5×3 = 15), ditambah proses ffmpeg per sesi. Batas atas keduanya lewat settings (fps ≤ 30, wajah ≤ 20) → maksimum teoretis 600 descriptor/detik kalau keduanya dipasang mentok; dokumentasikan di halaman Setting.
-3a. **Codec**: hanya VP8/H264 yang ditangani; browser yang menawarkan codec lain (mis. AV1) harus fallback atau ditolak dengan pesan jelas, jangan diam-diam gagal.
+3a. **Codec**: hanya VP8/H264. VP8 butuh writer IVF sendiri (ffmpeg tanpa demuxer raw VP8) — risiko bug di header/timestamp IVF membuat frame rusak atau ffmpeg berhenti; mitigasi = unit test writer + log stderr ffmpeg. Codec lain ditolak saat offer, jangan diam-diam gagal.
 3. **ffmpeg adalah dependency biner baru**: menambah ukuran image, wajib ada di host dev. Bila hilang → fitur Stream gagal (pesan jelas), bukan crash.
 4. **Data pribadi di stream**: frame video diproses di memori; pastikan tidak ada penyimpanan frame kecuali kandidat review (yang memang butuh keputusan user).
 5. **`api_key_id` masih tidak pernah diisi** (bug lama): `identify_logs` dari stream juga akan NULL. Jangan mengklaim audit per-key berfungsi sebelum diperbaiki.
@@ -156,6 +163,6 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (�
 2. **Log per sesi stream**: `status` = status **wajah pertama**, `source='stream'`; kolom `status` tetap hanya MATCH/UNKNOWN. Review dari stream mengikuti throttle `review_min_gap_seconds`: `last_insert_review_at` > 1 menit → boleh masuk antrean lagi.
 3. **Menu Evaluate tampil biasa** di sidebar (baca-saja, tanpa switch settings).
 4. **Path signaling**: `POST /ws/stream/offer` (grup `/ws/`, sama seperti `/ws/dashboard`), config di `GET /api/v1/stream/config`. Pengecualian prefix dicatat di `AGENTS.md`.
-5. **Decode**: `pion.SampleBuilder` menyusun frame dari RTP, lalu pipe ke ffmpeg → `rawvideo rgb24`. Tanpa port UDP baru.
+5. **Decode**: `pion.SampleBuilder` menyusun frame dari RTP, lalu pipe ke ffmpeg → `rawvideo rgb24`. VP8 dibungkus **IVF** dulu (ffmpeg tidak punya demuxer raw VP8), H264 dikirim annex-B. Tanpa port UDP baru.
 6. **Sesi stream**: maksimum **1** per identitas (sesi dashboard atau API key); offer kedua → 409.
 7. **Auth `GET /api/v1/person/{id}/distances`**: sesi dashboard saja.

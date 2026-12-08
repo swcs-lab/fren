@@ -40,19 +40,39 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   1. **Revisi `WALKTHROUGHS.md`** — perbarui **hanya** bagian 1–7 yang terdampak pekerjaan ini (tanpa menambah entri, tanpa menyalin PLAN mentah, tanpa tanggal).
   2. Jalankan `.agents/scripts/archive_plan.sh` — script memvalidasi lalu me-reset `PLAN.md` ke 3 baris (script **tidak** menulis snapshot).
 - `WALKTHROUGHS.md` = **snapshot keadaan repo**, bukan log per tanggal:
-  - Struktur tetap **point 1–7**: (1) keadaan produk, (2) arsitektur & entry point, (3) skema DB, (4) command & verifikasi, (5) konfigurasi runtime, (6) riwayat perubahan ringkas per topik **tanpa tanggal**, (7) batasan & keputusan desain.
+  - Struktur tetap **point 1–7** dengan sub-bagian: (1) keadaan produk, (2) arsitektur runtime + lapisan kode, (3) data model & query, (4) alur, (5) identity + tabel API, (6) alur tiap fitur, (7) riwayat ringkas tanpa tanggal + batasan.
   - Satu file, satu dokumen keadaan. **Tidak** ada entri bertanggal dan **tidak** menyalin `PLAN.md` mentah — riwayat per tanggal ada di git (`git log -p -- WALKTHROUGHS.md`).
-  - Diedit hanya untuk memperbarui fakta yang berubah (**bukan** ditulis ulang dari nol, **bukan** diganti snapshot baru).
+  - Masuknya PLAN ke file ini **hanya lewat revisi**: tambah knowledge baru, hapus/ganti yang sudah salah, biarkan sisanya. **Bukan** ditulis ulang, **bukan** diganti snapshot baru, **bukan** ditambah entri.
+  - Wajib lolos rule penjaga R1–R5 (lihat "Rule penjaga `WALKTHROUGHS.md`").
   - Baca `WALKTHROUGHS.md` sebelum menyusun PLAN baru, supaya pekerjaan lama tidak terlupa/terulang.
 - Script menolak arsip kalau masih ada `- [ ]` (belum selesai), PLAN masih template kosong, atau `WALKTHROUGHS.md` masih berformat entri bertanggal.
 
 ### Snapshot WALKTHROUGHS adalah sumber keadaan, bukan arsip (CRITICAL)
 
 - `WALKTHROUGHS.md` menjawab "kondisi repo sekarang", bukan "apa yang terjadi kapan". Jangan menambahkan entri bertanggal, jangan menyimpan salinan `PLAN.md`, jangan menulis `> Diperbarui: …`.
-- Saat merevisi: ubah bagian yang faktanya berubah saja (§1–§5 dari kode/Makefile/skema, §6 satu baris per topik, §7 keputusan yang masih berlaku). Bagian yang masih akurat dibiarkan.
+- Struktur file: **point 1–7** dengan sub-bagian (`### 1.1`, `### 2.1`, …). Bentuk sekarang jadi acuan; jangan mengubah urutan/penomoran point tanpa alasan kuat.
+- **PLAN masuk ke WALKTHROUGHS hanya sebagai REVISI, bukan tulis-ulang.** Artinya tiap selesai pekerjaan:
+  1. **Tambah** knowledge baru yang memang belum tercatat (bagian/tabel/query/alur/route/konfigurasi baru, bug yang diketahui, keputusan baru).
+  2. **Hapus atau ganti** knowledge yang sudah tidak benar (fitur dihapus, route diganti, default berubah, kolom skema hilang, klaim yang terbukti salah).
+  3. **Biarkan** bagian yang masih akurat — tidak perlu disentuh dan tidak boleh ditulis ulang dari nol.
+- Dilarang: menyalin `PLAN.md` mentah, mengganti seluruh file dengan snapshot baru yang hanya memuat PLAN terakhir, menghapus seluruh isi lalu menulis ulang, atau mengubah isi menjadi daftar task/fase.
 - Kalau kode dan snapshot berbeda, **kode yang benar** — perbarui snapshot pada pekerjaan yang sama, bukan di pekerjaan terpisah.
-- Menulis ulang seluruh file (mis. mengganti dengan snapshot baru yang hanya memuat PLAN terakhir) = kehilangan keadaan → sama beratnya dengan menghapus riwayat.
 - Setelah reset, `PLAN.md` **wajib kosong** (lihat bagian "`PLAN.md` WAJIB kosong setelah selesai" di bawah).
+
+### Rule penjaga `WALKTHROUGHS.md` (CRITICAL)
+
+Setiap revisi snapshot wajib lolos lima cek ini. Kalau salah satu gagal, jangan arsipkan PLAN — perbaiki dulu.
+
+| Cek | Aturan | Cara memeriksa |
+|---|---|---|
+| R1 — tetap 1–7 | Hanya heading `## 1.` … `## 7.` sebagai top-level; sub-bagian `### N.M` | `grep -nE '^## ' WALKTHROUGHS.md` → tepat 7 baris |
+| R2 — tanpa tanggal | Tidak ada `20XX-XX-XXT…` atau "Diperbarui:" | `grep -cE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' WALKTHROUGHS.md` → `0` |
+| R3 — bukan salinan PLAN | Tidak ada blok `## 4. Fase`, checklist `- [ ]`/`- [x]` fase, atau judul `# PLAN —` | `grep -nE '^- \[[ x]\]|^# PLAN' WALKTHROUGHS.md` → kosong |
+| R4 — tidak ditulis ulang | Ukuran tidak menyusut drastis; bagian yang tak terdampak masih ada | `git diff --stat WALKTHROUGHS.md` — penurunan > 30% baris wajib dijelaskan di jawaban |
+| R5 — faktual | Klaim baru berasal dari kode/Makefile/skema/test, bukan dari arsip lama atau ingatan | Baca sumbernya sebelum menulis; klaim yang belum diverifikasi ditandai "belum diverifikasi" |
+
+- Revisi yang menghapus knowledge **wajib menyebut alasannya** di jawaban (mis. "route X dihapus di fase F2"). Diam-diam menghapus bagian = pelanggaran, sama beratnya dengan menambah entri bertanggal.
+- `archive_plan.sh` **tidak menulis** `WALKTHROUGHS.md`; snapshot hanya direvisi oleh pelaku pekerjaan, lalu di-commit bersama kode yang berubah.
 
 ### `PLAN.md` WAJIB kosong setelah selesai (CRITICAL ISSUE)
 
@@ -191,7 +211,7 @@ docker compose up --build   # app di :5000, volume ./storage
 - [ ] Setting tersimpan di tabel `settings`, bukan `.env`
 - [ ] UI sesuai `DESIGN.md`, tanpa pelanggaran daftar anti-slop
 - [ ] Loop Engineering: checklist `PLAN.md` + `DESIGN.md` 100%, tanpa deviasi
-- [ ] Snapshot `WALKTHROUGHS.md` diperbarui pada bagian 1–7 yang terdampak (tanpa entri bertanggal)
+- [ ] Snapshot `WALKTHROUGHS.md` direvisi (tambah/hapus/ganti sesuai fakta) dan lolos rule penjaga R1–R5
 - [ ] PLAN yang sudah selesai diarsipkan via `archive_plan.sh` (PLAN ter-reset, snapshot sudah direvisi)
 - [ ] Semua perubahan sudah di-commit dengan pesan jelas (working tree bersih), sesuai `.agents/workflows/development.md`
 - [ ] Tidak ada secret/data baru yang ter-commit (`storage/` tidak ikut)

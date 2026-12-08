@@ -32,6 +32,9 @@ flowchart TD
     P -- ya --> Q[Revisi WALKTHROUGHS.md<br/>bagian 1-7 yang terdampak]
     Q --> Q2[archive_plan.sh<br/>reset PLAN.md]
     Q2 --> R[Commit eksplisit:<br/>stage grup file + pesan]
+    Q -.-> Q3{Revisi atau<br/>tulis ulang?}
+    Q3 -- revisi --> Q
+    Q3 -- tulis ulang --> Q4[STOP<br/>AGENTS.md: rule penjaga]
     R --> S([Selesai<br/>working tree bersih])
 ```
 
@@ -99,9 +102,21 @@ make swagger      # kalau endpoint /api/v1 berubah
 Hanya kalau semua fase selesai. Script menolak kalau masih ada `- [ ]` atau `WALKTHROUGHS.md`
 masih berformat entri bertanggal.
 
-**Sebelum/sesudah arsip:** revisi `WALKTHROUGHS.md` — perbarui **hanya bagian 1–7 yang terdampak**
-(fakta dari kode, bukan salinan PLAN). Jangan menambah entri bertanggal; riwayat per tanggal ada di
-git (`git log -p -- WALKTHROUGHS.md`). Script hanya memvalidasi + me-reset `PLAN.md`.
+**Sebelum/sesudah arsip:** revisi `WALKTHROUGHS.md` — **revisi, bukan tulis ulang**: tambah knowledge baru yang belum
+tercatat, hapus/ganti yang sudah salah, biarkan bagian yang masih akurat. Jangan menambah entri bertanggal; riwayat
+per tanggal ada di git (`git log -p -- WALKTHROUGHS.md`). Script hanya memvalidasi + me-reset `PLAN.md`.
+
+Rule penjaga (wajib lolos semua sebelum commit):
+
+```bash
+grep -cE '^## [1-7]\.' WALKTHROUGHS.md          # R1 tetap point 1-7
+grep -cE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' WALKTHROUGHS.md   # R2 harus 0 (tanpa tanggal)
+grep -nE '^- \[[ x]\]|^# PLAN' WALKTHROUGHS.md  # R3 harus kosong (bukan salinan PLAN)
+git diff --stat WALKTHROUGHS.md                 # R4 penurunan >30% baris wajib dijelaskan
+```
+
+R5 — setiap klaim baru dibaca dari kode/Makefile/skema/test, bukan dari arsip lama. Klaim yang belum dicek ditandai
+"belum diverifikasi". Rincian: `AGENTS.md` bagian "Rule penjaga `WALKTHROUGHS.md`".
 
 ## 4. Commit (wajib, setiap pekerjaan selesai)
 
@@ -157,8 +172,9 @@ Aturan:
 - `git status` bersih; laporkan hash commit + apa yang berubah di jawaban.
 - Kalau pekerjaan besar: perbarui `README.md` bagian yang terdampak.
 - Kalau ada utang teknis yang sengaja ditunda: catat di jawaban, bukan di `WALKTHROUGHS.md`.
-- Kalau keadaan repo berubah (menu, skema, config, keputusan): perbarui bagian snapshot yang
-  terdampak di `WALKTHROUGHS.md` pada commit yang sama.
+- Kalau keadaan repo berubah (menu, skema, config, keputusan): revisi bagian snapshot yang terdampak di
+  `WALKTHROUGHS.md` pada commit yang sama — tambah yang baru, hapus/ganti yang sudah salah, jangan tulis ulang.
+  Sebutkan di jawaban bagian mana yang dihapus dan alasannya.
 
 ## Perintah cepat
 

@@ -18,18 +18,19 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 
 ## 2. Tujuan (sesuai jawaban)
 1. htmx diimpor **versi penuh** di `web/src/main.js` (`import "htmx.org"`); hapus `public/htmx.min.js`, script tag, dan task `vendor`.
-2. Banner startup: **ASCII art frame foto berisi wajah** (lihat §3.2.1), polos; warna opt-in `BANNER_COLOR=1`; matikan lewat `NO_BANNER=1`.
-3. GitHub Actions: **2 target** (linux/amd64, windows/amd64) di runner masing-masing, dan **semua file diunggah ke SATU release** pada tag yang sama.
-4. Release notes **terkelompok** per Conventional Commit + tanggal + daftar artefak + **kontributor**.
+2. Banner startup: **ASCII art `banner.txt` apa adanya**, polos; warna opt-in `BANNER_COLOR=1`; matikan `NO_BANNER=1`; dilewati bila non-TTY atau terminal < 100 kolom.
+3. GitHub Actions: **satu runner linux/amd64** menghasilkan **dua** binary (linux + windows) via mingw+dlib, lalu **satu release** berisi semua file.
+4. Release notes terkelompok per Conventional Commit + tanggal + artefak + **kontributor**.
 5. Versi dari **tag git `vX.Y.Z`** (semver ketat, tanpa prerelease).
-6. ERD wajib Mermaid dengan tipe jujur (aturan juga ada di `AGENTS.md`).
-7. **Judul halaman** memakai nama produk **"Sawang Face Recognition"** di seluruh app (title, kicker, error page), bukan slug repo.
-8. **Antrean training menerima semua foto berpenghasilan wajah** (MATCH maupun UNKNOWN), tetapi **throttle per person**: hanya disimpan bila `now - persons.last_insert_review_at >= 1 menit`. Foto tanpa wajah tidak pernah disimpan.
-9. **Skema: tipe kolom jujur** — `id` & semua FK → `VARCHAR(36)`; `persons.name`, `api_keys.name/prefix/suffix/hash`, `identify_reviews.photo_path/box_json`, `identify_log.status/source/request_id` → `VARCHAR`.
-10. **Audit request API** — tabel `identify_logs` (di-rename dari `identify_log`) + kolom `request`/`response` (`TEXT` JSON apa adanya, **tanpa** pemangkasan), `review_id` (FK `identify_reviews`), `api_key_id` (FK `api_keys`, NULL untuk sesi dashboard).
-12. **Hapus `IS_DOCKER`** dari seluruh kode/dokumentasi: guard container hanya dari build flag `main.dockerBuild` (ldflags), tidak bisa ditimpa env.
-13. **Format log tanpa spasi**: `req=108.4KB res=10.1KB` (`formatBytes` untuk log tanpa spasi; ukuran di UI boleh tetap dengan spasi).
-11. **ID selalu UUIDv7** di semua tabel yang memakai `id` bertipe `VARCHAR(36)`; `identify_logs.id` tetap `INTEGER AUTOINCREMENT` (bukan UUID) karena itu log sekuensial.
+6. ERD wajib Mermaid dengan tipe jujur.
+7. **Judul halaman** memakai nama produk **"Sawang Face Recognition"** di seluruh app.
+8. **Antrean training menerima semua foto berwajah** (MATCH & UNKNOWN) **kecuali distance 0**, throttle per person ≥ 1 menit (`last_insert_review_at`).
+9. **Skema: tipe kolom jujur** — `id` & semua FK → `VARCHAR(36)`; kolom teks pendek → `VARCHAR`.
+10. **Audit request API** — `identify_logs` + `request`/`response` (TEXT JSON apa adanya), `review_id`, `api_key_id` (NULL untuk sesi dashboard).
+11. **ID selalu UUIDv7** untuk kolom `VARCHAR(36)`; `identify_logs.id` tetap `INTEGER AUTOINCREMENT`.
+12. **Hapus `IS_DOCKER`** — guard container hanya dari build flag `main.dockerBuild` (ldflags); **`healthcheck` tetap diizinkan** di container, hanya `vector`/`learn`/`test` yang ditolak.
+13. **Format log tanpa spasi**: `req=108.4KB res=10.1KB` (basis 1024).
+14. **Retensi otomatis cronjob harian 04:00 (TZ `Asia/Jakarta` di compose)**: `identify_logs` > 30 hari (`log_retention_days`) dan foto review menggantung > 14 hari (`PruneReviews`).
 
 ## 3. Perubahan (rencana teknis)
 
@@ -150,12 +151,24 @@ go build -o dist/sawangfr-windows-amd64.exe ./cmd/sawangfr
 ### 3.4 Docker guard: hanya `main.dockerBuild`
 - Hapus `ENV IS_DOCKER=true` dari `Dockerfile`; pertahankan `-ldflags "-X main.dockerBuild=true"`.
 - Hapus `IsDocker` dari `internal/config/config.go` (field + `envBool("IS_DOCKER", ...)`).
-- `cmd/sawangfr/main.go`: guard jadi `if len(args) > 0 && dockerBuild == "true"`.
-- Hapus `IS_DOCKER` dari `docker-compose.yml`, `.env.example`, `README.md`, `AGENTS.md` (termasuk baris "Env hanya IS_DOCKER dan JWT_SECRET" → "Env hanya `JWT_SECRET`").
-- Test: build flag `dockerBuild=true` + argumen CLI → exit 1; tanpa flag → CLI boleh (sudah ada di `cli_test.go`, dicek ulang).
+- `cmd/sawangfr/main.go`: guard jadi
+
+  ```go
+  // healthcheck WAJIB tetap boleh: Docker HEALTHCHECK memanggilnya.
+  if dockerBuild == "true" && len(args) > 0 && args[0] != "healthcheck" {
+      switch args[0] {
+      case "vector", "learn", "test":
+          return errors.New("test mode disabled in container")
+      }
+  }
+  ```
+
+  Artinya di image Docker: `serve`, `healthcheck`, dan tanpa argumen **selalu** jalan; `vector`/`learn`/`test` **selalu** ditolak — tidak ada env yang bisa menimpanya.
+- Hapus `IS_DOCKER` dari `docker-compose.yml`; tambahkan `TZ: "Asia/Jakarta"` di compose (**bukan** di Dockerfile, supaya fleksibel per deployment), `.env.example`, `README.md`, `AGENTS.md` (termasuk "Env hanya IS_DOCKER dan JWT_SECRET" → "Env hanya `JWT_SECRET`").
+- Test: `dockerBuild=true` + `vector/learn/test` → exit 1; `dockerBuild=true` + `healthcheck` → **tidak** ditolak guard (dicoba, hasil boleh gagal konek); tanpa flag → CLI boleh (perkuat `cli_test.go`).
 
 ### 3.5 Log request tanpa spasi
-- `formatBytes(n)` → untuk log pakai `formatBytesCompact(n)` yang mengembalikan `108.4KB`, `16B`, `1.2MB` (tanpa spasi). `formatBytes` lama tetap dipakai di tempat lain yang butuh spasi (bila ada).
+- `formatBytes(n)` → untuk log pakai `formatBytesCompact(n)` yang mengembalikan `108.4KB`, `16B`, `1.2MB` (tanpa spasi), **basis 1024** (sama dengan UI, nilai faktual). `formatBytes` lama tetap dipakai di tempat lain yang butuh spasi (bila ada).
 - Ubah satu pemanggil di middleware `logging`: `req=%s res=%s` → nilai compact.
 - Test: `TestFormatBytesCompact` (`16B`, `108.4KB`, `1.2MB`, `0B`).
 
@@ -186,7 +199,14 @@ go build -o dist/sawangfr-windows-amd64.exe ./cmd/sawangfr
 **UI halaman Training untuk kandidat UNKNOWN (keputusan #1):**
 - Tombol **Ya** dan **Tidak** **disembunyikan**.
 - Sisi kanan menampilkan pilihan: **dropdown person** *atau* tombol **+ Person baru**.
-- Memilih person / membuat person baru langsung diproses lewat `POST /training/review/{id}` dengan `decision=assign&person_id=...` (dropdown) atau `decision=promote&name=...` (person baru, foto review dipindah jadi foto person). Setelah itu baris review dihapus.
+- **Satu endpoint** `POST /training/review/{id}` dengan field `decision` + parameter opsional; validasi di handler:
+  | `decision` | parameter | efek |
+  |---|---|---|
+  | `approve` | — | vektor ditambah ke `person_id` review, file + baris dihapus |
+  | `reject` | — | tidak menambah vektor, file + baris dihapus |
+  | `assign` | `person_id` (wajib, harus ada) | vektor ditambah ke person pilihan, file + baris dihapus |
+  | `promote` | `name` (wajib, 1–64 char, unik) | person baru dibuat, foto review **dipindah** jadi foto person, vektor pertama dari embedding |
+  - `assign`/`promote` hanya valid untuk review `person_id` NULL (UNKNOWN); `approve` hanya valid untuk review MATCH. Kombinasi salah → 422 dengan pesan jelas.
 - Kalau reviewer tidak ingin menyimpan: tombol **Lewati** (kecil, ghost) → `decision=reject` (file + baris dibuang).
 
 **Konsekuensi skema:**
@@ -203,7 +223,8 @@ go build -o dist/sawangfr-windows-amd64.exe ./cmd/sawangfr
 - Saat ini `PurgeOldLogs(90)` dipanggil sekali saat boot. Ganti jadi **retensi 30 hari** + **penjadwal harian**.
 - Implementasi tanpa dependency baru: satu goroutine di `cmd/sawangfr` (`go scheduler(logsCleanup)`) dengan `time.Ticker` 24 jam, menjalankan `PurgeOldLogs(30 days)` pada **04:00 waktu lokal server** (dihitung sekali, lalu ticker 24 jam). Berhenti saat ctx dibatalkan (shutdown yang sudah ada).
 - Setting `log_retention_days` (default **30**) supaya bisa diubah tanpa rebuild; juga dipakai saat boot.
-- Test: fungsi `nextRunAt(now, hour)` (menghitung 04:00 berikutnya, termasuk pergantian hari) + `PurgeOldLogs` dengan baris berumur 31 hari terhapus, 29 hari tetap.
+- Job yang sama juga menjalankan **`PruneReviews(14 hari)`** (foto review menggantung): file dihapus dari disk, baris dari DB. Retensi log 30 hari dan retensi review 14 hari, keduanya di cronjob harian 04:00 (bukan hanya saat boot).
+- Test: `nextRunAt(now, hour)` (04:00 berikutnya, termasuk pergantian hari) + `PurgeOldLogs` (31 hari terhapus, 29 tetap) + `PruneReviews` (15 hari terhapus, 13 tetap).
 - Catatan: upload body tidak disimpan di `identify_logs` (hanya JSON), jadi ukuran tetap terkendali.
 
 ### 3.10 Skema setelah perubahan (schemaVersion 4)
@@ -362,12 +383,12 @@ SQLite tidak mendukung `ALTER COLUMN`, jadi implementasi memakai tabel bayangan 
 - [ ] F1 — htmx penuh via `import "htmx.org"`; hapus vendor/public/script tag; E2E navigasi
 - [ ] F2 — Banner: `go:embed banner.txt`, art persis file itu, `NO_BANNER`/`BANNER_COLOR`, skip non-TTY / < 100 kolom, ldflags versi + test
 - [ ] F3 — Judul "Sawang Face Recognition" lewat `AppName` + assertion di `TestAllPagesRenderFullLayout`
-- [ ] F4 — Hapus `IS_DOCKER` (config, Dockerfile, compose, .env.example, docs) + test guard `dockerBuild`
+- [ ] F4 — Hapus `IS_DOCKER` (config, Dockerfile, compose→`TZ`), guard hanya `dockerBuild` tetapi `healthcheck` tetap boleh + test
 - [ ] F5 — Log request compact (`108.4KB`) + `TestFormatBytesCompact`
 - [ ] F6 — Skema v4 (rename `identify_logs`, VARCHAR(36)+UUIDv7, `last_insert_review_at`, review `person_id` NULLABLE, `distance > 0`, kolom audit, index) + migrasi rebuild + test dari DB v3
 - [ ] F7 — Audit request: `request`/`response` JSON apa adanya, `api_key_id` (NULL untuk sesi), `review_id`
-- [ ] F8 — Antrean review: semua foto berwajah kecuali distance 0; UNKNOWN → `person_id` NULL + UI dropdown/+Person baru (Ya/Tidak disembunyikan); throttle `last_insert_review_at`
-- [ ] F9 — Retensi `identify_logs` 30 hari: setting `log_retention_days`, scheduler 04:00 lokal + ticker 24 jam, `PurgeOldLogs` dipakai saat boot
+- [ ] F8 — Antrean review: semua foto berwajah kecuali distance 0; UNKNOWN → `person_id` NULL + UI dropdown/+Person baru (Ya/Tidak disembunyikan); satu endpoint `decision=approve|reject|assign|promote`; throttle `last_insert_review_at`
+- [ ] F9 — Cronjob harian 04:00: `identify_logs` > 30 hari (`log_retention_days`) + `PruneReviews(14 hari)`; setting + `nextRunAt` + test, juga dipakai saat boot
 - [ ] F10 — `.github/workflows/release.yml` (satu runner ubuntu: linux native + windows via mingw/dlib) + `release_notes.py` (kelompok + kontributor + artefak + checksums)
 - [ ] F11 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
 - [ ] F12 — Arsip PLAN + commit
@@ -410,11 +431,7 @@ flowchart TD
 14. **`review_id`** NULL bila request tidak menghasilkan review (distance 0 / kena throttle) — dicatat eksplisit, bukan galat.
 
 ## 6. Pertanyaan terbuka
-1. Setelah menghapus `IS_DOCKER`, `docker run -e IS_DOCKER=false` tidak lagi bisa meloloskan mode CLI. Apakah perlu tetap ada cara darurat (mis. `--allow-cli-in-container`) atau container selalu menolak mode CLI? Usul: selalu menolak (aman).
-2. Cronjob retensi: 04:00 **waktu lokal server**. Kalau server di UTC (container default), 04:00 UTC = 11:00 WIB. Pakai env `TZ=Asia/Jakarta` di Dockerfile/compose, atau biarkan UTC? Usul: set `TZ=Asia/Jakarta` di compose (bukan Dockerfile, agar fleksibel).
-3. Retensi juga berlaku untuk file foto review yang menggantung (`PruneReviews`)? Usul: ya, 14 hari seperti sebelumnya.
-4. Log request compact: unit pakai `KB/MB/GB` (desimal 1024) — tetap 1024 atau ganti 1000 (SI)? Usul: tetap 1024, konsisten dengan UI.
-5. Endpoint `POST /training/review/{id}` sekarang punya 4 aksi (`approve`, `reject`, `assign`, `promote`). Gabung jadi satu endpoint dengan field `decision` + opsional `person_id`/`name`, atau pecah jadi 2 endpoint? Usul: satu endpoint, validasi di handler.
+Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (§2) serta bagian teknis.
 
 ## 7. Perubahan WALKTHROUGHS
 - Tidak ada perubahan.

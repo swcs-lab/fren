@@ -28,7 +28,7 @@ Kesimpulan jujur: rencananya hilang karena **proses**, bukan karena kode. Yang b
 - **Training review** sudah punya tombol buang: `decision=reject` ("Tidak") di panel MATCH, `assign`/`promote` di panel UNKNOWN (`web/public/templates/views/app/training.html`). Jadi butir "Decline" **sudah selesai**.
 - **Input foto** sudah punya tab **File / Kamera** dengan `getUserMedia` (`web/src/photo-input.js`), dipakai di `/dataset/new`, `/dataset/{id}/new-vector`, `/playground`. Butir "tab Kamera" **sudah selesai**.
 - **Playground** hanya unggah satu foto (`POST /playground`); belum ada mode realtime.
-- **Tidak ada** `pion/webrtc` di `go.mod`, tidak ada `internal/api/stream.go`, tidak ada route `/ws/stream/offer`, tidak ada ffmpeg di kode/Dockerfile, tidak ada `stream_*` di `settings`, tidak ada `/evaluate` maupun endpoint `/person/{id}/distances`.
+- **Tidak ada** `pion/webrtc` di `go.mod`, tidak ada `internal/api/stream.go`, tidak ada route `/ws/stream`, tidak ada ffmpeg di kode/Dockerfile, tidak ada `stream_*` di `settings`, tidak ada `/evaluate` maupun endpoint `/person/{id}/distances`.
 
 Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sudah berubah), 7 belum dikerjakan.**
 
@@ -38,7 +38,9 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 2. **Transport WebRTC** (`github.com/pion/webrtc/v4`): browser mengirim track video, server menerima; hasil deteksi dikirim balik lewat **data channel** `results`.
 3. **Decode dengan ffmpeg** (keputusan tetap, bukan fase sementara): RTP → ffmpeg (`rawvideo`/`image2pipe`) → frame siap deteksi. Alasan: sumber berikutnya **CCTV (RTSP)** memakai jalur decode yang sama.
 4. **Settings stream** di tabel `settings`: `stream_resolution` (`320x240`/`640x480`/`1280x720`, default `640x480`), `stream_fps` (1–30, default `5`), `stream_max_faces` (1–**20** maks, default `3`). **Hanya settings** yang membatasi — tidak ada cap keras terpisah di kode, batas 20 ditegakkan lewat validasi settings. Dipakai Playground Stream **dan** endpoint stream. `MAX_CONCURRENT_IDENTIFY` **bukan** pengatur jumlah wajah.
-5. **Endpoint**: `POST /ws/stream/offer` (signaling WebRTC; auth sesi dashboard **atau** header `X-API-Key`, bukan query string agar tidak tercatat di log akses) dan `GET /api/v1/stream/config` (API key). Path `/ws/stream/offer` sengaja di luar `/api/v1` karena grup `/ws/` sudah dipakai `/ws/dashboard` — catat pengecualian ini di `AGENTS.md`.
+5. **Endpoint signaling berupa WebSocket**: `GET /ws/stream` (upgrade). Satu koneksi WS dipakai untuk **seluruh** signaling WebRTC: klien kirim `{"type":"offer","sdp":{...}}`, server balas `{"type":"answer","sdp":{...}}`, lalu ICE candidate dua arah (`{"type":"ice","candidate":{...}}`). Tidak ada HTTP POST untuk SDP — signaling memang butuh bolak-balik (offer → answer → trickle ICE), jadi WS adalah pilihan yang benar.
+   - Auth: sesi dashboard **atau** header `X-API-Key` (WS tidak bisa kirim header dari browser, jadi dashboard pakai cookie; klien API key memakai header saat handshake). **Bukan** query string.
+   - Config: `GET /api/v1/stream/config` (API key atau sesi) → `{width,height,fps,max_faces}`.
 5a. **Satu sesi stream per identitas** (sesi dashboard atau API key): permintaan kedua saat sesi masih aktif → `409` dengan pesan jelas. Mencegah proses ffmpeg menumpuk.
 6. **Overlay box + nama** digambar di `<canvas>` 2D di atas `<video>`. Hijau = MATCH (nama + distance), kuning = UNKNOWN. **Tanpa ringkasan sesi.**
 7. **Tanpa kamera / izin ditolak** → pesan "camera unavailable", tombol disabled, **tanpa** fallback unggah per frame. ffmpeg tidak ada → pesan jelas, tab Stream tidak crash.
@@ -66,8 +68,16 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 - `GET /api/v1/stream/config` → `{width,height,fps,max_faces}` untuk klien Playground.
 
 ### 3.2 Backend stream (`internal/api/stream.go`)
-- `POST /ws/stream/offer`: body JSON SDP offer `{sdp,type}`; server membuat `RTCPeerConnection` + data channel `results`, menerima track video (recvonly).
-- Auth: `requireSession` **atau** `requireAPIKey` (header), bukan query string.
+- `GET /ws/stream` (WebSocket, upgrade dari HTTP): satu koneksi untuk signaling + status. Pesan:
+  | Arah | Bentuk | Isi |
+  |---|---|---|
+  | klien → server | `{"type":"offer","sdp":{...}}` | SDP offer (server membuat `RTCPeerConnection` + data channel `results` + transceiver video recvonly) |
+  | server → klien | `{"type":"answer","sdp":{...}}` | SDP answer |
+  | dua arah | `{"type":"ice","candidate":{...}}` | trickle ICE |
+  | server → klien | `{"type":"error","message":"..."}` | ffmpeg tidak ada, codec tidak didukung, sesi sudah aktif |
+  | server → klien | `{"type":"ready"}` | pipeline ffmpeg siap menerima frame |
+  - Deteksi dikirim lewat **data channel `results`** (bukan WS), agar sinkron dengan track video.
+- Auth saat handshake: `requireSession` **atau** `requireAPIKey` (header), bukan query string.
 - **Pipeline decode** (keputusan tetap): RTP → `pion.SampleBuilder` (menyusun frame dari paket RTP) → **ffmpeg** → `rawvideo rgb24` → detektor. Tanpa port UDP tambahan; jalur yang sama bisa dipakai RTSP/CCTV nanti.
 - **Per codec** (karena ffmpeg di mesin ini **tidak punya demuxer raw VP8** — sudah dicek: hanya `ivf`, `h264`, `rawvideo`, `image2pipe`):
   | Codec | Cara ke ffmpeg |
@@ -77,10 +87,12 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
   | lain | tolak saat offer dengan pesan jelas |
 - Writer IVF adalah ~40 baris Go di `internal/api/stream.go` (tanpa dependency baru) dan wajib punya unit test kecil (header valid, ukuran frame, timestamp naik).
 - Sampling mengikuti `stream_fps`; wajah per frame dibatasi `stream_max_faces`.
-- **Sesi unik**: satu peer per identitas (sesi/key); offer kedua → `409 "stream session already active"`; sesi lama ditutup saat koneksi putus/idle.
+- **Sesi unik**: satu peer per identitas (sesi/key); koneksi WS kedua saat sesi aktif → pesan WS `{"type":"error","message":"stream session already active"}` lalu ditutup (`close 1008`); sesi lama ditutup saat koneksi putus/idle.
 - Hasil per sampel ke data channel: `{"w":..,"h":..,"faces":[{"box":{x,y,w,h},"match":"..","distance":0.31,"status":"MATCH"}]}`.
 - Idle 30 detik → tutup peer; `identify_logs` **1 baris per sesi** dengan `status` wajah pertama + `source='stream'`.
 - Kandidat review dari frame stream memakai `captureReviews` yang sudah ada → otomatis menghormati `review_min_gap_seconds` per person (dan throttle global UNKNOWN). Tidak ada jalur review baru.
+- **Catatan implementasi penting**: `normalizedJPEGs()` yang sekarang menerima **satu** JPEG untuk semua wajah. Frame stream perlu di-encode **satu JPEG per frame** (`image/jpeg` quality 100, sama seperti `face.DecodeBytes`) lalu dipakai semua wajah pada frame itu — jangan mengubah signature `captureReviews`, cukup siapkan `[][]byte` dari frame RGB.
+- **Resolusi**: `stream_resolution` hanya constraint `getUserMedia` di klien; server **tidak** men-scale. Payload `{"w","h"}` memakai dimensi frame nyata dari ffmpeg, dan overlay klien diskalakan dari nilai itu.
 - ffmpeg wajib ada: `Dockerfile` menambah paket `ffmpeg`; host dev `brew install ffmpeg`. Bila biner tidak ada → error jelas di endpoint + pesan di UI.
 
 ### 3.3 Playground: tab Identify | Stream
@@ -109,7 +121,7 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 
 ### 3.5 Test
 - `TestTrainingReviewDecline` — sudah tercakup `TestReviewThrottleAndDecisions`; tambahkan bila belum ada.
-- `TestStreamConfig` (validasi + endpoint), `TestStreamOfferAuth` (sesi vs API key), `TestFFmpegMissing` (pesan error).
+- `TestStreamConfig` (validasi + endpoint), `TestStreamSignalingAuth` (sesi vs API key), `TestFFmpegMissing` (pesan error).
 - `TestPersonDistances` — abaikan pasangan `distance = 0`, person dengan 1 vektor → `pairs: []`.
 - `TestIVFWriter` — header IVF valid (signature `DKIF`, codec `VP80`, width/height benar), ukuran frame & timestamp naik per frame.
 - `TestStreamMaxFacesLimit` — settings menolak `stream_max_faces` > 20 dan `stream_fps` di luar 1–30.
@@ -123,17 +135,17 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 
 ## 4. Fase
 
-- [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting`
-- [ ] F2 — `internal/api/stream.go`: `POST /ws/stream/offer` (pion), decode SampleBuilder+ffmpeg (VP8/H264), sesi unik per identitas, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via throttle 60 detik; Dockerfile + `ffmpeg`
+- [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting` + pesan error per kode (`?error=stream|threshold|limit|password`)
+- [ ] F2 — `internal/api/stream.go`: WebSocket `GET /ws/stream` (pion signaling offer/answer/ICE), decode SampleBuilder+ffmpeg (VP8→IVF, H264 annex-B), sesi unik per identitas, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel `results`, JPEG per frame untuk review, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via throttle 60 detik, **perbaikan `api_key_id` di `requireAPIKey`**; Dockerfile + `ffmpeg`
 - [ ] F3 — Playground tab Identify/Stream (`web/src/stream.js` + init di `main.js` dan `htmx:afterSwap`), overlay canvas 2D, start/stop, pesan "camera unavailable"
 - [ ] F4 — Menu Evaluate: sidebar + route + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
-- [ ] F5 — Test Go (`TestIVFWriter`, `TestStreamConfig`, `TestStreamOfferAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
+- [ ] F5 — Test Go (`TestIVFWriter`, `TestStreamConfig`, `TestStreamSignalingAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
 - [ ] F6 — `AGENTS.md`: larangan mengganti PLAN saat masih ada fase belum selesai + cara verifikasi
 - [ ] F7 — Verifikasi penuh (`make test`, `./test.sh` 9/9, `make e2e`, `make build`), screenshot 1280px, revisi snapshot `WALKTHROUGHS.md`, commit
 
 ```mermaid
 flowchart TD
-    F1["F1 — Settings stream + /stream/config"] --> F2["F2 — Backend WebRTC + ffmpeg"]
+    F1["F1 — Settings stream + /stream/config"] --> F2["F2 — WS signaling + ffmpeg + audit key"]
     F2 --> F3["F3 — Playground tab Identify/Stream"]
     F1 --> F4["F4 — Menu Evaluate + /person/{id}/distances"]
     F3 --> F5["F5 — Test Go + E2E UI"]
@@ -146,12 +158,12 @@ flowchart TD
 ```
 
 ## 5. Risiko
-1. **WebRTC tidak diuji E2E** (keputusan #11): regresi pipeline kamera bisa lolos CI; mitigasi = checklist manual di jawaban + test unit endpoint auth/offer.
+1. **WebRTC tidak diuji E2E** (keputusan #11): regresi pipeline kamera bisa lolos CI; mitigasi = checklist manual di jawaban + test unit WS signaling (auth, pesan error, sesi ganda).
 2. **Beban CPU stream**: `stream_fps` × `stream_max_faces` = descriptor/detik (default 5×3 = 15), ditambah proses ffmpeg per sesi. Batas atas keduanya lewat settings (fps ≤ 30, wajah ≤ 20) → maksimum teoretis 600 descriptor/detik kalau keduanya dipasang mentok; dokumentasikan di halaman Setting.
 3a. **Codec**: hanya VP8/H264. VP8 butuh writer IVF sendiri (ffmpeg tanpa demuxer raw VP8) — risiko bug di header/timestamp IVF membuat frame rusak atau ffmpeg berhenti; mitigasi = unit test writer + log stderr ffmpeg. Codec lain ditolak saat offer, jangan diam-diam gagal.
 3. **ffmpeg adalah dependency biner baru**: menambah ukuran image, wajib ada di host dev. Bila hilang → fitur Stream gagal (pesan jelas), bukan crash.
 4. **Data pribadi di stream**: frame video diproses di memori; pastikan tidak ada penyimpanan frame kecuali kandidat review (yang memang butuh keputusan user).
-5. **`api_key_id` masih tidak pernah diisi** (bug lama): `identify_logs` dari stream juga akan NULL. Jangan mengklaim audit per-key berfungsi sebelum diperbaiki.
+5. **`api_key_id` diperbaiki di F2** — tapi baris `identify_logs` **lama** tetap NULL (tidak di-backfill). Kalau audit historis per-key dibutuhkan, itu pekerjaan terpisah (UPDATE massal tidak disarankan: data lama tidak menyimpan informasinya).
 6. **Evaluate**: person dengan 1 vektor → chart kosong (tampilkan pesan jelas); threshold diambil saat request, ubah Setting = perlu refresh manual.
 7. **Rencana bisa hilang lagi** bila aturan §3.6 tidak ditegakkan; ini risiko proses, bukan teknis.
 
@@ -162,7 +174,10 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (�
 1. **Batas wajah per frame** cukup dari **settings** (`stream_max_faces`, maks **20**); tidak ada cap keras terpisah di kode. Validasi settings yang menolak nilai > 20 (`?error=stream`).
 2. **Log per sesi stream**: `status` = status **wajah pertama**, `source='stream'`; kolom `status` tetap hanya MATCH/UNKNOWN. Review dari stream mengikuti throttle `review_min_gap_seconds`: `last_insert_review_at` > 1 menit → boleh masuk antrean lagi.
 3. **Menu Evaluate tampil biasa** di sidebar (baca-saja, tanpa switch settings).
-4. **Path signaling**: `POST /ws/stream/offer` (grup `/ws/`, sama seperti `/ws/dashboard`), config di `GET /api/v1/stream/config`. Pengecualian prefix dicatat di `AGENTS.md`.
+4. **Path signaling**: **WebSocket** `GET /ws/stream` (sama seperti `/ws/dashboard`), config di `GET /api/v1/stream/config`. Pengecualian prefix dicatat di `AGENTS.md`. Bukan HTTP POST — signaling butuh offer/answer/trickle-ICE dua arah.
 5. **Decode**: `pion.SampleBuilder` menyusun frame dari RTP, lalu pipe ke ffmpeg → `rawvideo rgb24`. VP8 dibungkus **IVF** dulu (ffmpeg tidak punya demuxer raw VP8), H264 dikirim annex-B. Tanpa port UDP baru.
 6. **Sesi stream**: maksimum **1** per identitas (sesi dashboard atau API key); offer kedua → 409.
 7. **Auth `GET /api/v1/person/{id}/distances`**: sesi dashboard saja.
+8. **`api_key_id` diperbaiki di F2**: `requireAPIKey` menyimpan `k.ID` ke context (`apiKeyIDKey`) sehingga `identify_logs.api_key_id` terisi — berlaku juga untuk baris lama-kedepan dari semua endpoint API.
+9. **Pesan error Setting per kode**: `pageSetting` memakai switch `?error=stream|threshold|limit|password` (sekarang semua `?error=` menampilkan pesan password).
+10. **`stream_resolution` = constraint `getUserMedia` saja**; server memakai dimensi frame nyata, tanpa resize.

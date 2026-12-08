@@ -149,13 +149,13 @@ th{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#7d9ab3;b
 tr:hover td{background:#fafdff}
 td.mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 .small{font-size:11px;color:var(--muted);max-width:640px;overflow-wrap:anywhere}
-input[type=text],input[type=password],input[type=file],input[type=search],input:not([type]){
+input[type=text],input[type=password],input[type=file],input[type=search],input[type=number],select,textarea,input:not([type]){
   height:40px;border-radius:10px;border:1px solid #d5e6f4;background:#fff;color:var(--text);padding:0 12px;min-width:180px;font:500 13px Poppins,system-ui,sans-serif;
   transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease
 }
-input[type=text]:not(:focus-visible):hover,input[type=password]:not(:focus-visible):hover,input[type=search]:not(:focus-visible):hover,input:not([type]):not(:focus-visible):hover{border-color:#c3dcf1}
+input[type=text]:not(:focus-visible):hover,input[type=password]:not(:focus-visible):hover,input[type=search]:not(:focus-visible):hover,input[type=number]:not(:focus-visible):hover,select:not(:focus-visible):hover,textarea:not(:focus-visible):hover,input:not([type]):not(:focus-visible):hover{border-color:#c3dcf1}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(47,107,255,.25)}
-input[type=text]:focus-visible,input[type=password]:focus-visible,input[type=search]:focus-visible,input:not([type]):focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,107,255,.18)}
+input[type=text]:focus-visible,input[type=password]:focus-visible,input[type=search]:focus-visible,input[type=number]:focus-visible,select:focus-visible,textarea:focus-visible,input:not([type]):focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,107,255,.18)}
 button{height:38px;border-radius:10px;border:1px solid #d5e6f4;background:#fff;color:#264763;padding:0 14px;cursor:pointer;font-weight:600;font-family:inherit;
   transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease
 }
@@ -398,3 +398,44 @@ html.dark .dt-page.active{background:var(--accent);border-color:var(--accent);co
 html.dark .avatar{border-color:#22384a}
 html.dark .breadcrumbs a:hover{color:var(--accent)}
 html.dark .list td,html.dark .table td{border-color:#16283a}
+
+/* ---------- Playground: tab Identify/Stream ---------- */
+.tabs { display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid rgba(127,127,127,.22); }
+.tab {
+  appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent;
+  color: inherit; cursor: pointer; font: inherit; font-weight: 600; padding: 10px 14px;
+  min-height: 40px; transition: color .16s ease, border-color .16s ease;
+}
+.tab:hover { border-bottom-color: rgba(127,127,127,.45); }
+.tab.is-active { border-bottom-color: var(--accent, #2f6bff); color: var(--accent, #2f6bff); }
+.tab:focus-visible { outline: 2px solid var(--accent, #2f6bff); outline-offset: 2px; }
+
+.stream-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
+.stream-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.stream-stage video { max-width: 100%; height: auto; border-radius: 14px; display: block; }
+.stream-stage canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .tab { transition: none; }
+}
+
+/* ---------- Evaluate: kartu person + line chart ---------- */
+.evaluate-list { display: grid; gap: 18px; margin-top: 18px; }
+.evaluate-grid { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 18px; align-items: start; }
+.evaluate-photo img { width: 100%; border-radius: 14px; display: block; }
+.evaluate-chart { position: relative; min-height: 220px; }
+@media (max-width: 640px) {
+  .evaluate-grid { grid-template-columns: 1fr; }
+}
+
+/* select: sama dengan input lain + panah bawaan tetap terlihat */
+select { cursor: pointer; appearance: auto; padding-right: 8px; color: var(--text); }
+select option { color: var(--text); background: #fff; }
+html.dark select option { background: #0d1a26; color: var(--text); }
+select:disabled { opacity: .6; cursor: not-allowed; }
+textarea { min-height: 88px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
+html.dark select, html.dark textarea { background: #0d1a26; border-color: #22384a; color: var(--text); }
+
+/* Evaluate: field tambah person */
+[data-evaluate-add] { align-items: end; }
+[data-evaluate-add] label { display: flex; flex-direction: column; gap: 6px; }
+[data-evaluate-add] select { min-width: 240px; max-width: 420px; height: 40px; }

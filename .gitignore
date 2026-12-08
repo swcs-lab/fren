@@ -37,3 +37,4 @@ coverage/
 
 # editor / os
 .DS_Store
+test-results/

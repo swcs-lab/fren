@@ -1093,7 +1093,10 @@ func TestStreamConfig(t *testing.T) {
 	srv, _, key, _ := testServer(t)
 
 	get := func(hdr string) *http.Response {
-		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/stream/config", nil)
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/stream/config", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if hdr != "" {
 			req.Header.Set("X-API-Key", hdr)
 		}
@@ -1119,10 +1122,11 @@ func TestStreamConfig(t *testing.T) {
 	}
 
 	// Tanpa auth → 401.
-	if resp := get(""); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("tanpa auth status = %d, want 401", resp.StatusCode)
+	unauth := get("")
+	if unauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("tanpa auth status = %d, want 401", unauth.StatusCode)
 	}
-	_ = resp.Body.Close()
+	_ = unauth.Body.Close()
 }
 
 func TestStreamSettingsValidation(t *testing.T) {
@@ -1145,8 +1149,11 @@ func TestStreamSettingsValidation(t *testing.T) {
 		"log_retention_days": {"30"}, "stream_resolution": {"640x480"},
 		"stream_fps": {"5"}, "stream_max_faces": {"3"},
 	}
-	save := func(v url.Values) *http.Response {
-		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/setting", strings.NewReader(v.Encode()))
+	save := func(v url.Values) string {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/setting", strings.NewReader(v.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", srv.URL)
 		resp, err := client.Do(req)
@@ -1154,7 +1161,7 @@ func TestStreamSettingsValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		return resp
+		return resp.Header.Get("Location")
 	}
 
 	for _, bad := range []url.Values{
@@ -1171,16 +1178,169 @@ func TestStreamSettingsValidation(t *testing.T) {
 		for k, v := range bad {
 			form[k] = v
 		}
-		if loc := save(form).Header.Get("Location"); !strings.Contains(loc, "error=stream") {
+		if loc := save(form); !strings.Contains(loc, "error=stream") {
 			t.Fatalf("%v: redirect = %q, want error=stream", bad, loc)
 		}
 	}
 
 	// Nilai valid tersimpan.
-	if loc := save(base).Header.Get("Location"); !strings.Contains(loc, "saved=1") {
+	if loc := save(base); !strings.Contains(loc, "saved=1") {
 		t.Fatalf("valid settings redirect = %q, want saved=1", loc)
 	}
 	if got := app.streamSettings(); got.MaxFaces != 3 || got.FPS != 5 || got.Width != 640 {
 		t.Fatalf("settings stream = %+v, want 640x480/5/3", got)
+	}
+}
+
+func TestStreamSignalingAuth(t *testing.T) {
+	srv, _, key, _ := testServer(t)
+
+	// Tanpa sesi & tanpa API key → ditolak sebelum upgrade.
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/ws/stream", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("tanpa auth = %d, want 401", resp.StatusCode)
+	}
+
+	// Dengan API key tapi tanpa header Upgrade → gorilla menolak (400),
+	// jadi ini membuktikan auth lolos dan handler sampai ke upgrader.
+	req, err = http.NewRequest(http.MethodGet, srv.URL+"/ws/stream", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-API-Key", key)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		t.Fatalf("dengan API key = %d, want lolos auth", resp.StatusCode)
+	}
+}
+
+func TestStreamFFmpegMissing(t *testing.T) {
+	// Dial ke WS dengan API key, kirim offer kosong; server harus membalas
+	// pesan error (bukan menutup tanpa penjelasan) saat ffmpeg tidak ada.
+	t.Setenv("PATH", t.TempDir())
+	srv, _, key, _ := testServer(t)
+
+	hdr := http.Header{}
+	hdr.Set("X-API-Key", key)
+	conn, resp, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/stream", hdr)
+	if err != nil {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(msg), "ffmpeg not installed") {
+		t.Fatalf("pesan = %s, want ffmpeg not installed", msg)
+	}
+}
+
+func TestPersonDistances(t *testing.T) {
+	srv, st, key, _ := testServer(t)
+
+	// Enroll satu person lewat API (memakai fixture dataset).
+	data, err := os.ReadFile(filepath.Join(root, "dataset", "raffi-ahmad-1.png")) //nolint:gosec // fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("name", "dist-person")
+	fw, _ := mw.CreateFormFile("image", "raffi.png")
+	_, _ = fw.Write(data)
+	_ = mw.Close()
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/persons", &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-API-Key", key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("enroll = %d", resp.StatusCode)
+	}
+
+	persons, _, err := st.ListPersons(1, 10, "dist-person")
+	if err != nil || len(persons) != 1 {
+		t.Fatalf("list persons: %v %d", err, len(persons))
+	}
+	pid := persons[0].ID
+
+	// Idempotent: satu vektor → pairs kosong.
+	req, err = http.NewRequest(http.MethodGet, srv.URL+"/api/v1/person/"+pid+"/distances", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err = noRedirect.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	// Tanpa sesi → 401/302 (dashboard-only, bukan API key).
+	if resp.StatusCode == http.StatusOK {
+		t.Fatalf("tanpa sesi = %d, want bukan 200", resp.StatusCode)
+	}
+
+	// Dengan sesi dashboard → 200 dan pairs (array).
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"12345678"}}
+	login, err := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	login.Header.Set("Origin", srv.URL)
+	if lr, err := client.Do(login); err == nil {
+		_ = lr.Body.Close()
+	} else {
+		t.Fatal(err)
+	}
+
+	resp, err = client.Get(srv.URL + "/api/v1/person/" + pid + "/distances")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dengan sesi = %d: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `"pairs":[]`) {
+		t.Fatalf("satu vektor harus pairs kosong: %s", body)
+	}
+
+	// Halaman Evaluate ikut terender.
+	resp, err = client.Get(srv.URL + "/evaluate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), "Add person") {
+		t.Fatalf("evaluate page = %d", resp.StatusCode)
 	}
 }

@@ -1,0 +1,21 @@
+{{define "content"}}
+{{template "pageheader" .}}
+<section class="card">
+  {{if len .Persons}}
+  <div class="row" data-evaluate-add>
+    <label class="grow">
+      <span class="muted">Tambah person</span>
+      <select data-evaluate-select>
+        {{range .Persons}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <button class="primary" type="button" data-evaluate-add-btn>Add person</button>
+  </div>
+  {{else}}
+  <p class="muted">Belum ada person. Tambahkan dulu di <a class="link" href="/dataset/new" hx-get="/dataset/new" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Dataset</a>.</p>
+  {{end}}
+  <p class="muted">Membandingkan vektor milik orang yang sama (intra-person). Pasangan dengan jarak 0 diabaikan.
+    Garis putus-putus merah = match threshold {{.Threshold}}. Data hanya ada di halaman ini (hilang saat pindah halaman).</p>
+</section>
+<div class="evaluate-list" data-evaluate-list></div>
+{{end}}

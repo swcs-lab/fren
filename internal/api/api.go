@@ -53,7 +53,8 @@ type Server struct {
 	metrics  *metrics
 	limiter  *rateLimiter
 
-	hub *wsHub
+	hub     *wsHub
+	streams *streamSessions
 }
 
 func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
@@ -65,6 +66,7 @@ func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
 		metrics:  newMetrics(),
 		limiter:  newRateLimiter(),
 		hub:      newWSHub(),
+		streams:  newStreamSessions(),
 	}
 	return s
 }
@@ -297,6 +299,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /training/photo/{id}", s.requireSession(http.HandlerFunc(s.serveReviewPhoto)))
 	mux.Handle("POST /training/review/{id}", s.requireSession(http.HandlerFunc(s.decideReview)))
 	mux.Handle("GET /playground/photo/{name}", s.requireSession(http.HandlerFunc(s.serveTmpPhoto)))
+	mux.Handle("GET /evaluate", s.requireSession(http.HandlerFunc(s.pageEvaluate)))
+	mux.Handle("GET /api/v1/person/{id}/distances", s.requireSession(http.HandlerFunc(s.personDistances)))
 	mux.Handle("GET /playground", s.requireSession(http.HandlerFunc(s.pagePlayground)))
 	mux.Handle("POST /playground", s.requireSession(http.HandlerFunc(s.playgroundSubmit)))
 	mux.Handle("GET /api-keys", s.requireSession(http.HandlerFunc(s.pageAPIKeys)))
@@ -311,6 +315,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /setting/password", s.requireSession(http.HandlerFunc(s.savePassword)))
 	mux.Handle("GET /media/{id}", s.requireSession(http.HandlerFunc(s.serveMedia)))
 	mux.Handle("GET /ws/dashboard", s.requireSession(http.HandlerFunc(s.wsDashboard)))
+	mux.Handle("GET /ws/stream", s.requireSessionOrAPIKey(http.HandlerFunc(s.wsStream)))
 
 	sub, _ := fs.Sub(web.Dist, "dist")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(sub))))

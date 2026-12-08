@@ -35,6 +35,15 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
   - `DESIGN.md`, `README.md`, dan `WALKTHROUGHS.md` **bukan** tempat menyimpan permintaan baru: permintaan masuk ke `PLAN.md`.
 - `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
+- **DILARANG mengganti topik `PLAN.md` selama masih ada fase `- [ ]` dari topik lama.** Kalau topik harus berganti:
+  selesaikan fasenya, atau **arsipkan dulu** (`.agents/scripts/archive_plan.sh` menolak bila ada `- [ ]`), atau tulis
+  daftar fase yang belum selesai di commit message + buka PLAN baru yang menyebutnya secara eksplisit.
+  - Cara memeriksa sebelum menimpa: `git log -p -- PLAN.md | head -40` (lihat apakah versi sebelumnya punya `- [ ]`)
+    dan `git show HEAD:PLAN.md | grep -c '^- \[ \]'`.
+  - Alasan: pernah terjadi rencana WebRTC/Evaluate (commit `ad1c864`) hilang karena PLAN ditimpa topik lain lalu
+    di-reset; butir `- [ ]` tidak pernah tercatat di `WALKTHROUGHS.md` (yang isinya keadaan repo, bukan backlog).
+- **Pengecualian prefix API**: `GET /ws/stream` (signaling WebRTC) dan `GET /ws/dashboard` berada di grup `/ws/`,
+  bukan `/api/v1`, karena berupa WebSocket. Endpoint JSON lain tetap wajib `/api/v1/*`.
 - Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka). Menolak kalau PLAN masih berisi rencana aktif.
 - Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering):
   1. **Revisi `WALKTHROUGHS.md`** — perbarui **hanya** bagian 1–7 yang terdampak pekerjaan ini (tanpa menambah entri, tanpa menyalin PLAN mentah, tanpa tanggal).

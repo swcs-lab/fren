@@ -1,10 +1,33 @@
 {{define "content"}}
 {{template "pageheader" .}}
 <section class="card">
-  <form method="post" action="/playground" enctype="multipart/form-data" class="row">
-    {{template "photo-input" (dict "Name" "image" "ID" "playground-photo" "Multiple" false "Label" "Foto yang akan diuji")}}
-    <button class="primary">Uji foto</button>
-  </form>
+  <div class="tabs" role="tablist" aria-label="Mode Playground">
+    <button class="tab is-active" type="button" role="tab" id="tab-identify" aria-selected="true" aria-controls="panel-identify" data-tab="identify">Identify</button>
+    <button class="tab" type="button" role="tab" id="tab-stream" aria-selected="false" aria-controls="panel-stream" data-tab="stream">Stream</button>
+  </div>
+
+  <div id="panel-identify" role="tabpanel" aria-labelledby="tab-identify">
+    <form method="post" action="/playground" enctype="multipart/form-data" class="row">
+      {{template "photo-input" (dict "Name" "image" "ID" "playground-photo" "Multiple" false "Label" "Foto yang akan diuji")}}
+      <button class="primary">Uji foto</button>
+    </form>
+  </div>
+
+  <div id="panel-stream" role="tabpanel" aria-labelledby="tab-stream" hidden
+       data-stream
+       data-width="{{.StreamConfig.Width}}" data-height="{{.StreamConfig.Height}}"
+       data-fps="{{.StreamConfig.FPS}}" data-max-faces="{{.StreamConfig.MaxFaces}}">
+    <p class="muted">Stream memakai kamera perangkat dan diproses realtime di server. Tanpa ringkasan sesi; hanya kotak dan nama.</p>
+    <div class="stream-actions">
+      <button class="primary" type="button" data-stream-start>Start camera</button>
+      <button class="btn-ghost" type="button" data-stream-stop disabled>Stop</button>
+      <span class="muted" data-stream-status role="status" aria-live="polite"></span>
+    </div>
+    <div class="stream-stage">
+      <video data-stream-video playsinline muted autoplay hidden></video>
+      <canvas data-stream-canvas aria-label="Hasil deteksi stream"></canvas>
+    </div>
+  </div>
 </section>
 {{if .Result}}
 <section class="card review-card">

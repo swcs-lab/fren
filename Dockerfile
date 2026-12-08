@@ -33,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 	libblas-dev \
 	liblapack-dev \
 	libjpeg62-turbo \
+	ffmpeg \
 	ca-certificates \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& useradd --system --uid 65532 --create-home --shell /usr/sbin/nologin app
@@ -42,7 +43,6 @@ WORKDIR /app
 COPY --from=build --chown=app:app /out/sawangfr /app/sawangfr
 # siapkan folder storage agar named volume mewarisi ownership nonroot
 COPY --from=build --chown=app:app /out/storage /app/storage
-
 
 VOLUME ["/app/storage"]
 EXPOSE 5000

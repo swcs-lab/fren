@@ -219,6 +219,44 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
       expect(updated.vectors).toBe(target.vectors + 1);
     }
 
+    // playground tab Stream: tanpa kamera -> tombol start disabled + pesan jelas
+    await page.goto("/playground");
+    await page.click('button[role="tab"]:has-text("Stream")');
+    await expect(page.locator("#panel-stream")).toBeVisible();
+    await expect(page.locator("#panel-identify")).toBeHidden();
+    const startBtn = page.locator("[data-stream-start]");
+    await expect(startBtn).toBeVisible();
+    // Tanpa izin kamera (context Playwright tanpa fake device) tombol disabled
+    // atau pesan "camera unavailable" muncul setelah diklik.
+    if (await startBtn.isEnabled()) {
+      await startBtn.click();
+      await expect(page.locator("[data-stream-status]")).toContainText("camera unavailable", { timeout: 5000 });
+    } else {
+      await expect(page.locator("[data-stream-status]")).toContainText("camera unavailable");
+    }
+
+    // endpoint signaling menolak tanpa sesi/key
+    const noAuth = await request.get(`${baseURL}/ws/stream`);
+    expect(noAuth.status()).toBe(401);
+
+    // endpoint distances butuh sesi dashboard (bukan API key).
+    // maxRedirects 0 agar 302/303 ke /login tidak diikuti (yang akan jadi 200).
+    const keyOnly = await request.get(`${baseURL}/api/v1/person/${"00000000-0000-0000-0000-000000000000"}/distances`, {
+      headers: { "X-API-Key": apiKey },
+      maxRedirects: 0,
+    });
+    expect([302, 303, 401, 403]).toContain(keyOnly.status());
+
+    // menu Evaluate terender
+    await page.goto("/evaluate");
+    await expect(page.locator("h1")).toHaveText("Evaluate");
+    await expect(page.locator("[data-evaluate-add-btn]")).toBeVisible();
+    await page.waitForFunction(() => document.querySelectorAll("[data-evaluate-select] option").length > 0);
+    await page.click("[data-evaluate-add-btn]");
+    await expect(page.locator(".evaluate-card")).toHaveCount(1);
+    await page.click(".evaluate-card [data-remove]");
+    await expect(page.locator(".evaluate-card")).toHaveCount(0);
+
     // setting: threshold
     await page.goto("/setting");
     await page.fill('input[name="threshold"]', "0.5");
@@ -235,6 +273,21 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await page.fill('input[name="confirm"]', "123");
     await page.click('section.card:has-text("Change password") button:has-text("Change")');
     await expect(page.locator("#toast-stack .toast-error")).toBeVisible();
+
+    // setting: batas stream dijaga dua lapis.
+    await page.goto("/setting");
+    // (1) klien: atribut max menolak 21 sebelum submit (HTML5 constraint validation).
+    const streamMax = page.locator('input[name="stream_max_faces"]');
+    await expect(streamMax).toHaveAttribute("max", "20");
+    await expect(page.locator('input[name="stream_fps"]')).toHaveAttribute("max", "30");
+    // (2) server: bila validasi klien dilewati, request ditolak (?error=stream).
+    await page.evaluate(() => {
+      const input = document.querySelector('input[name="stream_max_faces"]') as HTMLInputElement;
+      input.removeAttribute("max");
+      input.value = "21";
+    });
+    await page.click('section.card:has-text("General") button:has-text("Save")');
+    await expect(page.locator("#toast-stack .toast-error")).toContainText("stream");
 
     // origins
     await page.goto("/origins");

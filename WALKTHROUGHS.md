@@ -13,7 +13,7 @@ Direvisi setiap pekerjaan selesai: perbarui **hanya** bagian yang terdampak. Riw
 | Nama produk | Sawang Face Recognition (`api.AppName`), dipakai di title, login, 404, 500, banner |
 | Binary | `sawangfr` — mode app (`serve`, default), mode test CLI (`vector`, `learn`, `test`), `healthcheck` |
 | Pesan brand sidebar | `sawangfr` (mark + teks), link ke `/dashboard` |
-| Halaman | `/dashboard`, `/dataset`, `/training`, `/playground`, `/api-keys`, `/origins`, `/setting` (+ `/login`) |
+| Halaman | `/dashboard`, `/dataset`, `/training`, `/playground` (+ tab **Identify/Stream**), `/evaluate`, `/api-keys`, `/origins`, `/setting` (+ `/login`) |
 | Versi di UI | Halaman Setting masih menampilkan versi hardcoded `dev` (`data["Version"]`), sementara banner memakai `buildVersion()` — belum disatukan |
 | Bahasa UI | Campur dan belum konsisten: mayoritas halaman berbahasa Indonesia ("Simpan", "Batal", "Hapus", "Uji foto", "Hasil", "Kandidat UNKNOWN", "Menunggu training", "Latih dari hasil identifikasi"), sisa Inggris di dashboard ("Recognition analytics", "Recent activity", "Match rate", "Total stored vectors"), Setting ("General", tombol "Save"), dan pesan error API/login |
 | Tema | Light + dark, transisi GSAP, `prefers-reduced-motion` dihormati |
@@ -309,6 +309,9 @@ Error API selalu `{"error":"...","request_id":"..."}`.
 | GET | `/api/v1/health` (alias `/healthz`) | — | — | 200 `{"status":"ok"}` | — |
 | GET | `/api/v1/auth/password-status` | — | — | 200 `{"default_password":bool}` | — |
 | GET | `/metrics` | API key | — | 200 text Prometheus | 401 |
+| GET | `/api/v1/stream/config` | sesi **atau** API key | — | 200 `{width,height,fps,max_faces}` | 401 |
+| GET | `/ws/stream` | sesi **atau** API key (WebSocket) | pesan `offer`/`ice` | `answer`/`ready`/`error`; hasil via data channel `results` | 401, 409 (sesi ganda) |
+| GET | `/api/v1/person/{id}/distances` | **sesi dashboard saja** | — | 200 `{person_id,threshold,pairs[{a,b,distance}]}` | 302, 404 |
 | POST | `/api/v1/persons` | API key | multipart: `name` (1–64), `image` 1..n (1 wajah/foto) | 201 `dto.Person` | 400, 409 (nama duplikat), 422 (bukan gambar/terlalu besar/bukan tepat 1 wajah) |
 | GET | `/api/v1/persons` | API key | query `page`, `per_page` (≤100), `q` | 200 `dto.PersonPage{data,page,per_page,total}` | 401, 500 |
 | DELETE | `/api/v1/person/{id}` | API key | — | 204 (foto ikut dihapus) | 401, 404 |
@@ -416,7 +419,7 @@ flowchart LR
 | Server | `render()`: bila `HX-Request: true` → parse fragmen (`datatable`, `page-header`, `photo-input`, `toast`, view) dan render `content`; selain itu render `layout` penuh |
 | Active state | Template membandingkan `.Menu` (`dashboard`, `dataset`, `training`, `playground`, `api-keys`, `origins`, `setting`) |
 | Breadcrumb | `base()` menambahkan `Dashboard` untuk semua menu kecuali dashboard; halaman detail menambah crumb kedua |
-| Sidebar | Brand `sawangfr` → Dashboard · Dataset · Training · Playground · API Keys · Origins · Settings · Logout; label grup (`MAIN/ACCESS/SYSTEM`) dihapus, jarak grup via `nav-group-start` |
+| Sidebar | Brand `sawangfr` → Dashboard · Dataset · Training · Playground · **Evaluate** · API Keys · Origins · Settings · Logout; label grup (`MAIN/ACCESS/SYSTEM`) dihapus, jarak grup via `nav-group-start` |
 | Topbar | Hanya tombol tema (light/dark); chip model v0 sudah dihapus |
 | Toast | Dikirim out-of-band (`hx-swap-oob`) karena berada di luar `#page`; sukses auto-dismiss, error bertahan |
 | Refresh tabel | Tombol refresh → `fetch(url + '?format=json')` → `renderDatatable()`; gagal → fallback `htmx.ajax` fragmen. `dtJSON.page` selalu `0` (field tak diisi) — klien mengabaikannya |
@@ -504,6 +507,47 @@ flowchart TD
 | Audit | Satu baris `identify_logs` **per wajah** (`source='api'`, `request_id` sama). `api_key_id` **selalu NULL**: `apiKeyIDKey` tidak pernah diisi middleware (bug) |
 | Dashboard/Playground | Tidak memakai batas 20; memakai `DetectAll` yang sama. `/playground` **tidak** di-rate-limit dan tidak mengecek 40 MP |
 
+### 6.5a Playground Stream (WebRTC + ffmpeg)
+
+```mermaid
+flowchart TD
+    A["Playground tab Stream"] --> B["getUserMedia (constraint dari settings)"]
+    B --> C["WS /ws/stream: offer"]
+    C --> D["pion: answer + ICE (trickle)"]
+    D --> E["RTP → SampleBuilder (VP8/H264)"]
+    E --> F["VP8 → IVF writer · H264 → annex-B"]
+    F --> G["ffmpeg stdin → rawvideo rgb24 stdout"]
+    G --> H["frame RGB → JPEG → DetectAll"]
+    H --> I["matchFace + max_faces dari settings"]
+    I --> J["data channel results → canvas overlay"]
+    H --> K["captureReviews (throttle per person 60 dtk)"]
+    H --> L["identify_logs 1 baris/sesi (source=stream)"]
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Lingkungan | `GET /ws/stream` (WebSocket, grup `/ws/` seperti `/ws/dashboard`), bukan HTTP POST |
+| Auth | sesi dashboard (cookie) **atau** `X-API-Key` saat handshake; bukan query string |
+| Sesi | maksimum **1** per identitas (sesi/key); permintaan kedua → **409** `stream session already active` |
+| Codec | VP8 (dibungkus **IVF** sendiri karena ffmpeg tanpa demuxer raw VP8) dan H264 (annex-B); codec lain → pesan `error` |
+| Decode | `pion.SampleBuilder` → pipe ke `ffmpeg -i - -vf scale=W:H -f rawvideo -pix_fmt rgb24` |
+| Sampling | `stream_fps` (1–30, default 5); wajah per frame `stream_max_faces` (1–20, default 3) |
+| Data channel | `results` berisi `{"w","h","faces":[{box,match,distance,status}]}` |
+| Log | 1 baris `identify_logs` per sesi, `status` = wajah pertama, `source='stream'`, `request_id` per sesi |
+| Review | lewat `captureReviews` → throttle **per person** `review_min_gap_seconds` (60 dtk), bukan per sesi |
+| Idle | 30 detik tanpa pesan → koneksi ditutup |
+| Tanpa kamera / tanpa ffmpeg | pesan `camera unavailable` di UI, `error: ffmpeg not installed on server` di WS |
+| Overlay | `<canvas>` 2D di atas `<video>`: hijau MATCH, kuning UNKNOWN; tanpa ringkasan sesi |
+
+### 6.5b Menu Evaluate
+
+| Hal | Nilai saat ini |
+|---|---|
+| Route | `GET /evaluate` (sesi dashboard), state **hanya di memori** (hilang saat pindah halaman) |
+| Data | `GET /api/v1/person/{id}/distances` — `vec_l2` di SQL, pasangan unik `a.id < b.id`, **pasangan jarak 0 dibuang** |
+| UI | `Add person` → dropdown → kartu: foto person kiri, line chart kanan, garis putus-putus merah = `match_threshold`, ringkasan `min/max/mean` + jumlah pasangan, tombol `Remove` |
+| Kosong | Tanpa person → pesan "Belum ada person" + tautan ke Dataset; person 1 vektor → `pairs: []` |
+
 ### 6.6 Konfigurasi
 | Env (bootstrap) | Default | Fungsi |
 |---|---|---|
@@ -526,6 +570,9 @@ flowchart TD
 | `log_retention_days` | `30` | 1–365; dibaca **sekali saat boot** → ubah butuh restart |
 | `review_min_gap_seconds` | `60` | throttle antrean review |
 | `swagger_enabled` | nyala | `false` → 404 |
+| `stream_resolution` | `640x480` | hanya `320x240`/`640x480`/`1280x720`; constraint `getUserMedia`, server pakai dimensi nyata |
+| `stream_fps` | `5` | 1–30; sampling frame stream |
+| `stream_max_faces` | `3` | 1–20 (**batas atas hanya dari sini**) |
 | `page_size` | `20` | 10–100 (di luar itu → 20); **tidak ada form di Setting** dan tidak dirender (nilai dihitung tapi tidak dipakai template), hanya bisa lewat DB |
 | `allowed_origins` | kosong | menimpa `CORS_ORIGINS`, **tetapi allowlist CORS dibekukan saat `Routes()`** → origin baru/terhapus butuh restart |
 | `dashboard_password_hash` | kosong | kosong = password default `12345678` |
@@ -571,6 +618,7 @@ flowchart TD
 - Jumlah test saat ini: **48 fungsi** Go (api 29, store 12, auth 4, face 1, migrate 1, cli 2, scheduler 1) + 2 file Vitest.
 - Test yang wajib tetap ada: `TestAllPagesRenderFullLayout` (semua halaman + 404 memakai layout penuh — menangkap regresi template seperti toast tidak ikut di-parse), handler `httptest` (401 tanpa key, 409 nama duplikat, 422 wajah ≠ 1, MATCH/UNKNOWN, JWT kedaluwarsa), migrasi v3→v4 (`migrate_v4_test.go`), `nextRunAt`, `TestFormatBytesCompact`, banner TTY/non-TTY, Vitest pemetaan data chart.
 - Tidak boleh: `time.Sleep` untuk menunggu, test yang bergantung jaringan, backend di background (`&`/`nohup`/`setsid`).
+- **ffmpeg** wajib untuk fitur Stream: sudah ada di image Docker (`apt-get install ffmpeg`) dan di host dev (`brew install ffmpeg`). Tanpa ffmpeg, tab Stream menampilkan error jelas (bukan crash).
 - Distribusi: `.github/workflows/release.yml` — **satu runner ubuntu** menghasilkan binary linux (native) + windows (mingw + dlib), lalu satu release berisi semuanya; `release_notes.py` mengelompokkan per Conventional Commit + tanggal + artefak + checksums + kontributor; versi dari tag `vX.Y.Z` (semver ketat, prerelease ditolak).
 - Definition of done: `make build`, `make test`, `./test.sh` 9/9, `make e2e`, `make swagger`, setting di tabel `settings`, UI sesuai `DESIGN.md`, PLAN 100%, commit dengan working tree bersih.
 
@@ -580,7 +628,7 @@ flowchart TD
 |---|---|
 | `cmd/sawangfr/` | composition root: `main.go` (mode switch, banner, guard container), `scheduler.go` (retensi 04:00), mode test CLI (`vector`, `learn`, `test`) |
 | `banner.go`, `banner.txt` | paket `banner` + art ASCII (`go:embed`) |
-| `internal/api/` | `api.go` (router, middleware, API handler), `handlers.go` (dashboard + review + settings), `ws.go` (hub WebSocket), `dto/`, `static/`, `templates/` |
+| `internal/api/` | `api.go` (router, middleware, konfigurasi stream, API handler), `handlers.go` (dashboard + review + settings + evaluate), `ws.go` (hub WebSocket dashboard), `stream.go` (signaling WebRTC + pipeline ffmpeg), `ivf.go` (writer IVF untuk VP8), `dto/`, `static/`, `templates/` |
 | `internal/store/` | `store.go` (schema v4, migrasi, semua query), test migrasi v4 |
 | `internal/face/` | adapter `go-face` (cgo): `DetectAll`, `DetectSingle`, `DecodeBytes/File` |
 | `internal/auth/` | `auth.go` (SHA-256 API key, bcrypt password, JWT HS256 + `pv`) |
@@ -588,7 +636,7 @@ flowchart TD
 | `internal/media/` | helper path foto |
 | `internal/devtrigger/` | pemicu restart air |
 | `models/` | `embed.go` + file dlib `.dat` (`go:embed`) — dipakai `face.New` |
-| `web/src/` | `main.js` (entry: htmx + CSS), `legacy.js` (dialog, toast, datatable + refresh JSON, GSAP, WebSocket, switch API key), `ui.js`, `photo-input.js` (tab File/Kamera, 1280×720 JPEG 0.92), `chart.js`, `app.css`, `login.css`, `fonts/`; unit test Vitest: `chart.test.js`, `photo-input.test.js` |
+| `web/src/` | `main.js` (entry: htmx + CSS), `legacy.js` (dialog, toast, datatable + refresh JSON, GSAP, WebSocket, switch API key), `ui.js`, `photo-input.js` (tab File/Kamera, 1280×720 JPEG 0.92), `stream.js` (Playground Stream: WS + RTCPeerConnection + overlay canvas), `evaluate.js` (kartu Evaluate + Chart.js line), `chart.js`, `app.css`, `login.css`, `fonts/`; unit test Vitest: `chart.test.js`, `photo-input.test.js` |
 | `web/public/templates/` | `layouts/app.html`, `components/` (datatable, page-header, photo-input, toast, confirm-dialog), `views/app/*.html`, `views/auth/login.html`, `error/` |
 | `web/dist/` | hasil build (di-`go:embed` lewat `web/embed.go`); **jangan diedit manual** |
 | `dataset/` | 30 foto, 10 per orang (raffi-ahmad, maudy-ayunda, nagita-slavina) — sumber `learn.sh` |
@@ -625,6 +673,9 @@ flowchart TD
 | Skema v4 | `identify_log` → `identify_logs`, `VARCHAR(36)` + UUIDv7, `last_insert_review_at`, review `person_id` nullable, `CHECK (distance > 0)`, kolom audit `request`/`response`/`api_key_id`/`review_id`, index, migrasi rebuild + test |
 | Retensi | cronjob 04:00 (`TZ=Asia/Jakarta`): log > 30 hari, review > 14 hari; juga saat boot; `nextRunAt` + test |
 | Branding & distribusi | judul produk "Sawang Face Recognition" lewat `AppName`, htmx penuh via Vite (vendor + task `vendor` dihapus), banner dari `banner.txt`, log `req=108.4KB`, `IS_DOCKER` dihapus (guard ldflags), release workflow satu runner + `release_notes.py` |
+| Playground Stream | tab Identify/Stream, signaling WebSocket `/ws/stream` (pion offer/answer/ICE), decode `SampleBuilder` → ffmpeg (`VP8` via IVF writer, `H264` annex-B) → `rawvideo rgb24`, data channel `results`, sesi unik per identitas, log 1 baris/sesi `source='stream'`, review ikut throttle per person |
+| Settings stream & Evaluate | settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config`; menu **Evaluate** (`/evaluate`) + `GET /api/v1/person/{id}/distances` (intra-person, jarak 0 dibuang), kartu foto + line chart threshold |
+| Audit & Setting | `requireAPIKey` menyimpan ID key ke context sehingga `identify_logs.api_key_id` terisi; pesan `?error=` di Setting per kode (`password`/`threshold`/`limit`/`stream`); style `select`/`textarea`/`input[type=number]` |
 | Perbaikan 404 | `notFound()` memuat komponen layout lengkap, tidak lagi bergantung urutan slice `files[3:]`, `TestAllPagesRenderFullLayout` menjaga regresi |
 
 ### 7.2 Batasan & keputusan yang mengikat

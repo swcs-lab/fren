@@ -7,6 +7,8 @@ import "./legacy.js";
 import { chartConfig, donutConfig, sparkConfig } from "./chart.js";
 import { initSidebar, initTheme, initToasts, toast } from "./ui.js";
 import { initPhotoInputs } from "./photo-input.js";
+import { initStreamPanel } from "./stream.js";
+import { initEvaluate } from "./evaluate.js";
 
 let charts = [];
 
@@ -56,6 +58,8 @@ initTheme();
 initSidebar();
 initToasts();
 initPhotoInputs();
+initStreamPanel();
+initEvaluate();
 window.__toast = toast;
 initCharts();
 animatePage();
@@ -63,6 +67,8 @@ animatePage();
 document.body.addEventListener("htmx:afterSwap", () => {
   initCharts();
   initPhotoInputs();
+  initStreamPanel();
+  initEvaluate();
   animatePage();
 });
 window.addEventListener("themechange", initCharts);

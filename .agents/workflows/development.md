@@ -96,8 +96,6 @@ make swagger      # kalau endpoint /api/v1 berubah
 ```
 
 Hanya kalau semua fase selesai. Script menolak kalau masih ada `- [ ]`.
-Script **merevisi satu entri** `WALKTHROUGHS.md` memakai `PLAN.md` (§1 Konteks, §3 Perubahan,
-§4 Fase), lalu me-reset `PLAN.md`. Riwayat lengkap ada di `git log -p -- WALKTHROUGHS.md`.
 **`WALKTHROUGHS.md` tidak pernah diedit manual** — hanya script ini yang menulisnya.
 
 ## 4. Commit (wajib, setiap pekerjaan selesai)
@@ -162,5 +160,5 @@ Aturan:
 | Cek cepat sebelum commit | `make test` |
 | Verifikasi penuh | `make verify` |
 | Restart backend dev | `make trigger` |
-| Lihat riwayat | `git log --oneline -10`, `git log -p -- WALKTHROUGHS.md` |
+| Lihat riwayat | `git log --oneline -10`, `WALKTHROUGHS.md` |
 | Arsip rencana selesai | `.agents/scripts/archive_plan.sh` |

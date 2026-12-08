@@ -1,3 +1,143 @@
-# PLAN
+# PLAN — Playground Stream (WebRTC + ffmpeg), Settings stream, menu Evaluate
 
-Tidak ada rencana aktif. Keadaan repo ada di `WALKTHROUGHS.md` (snapshot point 1-7); riwayat per tanggal di `git log`.
+Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (snapshot point 1-7); baca dulu sebelum menyusun rencana baru.
+
+## 1. Konteks
+
+### 1.1 Kenapa rencana ini hilang (alasan, dengan bukti)
+
+Rencana "Stream WebRTC + ffmpeg + menu Evaluate" **pernah ditulis** dan **tersimpan di git**, tapi isinya tidak pernah dieksekusi dan tidak pernah masuk `WALKTHROUGHS.md`. Rantainya:
+
+| Commit | Isi | Akibat |
+|---|---|---|
+| `ad1c864` | `docs(plan): draf decline review, Playground Stream, menu Evaluate` — PLAN 129 baris berisi WebRTC/ffmpeg/Evaluate | rencana tersimpan **di git saja**, belum dikerjakan |
+| `d7a1f2e` → `f55f50a` | eksperimen "WALKTHROUGHS satu entri" lalu di-revert | PLAN masih utuh |
+| `bbf3610` | PLAN ditimpa dengan rencana lain (WALKTHROUGHS snapshot), lalu `archive_plan.sh` me-reset PLAN ke 3 baris | **PLAN lama hilang dari working tree** (diff: 131 → 3 baris) |
+
+Penyebabnya, bukan satu bug teknis:
+
+1. **`PLAN.md` dirancang sebagai "draft diskusi aktif", bukan backlog.** Saat topik berganti, isinya diganti. Tidak ada aturan yang mewajibkan memindahkan butir **belum selesai** ke tempat lain lebih dulu.
+2. **`archive_plan.sh` hanya memvalidasi `- [ ]` lalu me-reset.** Waktu PLAN diganti manual (ditulis ulang), tidak ada yang menghadang: script tidak pernah melihat PLAN lama, jadi guard `- [ ]` tidak terpicu.
+3. **`WALKTHROUGHS.md` adalah snapshot keadaan, bukan daftar pekerjaan tertunda.** Revisi snapshot hanya mencatat apa yang **sudah** ada di kode. Rencana yang belum dieksekusi memang tidak punya tempat di sana — dan aturan R1–R5 melarang menyalin `PLAN.md` mentah.
+4. **Tidak ada pemeriksaan silang** antara "commit PLAN yang berisi fase belum selesai" dan "PLAN sekarang". Semua hijau karena verifikasi hanya menguji kode.
+
+Kesimpulan jujur: rencananya hilang karena **proses**, bukan karena kode. Yang bisa memulihkan hanyalah git (`git show ad1c864:PLAN.md`) — dan itu yang dipakai untuk menulis ulang dokumen ini.
+
+### 1.2 Keadaan kode saat ini (diverifikasi)
+
+- **Training review** sudah punya tombol buang: `decision=reject` ("Tidak") di panel MATCH, `assign`/`promote` di panel UNKNOWN (`web/public/templates/views/app/training.html`). Jadi butir "Decline" **sudah selesai**.
+- **Input foto** sudah punya tab **File / Kamera** dengan `getUserMedia` (`web/src/photo-input.js`), dipakai di `/dataset/new`, `/dataset/{id}/new-vector`, `/playground`. Butir "tab Kamera" **sudah selesai**.
+- **Playground** hanya unggah satu foto (`POST /playground`); belum ada mode realtime.
+- **Tidak ada** `pion/webrtc` di `go.mod`, tidak ada `internal/api/stream.go`, tidak ada route `/ws/stream/offer`, tidak ada ffmpeg di kode/Dockerfile, tidak ada `stream_*` di `settings`, tidak ada `/evaluate` maupun endpoint `/person/{id}/distances`.
+
+Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sudah berubah), 7 belum dikerjakan.**
+
+## 2. Tujuan
+
+1. **Playground tab `Identify` | `Stream`**: `Identify` = perilaku sekarang (unggah foto), `Stream` = realtime dari kamera.
+2. **Transport WebRTC** (`github.com/pion/webrtc/v4`): browser mengirim track video, server menerima; hasil deteksi dikirim balik lewat **data channel** `results`.
+3. **Decode dengan ffmpeg** (keputusan tetap, bukan fase sementara): RTP → ffmpeg (`rawvideo`/`image2pipe`) → frame siap deteksi. Alasan: sumber berikutnya **CCTV (RTSP)** memakai jalur decode yang sama.
+4. **Settings stream** di tabel `settings`: `stream_resolution` (`320x240`/`640x480`/`1280x720`, default `640x480`), `stream_fps` (1–30, default `5`), `stream_max_faces` (1–20, default `3`). Dipakai Playground Stream **dan** endpoint stream. `MAX_CONCURRENT_IDENTIFY` **bukan** pengatur jumlah wajah.
+5. **Endpoint** `POST /ws/stream/offer` (auth sesi dashboard **atau** header `X-API-Key`, bukan query string agar tidak tercatat di log akses) dan `GET /api/v1/stream/config` (API key) untuk membagikan nilai settings ke klien.
+6. **Overlay box + nama** digambar di `<canvas>` 2D di atas `<video>`. Hijau = MATCH (nama + distance), kuning = UNKNOWN. **Tanpa ringkasan sesi.**
+7. **Tanpa kamera / izin ditolak** → pesan "camera unavailable", tombol disabled, **tanpa** fallback unggah per frame. ffmpeg tidak ada → pesan jelas, tab Stream tidak crash.
+8. **Menu Evaluate** (`/evaluate`): halaman murni FE (tanpa tabel). `Add person` → dropdown → kartu: foto person kiri, **line chart** kanan. Intra-person saja (pasangan unik, **pasangan distance 0 diabaikan**), garis putus-putus merah = `match_threshold`.
+9. **Endpoint** `GET /api/v1/person/{id}/distances` menghitung jarak di SQL (`vec_l2`), **tanpa tabel baru**.
+10. **State Evaluate hanya di memori halaman** (bukan localStorage/sessionStorage): pindah halaman via htmx = hilang.
+11. **WebRTC tidak masuk E2E** (pipeline kamera diuji manual); E2E hanya UI: tab Stream ada, tombol disabled tanpa kamera, validasi settings, auth endpoint offer.
+12. **Cegah terulang**: butir PLAN yang belum selesai wajib dicatat sebelum PLAN diganti (lihat §3.6).
+
+## 3. Perubahan (rencana teknis)
+
+### 3.1 Settings stream
+- Key baru di tabel `settings` (**bukan perubahan skema**: tabel key/value, hanya baris baru):
+
+  | key | default | validasi |
+  |---|---|---|
+  | `stream_resolution` | `640x480` | hanya `320x240`, `640x480`, `1280x720` |
+  | `stream_fps` | `5` | 1–30 |
+  | `stream_max_faces` | `3` | 1–20 |
+
+- `web/public/templates/views/app/setting.html`: dropdown resolusi + input fps + input max wajah.
+- `saveSetting` memvalidasi ketiganya bersama threshold/rate limit/retensi yang sudah ada (gagal → `?error=stream`).
+- `GET /api/v1/stream/config` → `{width,height,fps,max_faces}` untuk klien Playground.
+
+### 3.2 Backend stream (`internal/api/stream.go`)
+- `POST /ws/stream/offer`: body JSON SDP offer `{sdp,type}`; server membuat `RTCPeerConnection` + data channel `results`, menerima track video (recvonly).
+- Auth: `requireSession` **atau** `requireAPIKey` (header), bukan query string.
+- RTP → ffmpeg (stdin) → frame ke detektor; sampling mengikuti `stream_fps`; wajah per frame dibatasi `stream_max_faces`.
+- Hasil per sampel ke data channel: `{"w":..,"h":..,"faces":[{"box":{x,y,w,h},"match":"..","distance":0.31,"status":"MATCH"}]}`.
+- Idle 30 detik → tutup peer; `identify_logs` tetap **1 baris per sesi** (`source='stream'`).
+- ffmpeg wajib ada: `Dockerfile` menambah paket `ffmpeg`; host dev `brew install ffmpeg`. Bila biner tidak ada → error jelas di endpoint + pesan di UI.
+
+### 3.3 Playground: tab Identify | Stream
+- `web/public/templates/views/app/playground.html`: tab `Identify` (default) dan `Stream`.
+- `web/src/stream.js`: `Start camera`/`Stop`, `getUserMedia` memakai `StreamConfig`, `RTCPeerConnection`, data channel `results`, render `<video>` + `<canvas>` overlay (diskalakan dari `w/h`).
+- Tanpa kamera/izin → "camera unavailable", tombol disabled.
+
+### 3.4 Menu Evaluate
+**Backend** — `GET /api/v1/person/{id}/distances`:
+
+```sql
+SELECT a.id, b.id, vec_l2(a.embedding, b.embedding) AS distance
+FROM vectors a
+JOIN vectors b ON a.person_id = b.person_id AND a.id < b.id
+WHERE a.person_id = ?
+  AND vec_l2(a.embedding, b.embedding) > 0;
+```
+
+Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","distance":0.31}]}`.
+
+**Frontend** (`/evaluate`, `views/app/evaluate.html`, `web/src/evaluate.js`):
+- `let cards = []` di modul (state memori halaman).
+- `Add person` → dropdown (hanya person yang belum dipilih) → `Add`.
+- Kartu: foto person kiri, `<canvas>` Chart.js line kanan (label `1..N`), garis merah `borderDash:[6,4]` pada `threshold`, ringkasan `min/max/mean` + jumlah pasangan, tombol `Remove`.
+- Sidebar: `Evaluate` setelah `Playground`; breadcrumb `Dashboard / Evaluate`.
+
+### 3.5 Test
+- `TestTrainingReviewDecline` — sudah tercakup `TestReviewThrottleAndDecisions`; tambahkan bila belum ada.
+- `TestStreamConfig` (validasi + endpoint), `TestStreamOfferAuth` (sesi vs API key), `TestFFmpegMissing` (pesan error).
+- `TestPersonDistances` — abaikan pasangan `distance = 0`, person dengan 1 vektor → `pairs: []`.
+- E2E **tanpa WebRTC**: tab Stream render, tombol disabled tanpa kamera, validasi settings, auth endpoint offer.
+
+### 3.6 Cegah rencana hilang lagi (aturan repo)
+- Sebelum `PLAN.md` diganti topik, butir yang belum selesai **wajib** dipindah dulu: jalankan `archive_plan.sh` (yang menolak bila ada `- [ ]`), atau catat di commit message + buka PLAN baru yang menyebutnya.
+- Tambahan di `AGENTS.md`: satu baris larangan "mengganti isi `PLAN.md` selama masih ada `- [ ]` yang bukan bagian topik baru" + cara cek `git log -p -- PLAN.md`.
+
+## 4. Fase
+
+- [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting`
+- [ ] F2 — `internal/api/stream.go`: `POST /ws/stream/offer` (pion), decode ffmpeg, sampling fps, `stream_max_faces`, data channel, log 1 baris/sesi; Dockerfile + `ffmpeg`
+- [ ] F3 — Playground tab Identify/Stream (`web/src/stream.js`), overlay canvas 2D, start/stop, pesan "camera unavailable"
+- [ ] F4 — Menu Evaluate: sidebar + route + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
+- [ ] F5 — Test Go (`TestStreamConfig`, `TestStreamOfferAuth`, `TestFFmpegMissing`, `TestPersonDistances`) + E2E UI tanpa WebRTC
+- [ ] F6 — `AGENTS.md`: larangan mengganti PLAN saat masih ada fase belum selesai + cara verifikasi
+- [ ] F7 — Verifikasi penuh (`make test`, `./test.sh` 9/9, `make e2e`, `make build`), screenshot 1280px, revisi snapshot `WALKTHROUGHS.md`, commit
+
+```mermaid
+flowchart TD
+    F1["F1 — Settings stream + /stream/config"] --> F2["F2 — Backend WebRTC + ffmpeg"]
+    F2 --> F3["F3 — Playground tab Identify/Stream"]
+    F1 --> F4["F4 — Menu Evaluate + /person/{id}/distances"]
+    F3 --> F5["F5 — Test Go + E2E UI"]
+    F4 --> F5
+    F5 --> F6["F6 — AGENTS.md: larangan PLAN hilang"]
+    F6 --> F7["F7 — Verifikasi + snapshot + commit"]
+
+    classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
+    class F1,F2,F3,F4,F5,F6,F7 todo
+```
+
+## 5. Risiko
+1. **WebRTC tidak diuji E2E** (keputusan #11): regresi pipeline kamera bisa lolos CI; mitigasi = checklist manual di jawaban + test unit endpoint auth/offer.
+2. **Beban CPU stream**: `stream_fps` × `stream_max_faces` = descriptor/detik (default 5×3 = 15), ditambah proses ffmpeg per sesi. Menaikkan nilai = beban linear.
+3. **ffmpeg adalah dependency biner baru**: menambah ukuran image, wajib ada di host dev. Bila hilang → fitur Stream gagal (pesan jelas), bukan crash.
+4. **Data pribadi di stream**: frame video diproses di memori; pastikan tidak ada penyimpanan frame kecuali kandidat review (yang memang butuh keputusan user).
+5. **`api_key_id` masih tidak pernah diisi** (bug lama): `identify_logs` dari stream juga akan NULL. Jangan mengklaim audit per-key berfungsi sebelum diperbaiki.
+6. **Evaluate**: person dengan 1 vektor → chart kosong (tampilkan pesan jelas); threshold diambil saat request, ubah Setting = perlu refresh manual.
+7. **Rencana bisa hilang lagi** bila aturan §3.6 tidak ditegakkan; ini risiko proses, bukan teknis.
+
+## 6. Pertanyaan terbuka
+1. Batas wajah per frame: pakai `stream_max_faces` dari settings saja, atau tambah cap keras di kode (mis. 20) untuk mencegah penyalahgunaan? Usul: **keduanya** — alasan: settings untuk operasional, cap keras melindungi dari nilai yang tidak masuk akal.
+2. `identify_logs` per sesi stream: satu baris dengan status apa (MATCH terakhir, UNKNOWN, atau `stream`)? Usul: **status dari wajah pertama + kolom `source='stream'`** — alasan: kolom `status` hanya menerima MATCH/UNKNOWN, dan menambah nilai baru berarti mengubah kontrak yang sudah dipakai dashboard.
+3. Menu Evaluate: ikut ditampilkan di sidebar untuk semua user, atau disembunyikan di balik switch settings? Usul: **tampil biasa** — alasan: halaman baca-saja dari data yang sudah ada, tanpa risiko.

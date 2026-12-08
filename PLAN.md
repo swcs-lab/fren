@@ -7,6 +7,8 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 - **Startup** hanya mencetak `sawangfr listening on :PORT`. Produk yang dijual butuh branding di terminal.
 - **Distribusi**: belum ada CI/CD. **Fakta penting**: `internal/face` memakai `go-face` yang **wajib cgo** (dlib). `CGO_ENABLED=0 go build` gagal (`undefined: gofface.NewRecognizer`), jadi matriks build lintas OS **tidak mungkin** hanya dengan `GOOS/GOARCH` di ubuntu — binary hasilnya akan mati di bagian face.
 - **Dokumentasi skema**: ERD sebelumnya tidak jujur (tipe/constraint tidak sesuai SQL, panjang kolom dikarang).
+- **Judul halaman** masih memakai slug repo: `Login · sawang-face-recognition` (juga di layout, 404, 500, dan kicker login). Untuk produk yang dijual, nama tampil harus "Sawang Face Recognition".
+- **Antrean training** saat ini menerima setiap request `identify` yang MATCH (distance > 0). Satu orang yang di-identify berulang dalam hitungan detik akan membanjiri antrean dengan wajah yang sama. Perlu pembatas per person: hanya boleh masuk antrean kalau **jarak waktu sejak kandidat terakhir ≥ 1 menit**, dan waktu itu diingat di tabel `persons`.
 
 ## 2. Tujuan (sesuai jawaban)
 1. htmx diimpor di `web/src/main.js` dengan **versi penuh** (`import htmx from "htmx.org"`), hapus file vendor + script tag + task `vendor`.
@@ -15,6 +17,8 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 4. Release notes **terkelompok** per Conventional Commit + menyebut tanggal dan daftar artefak di akhir.
 5. Versi produk dari **tag git** dengan **Semantic Versioning** yang divalidasi (`vMAJOR.MINOR.PATCH`, boleh `-prerelease`); tag non-semver ditolak workflow.
 6. ERD wajib Mermaid dengan tipe jujur (aturan ini juga sudah ditulis di `AGENTS.md`).
+7. **Judul halaman** di seluruh aplikasi memakai nama produk **"Sawang Face Recognition"** (title tab, error page, kicker login), bukan slug repo.
+8. **Throttle antrean training per person**: kandidat review hanya disimpan bila `now - persons.last_review_at >= 1 menit`; waktu terakhir dicatat di kolom baru `persons.last_review_at`. Lookup `identify` tetap berjalan seperti biasa, hanya penyimpanan review yang dibatasi.
 
 ## 3. Perubahan (rencana teknis)
 
@@ -26,14 +30,38 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 
 ### 3.2 Banner startup
 - `cmd/sawangfr/banner.go` + `banner_test.go`:
-  - `printBanner(w io.Writer, info BannerInfo)`; ASCII polos default.
-  - Isi: nama produk, versi semver, commit pendek, tanggal build, Go version, OS/arch, port, path storage, URL dashboard, URL health.
-  - Warna: default **mati**. Aktif hanya bila `BANNER_COLOR=1` **dan** `w` adalah TTY **dan** `NO_COLOR` tidak diset.
+  - `printBanner(w io.Writer, info BannerInfo)`; **ASCII art** default (lihat desain §3.2.1), polos tanpa warna.
+  - Isi baris info di bawah art: nama produk, versi, commit, tanggal build, Go version, OS/arch, port, path storage, URL dashboard, URL health.
+  - Warna: default **mati**. Aktif hanya bila `BANNER_COLOR=1` **dan** `w` TTY **dan** `NO_COLOR` tidak diset.
   - Mati total bila `NO_BANNER=1`, atau argumen CLI bukan `serve` (mis. `healthcheck`, `vector`, `learn`, `test`).
+
+#### 3.2.1 Desain ASCII art (usulan, ditampilkan di PLAN)
+
+```
+   ____    _    __        ___    _   _  ____    _____ ____
+  / ___|  / \   \ \      / / \  | \ | |/ ___|  |  ___|  _ \
+  \___ \ / _ \   \ \ /\ / / _ \ |  \| | |  _   | |_  | |_) |
+   ___) / ___ \   \ V  V / ___ \| |\  | |_| |  |  _| |  _ <
+  |____/_/   \_\   \_/\_/ /   \_\_| \_|\____|  |_|   |_| \_\
+```
+Wordmark **SAWANG FR** ASCII 5 baris, **lebar maksimum 60 kolom** (aman di terminal 80 kolom termasuk `cmd.exe`), hanya karakter ASCII supaya tidak jadi mojibake di code page Windows lama. Padding kiri 2 spasi agar tidak menempel tepi.
+
+Alternatif (kalau ingin lebih "brand"): blok art logo sawangfr (bentuk bulat) 4 baris. Usul final: wordmark teks (lebih mudah dipelihara, tidak pecah di font terminal yang berbeda).
+
+Setelah art, baris info:
+
+```
+  Sawang Face Recognition  v1.2.3
+  commit 3ea2845 · built 2026-12-08 · go1.26.0 · linux/amd64
+  dashboard http://127.0.0.1:5050  ·  health http://127.0.0.1:5050/api/v1/health
+  storage ./storage
+```
+
+Build lokal tanpa ldflags: `dev (+5 commits, dirty)` — persis seperti keputusan #6.
 - ldflags: `-X main.version=... -X main.commit=... -X main.buildDate=...`, fallback `debug.ReadBuildInfo()` → `dev`.
 - Log `listening on :PORT` tetap dicetak (setelah banner) untuk smoke test.
 
-### 3.3 GitHub Actions — satu runner, target multi-OS
+### 3.3 GitHub Actions — 3 runner per OS, satu release gabungan
 Trigger: push tag `v[0-9]+\.[0-9]+\.[0-9]+` (validasi semver, prerelease `-rc.1` juga diterima) dan `workflow_dispatch` dengan input `tag`.
 
 Matriks target (semua di `ubuntu-latest`):
@@ -52,9 +80,15 @@ Matriks target (semua di `ubuntu-latest`):
 - **B. Rilis nyata per OS** (rekomendasi tetap): linux/amd64 + linux/arm64 di ubuntu, darwin amd64+arm64 di macOS runner, windows amd64 di windows runner. Hasilnya bisa di-jalankan; jumlah runner tetap 3 (bukan 6).
 - **C. Rilis tanpa cgo** (build tag `noface`): binary kecil untuk semua target, **fitur face mati**. Tidak layak untuk produk ini.
 
-Workflow ditulis **fleksibel**: satu job `build` dengan matriks `os × arch`, default konfigurasi B; A bisa dicoba dengan mengganti `runs-on: ubuntu-latest` + langkah toolchain. Fase F3 menguji B; bila kamu tetap mau A, dicatat sebagai eksperimen terpisah.
+**Keputusan akhir: opsi B (3 runner per OS), tapi artefak dikumpulkan lalu diunggah dalam SATU release dari SATU job `publish`** — bukan tiga release terpisah.
 
-Artefak: `sawangfr-<os>-<arch>[.exe]` + `checksums.txt` (sha256) → GitHub Release pada tag tersebut.
+Struktur workflow:
+- job `build` (matriks 5 target: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64) → `actions/upload-artifact` per target ke artefak workflow (bukan Release).
+- job `publish` (`needs: build`, `runs-on: ubuntu-latest`) → unduh semua artefak matriks, buat `checksums.txt` gabungan, generate release notes, lalu **satu** `gh release create <tag> --notes-file ... <semua file>`.
+  - Jadi 1 tag = 1 release berisi semua file (5 binary + checksums), sesuai permintaan "file-nya barengan".
+- Tag non-semver (`v[0-9]+.[0-9]+.[0-9]+` saja, tanpa prerelease sesuai keputusan #3) → gagal di langkah validasi, tidak ada release.
+
+Artefak penamaan: `sawangfr-<os>-<arch>[.exe]`, contoh `sawangfr-linux-amd64`, `sawangfr-darwin-arm64`, `sawangfr-windows-amd64.exe`.
 
 ### 3.4 Release notes terkelompok
 `.github/scripts/release_notes.py` (stdlib) + fixture test lokal:
@@ -63,16 +97,29 @@ Artefak: `sawangfr-<os>-<arch>[.exe]` + `checksums.txt` (sha256) → GitHub Rele
   - `feat` → **✨ Features**, `fix` → **🐛 Fixes**, `refactor` → **♻️ Refactor**, `perf` → **⚡ Performance**, `test` → **🧪 Tests**, `docs` → **📝 Docs**, `style` → **🎨 Style**, `chore` → **🔧 Chores**, `build`/`ci` → **📦 Build & CI**
   - `type(scope)!:` atau footer `BREAKING CHANGE` → **💥 Breaking changes** (menggantikan grup aslinya)
   - Selain itu → **🗂 Lainnya** (tidak ada yang hilang)
-- Ekor release notes: ✅ daftar artefak + sha256, tanggal rilis, perbandingan `prev...tag`.
+- Ekor release notes: ✅ daftar artefak + `checksums.txt` (satu file gabungan), tanggal rilis, perbandingan `prev...tag`, dan **daftar kontributor** (`@username` dari `Co-authored-by` trailer + author commit, dedup, tanpa bot) — repo akan dibuka untuk kontributor luar, jadi kredit wajib.
 - Grup kosong tidak ditampilkan. Output dipakai `gh release create --notes-file`.
 
-### 3.5 ERD jujur
-- Ditulis ulang dengan tipe sesuai `internal/store/store.go`, plus catatan penegakan di kode. (Lihat §3.6 diagram.)
+### 3.5 Judul halaman: "Sawang Face Recognition"
+- Ganti semua kemunculan slug di **template**: `layouts/app.html` (`{{.Title}} · Sawang Face Recognition`), `views/auth/login.html` (title + `login-kicker`), `error/404.html`, `error/500.html` (title + kicker).
+- Sumber tunggal: konstanta `AppName = "Sawang Face Recognition"` di `internal/api` dipakai untuk variabel template `{{.AppName}}`, supaya tidak ada string tersebar lagi.
+- Test: `TestAllPagesRenderFullLayout` ditambah assertion bahwa setiap halaman memuat `<title>... · Sawang Face Recognition</title>` dan **tidak** memuat `sawang-face-recognition` di `<title>`/kicker. Slug repo di `go.mod`, path import, dan nama image Docker **tidak** diubah (itu bukan nama produk tampil).
 
-### 3.6 Skema saat ini (tidak ada perubahan skema di PLAN ini)
-PLAN ini **tidak** mengubah skema; ERD di bawah adalah kondisi **sekarang** setelah schemaVersion 3 (untuk dokumentasi).
+### 3.6 Throttle antrean training per person (1 menit)
+- Kolom baru di `persons`: `last_review_at DATETIME` (NULL = belum pernah).
+- Alur `captureReview()`: sebelum menyimpan, baca `persons.last_review_at`; kalau tidak NULL dan `now - last_review_at < 60 detik`, **jangan simpan** (tetap `identify_log` seperti biasa). Kalau disimpan, `UPDATE persons SET last_review_at=CURRENT_TIMESTAMP WHERE id=?` dalam transaksi yang sama dengan insert review.
+- Tambah method store `TryCreateReview(personID, distance, photoPath, boxJSON, embedding, minGap) (created bool, err error)` agar cek+insert atomik (konkurensi aman).
+- Konstanta jarak waktu bisa diubah lewat setting `review_min_gap_seconds` (default 60) supaya tidak hardcode; tetap default 1 menit.
+- Skenario: orang di-identify 10× dalam 5 detik → hanya **1** kandidat review; setelah lewat 1 menit, kandidat berikutnya boleh masuk.
 
-**ERD skema v3:**
+### 3.7 Skema setelah perubahan (schemaVersion 4)
+
+```sql
+-- v3 -> v4: penanda waktu kandidat review per person
+ALTER TABLE persons ADD COLUMN last_review_at DATETIME;
+```
+
+**ERD skema v4:**
 
 ```mermaid
 erDiagram
@@ -85,6 +132,7 @@ erDiagram
         TEXT name UK "NOT NULL, UNIQUE COLLATE NOCASE"
         TEXT photo "NULL, path di storage/photos"
         DATETIME created_at "NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        DATETIME last_review_at "NULL = belum pernah, dipakai throttle 1 menit"
     }
     vectors {
         TEXT id PK
@@ -136,26 +184,28 @@ Catatan (ditegakkan **di kode**, bukan di skema — jangan dipalsukan sebagai `V
 
 ## 4. Fase
 - [ ] F1 — htmx penuh via `import "htmx.org"`; hapus vendor/public/script tag; verifikasi navigasi + E2E
-- [ ] F2 — Banner startup polos + `BANNER_COLOR`/`NO_BANNER` + ldflags versi; test
-- [ ] F3 — `.github/workflows/release.yml`: validasi tag semver, matriks target, checksums, upload release
-- [ ] F4 — `release_notes.py` terkelompok + fixture test; dipakai workflow
-- [ ] F5 — ERD jujur didokumentasikan (sudah di §3.6; salin ke README bila perlu)
-- [ ] F6 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
-- [ ] F7 — Arsip PLAN + commit
+- [ ] F2 — Banner ASCII art + `BANNER_COLOR`/`NO_BANNER` + ldflags versi (`dev (+N commits, dirty)`); test
+- [ ] F3 — Judul "Sawang Face Recognition" lewat `AppName` + test di `TestAllPagesRenderFullLayout`
+- [ ] F4 — Throttle review 1 menit: kolom `persons.last_review_at`, `TryCreateReview`, setting `review_min_gap_seconds` + test
+- [ ] F5 — `.github/workflows/release.yml`: validasi tag semver, matriks 5 target, `publish` mengunggah SATU release berisi semua file
+- [ ] F6 — `release_notes.py`: kelompok commit + kontributor + artefak + checksums; fixture test
+- [ ] F7 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, `make web`, `make build`, banner TTY/non-TTY
+- [ ] F8 — Arsip PLAN + commit
 
 **Alur fase:**
 
 ```mermaid
 flowchart TD
-    F1["F1 — htmx via Vite"] --> F6["F6 — Verifikasi penuh"]
-    F2["F2 — Banner startup"] --> F6
-    F3["F3 — Workflow release"] --> F4["F4 — Release notes terkelompok"]
-    F4 --> F6
-    F5["F5 — ERD jujur"] --> F6
-    F6 --> F7["F7 — Arsip + commit"]
+    F1["F1 — htmx via Vite"] --> F7["F7 — Verifikasi penuh"]
+    F2["F2 — Banner ASCII art"] --> F7
+    F3["F3 — Judul produk"] --> F7
+    F4["F4 — Throttle review 1 menit"] --> F7
+    F5["F5 — Workflow release"] --> F6["F6 — Release notes + kontributor"]
+    F6 --> F7
+    F7 --> F8["F8 — Arsip + commit"]
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F1,F2,F3,F4,F5,F6,F7 todo
+    class F1,F2,F3,F4,F5,F6,F7,F8 todo
 ```
 
 ## 5. Risiko
@@ -165,14 +215,16 @@ flowchart TD
 4. **Semver**: tag non-`vX.Y.Z` ditolak workflow → rilis tidak terbit (disengaja, mencegah tag sampah).
 5. **Release notes**: commit non-konvensional masuk "Lainnya" agar tidak hilang; merge commit dilewati.
 6. **Binary besar** (~60 MB karena dlib) → artefak + checksum.
+7. **Throttle 1 menit** berarti identifikasi berulang dalam <1 menit tidak menambah kandidat; ini disengaja, tapi bisa menghilangkan contoh wajah yang berbeda (sudut lain). Mitigasi: jarak waktu bisa diubah lewat setting `review_min_gap_seconds`.
+8. **Ganti judul** menyentuh template error yang juga dirender tanpa sesi; dicek lewat test render semua halaman (termasuk 404).
 
 ## 6. Pertanyaan terbuka
-1. Untuk §3.3: tetap **satu runner ubuntu** (opsi A, risiko tinggi di darwin/windows) atau **3 runner per OS** (opsi B, hasil dijamin jalan)? Usul: B.
-2. Banner: ascii art logo (2–4 baris) atau wordmark teks saja? Usul: wordmark + garis, tanpa art besar.
-3. Format tag: `v1.2.3` saja, atau perlu `v1.2.3-rc.1`? Usul: dukung prerelease.
-4. Release notes: sertakan daftar kontributor/authors? Usul: tidak (repo internal).
-5. Checksums: satu file `checksums.txt` gabungan atau per-artefak `.sha256`? Usul: satu file gabungan.
-6. Versi di banner saat build lokal (tanpa ldflags): tampilkan `dev (+5 commit, dirty)`? Usul: `dev`, plus commit pendek bila ada.
+1. Banner ASCII art: pakai wordmark `SAWANG FR` (usulan di §3.2.1, lebar ≤56 kolom) atau blok art logo bulat 4 baris?
+2. Throttle: gap 1 menit itu dihitung per **person** (setelah match) — apakah juga perlu berlaku untuk kasus kandidat yang sama sekali beda person? Usul: hanya per person, sesuai permintaan.
+3. `last_review_at` di `persons`: apakah perlu juga ditampilkan di dashboard/tabel dataset (kolom "terakhir jadi kandidat")? Usul: tidak, cukup kolom internal.
+4. Judul: apakah nama produk juga harus dipakai di `@title` swagger dan nama window/`<h1>` login, atau hanya `<title>` + kicker? Usul: `<title>`, kicker, dan swagger `@title`.
+5. Rilis: aset wajib menyertakan `models/*.dat` (dlib) di release, atau cukup binary (user ambil model dari repo)? Usul: cukup binary + `checksums.txt`, karena model di-`go:embed`.
+6. Tag lama: karena belum ada tag sama sekali, rilis pertama pakai `v1.0.0`? Usul: ya.
 
 ## 7. Perubahan WALKTHROUGHS
 - Tidak ada perubahan.

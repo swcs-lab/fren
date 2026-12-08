@@ -55,8 +55,8 @@ func (v *ivfWriter) writeHeader() error {
 	copy(h[8:12], "VP80")                     // codec fourcc
 	binary.LittleEndian.PutUint16(h[12:14], v.width)
 	binary.LittleEndian.PutUint16(h[14:16], v.height)
-	binary.LittleEndian.PutUint32(h[16:20], 1)          // timebase denominator
-	binary.LittleEndian.PutUint32(h[20:24], v.timebase) // timebase numerator
+	binary.LittleEndian.PutUint32(h[16:20], v.timebase) // timebase: rate numerator (=fps)
+	binary.LittleEndian.PutUint32(h[20:24], 1)          // timebase: rate denominator
 	binary.LittleEndian.PutUint32(h[24:28], 0)          // frame count (tidak dipakai decoder)
 	binary.LittleEndian.PutUint32(h[28:32], 0)          // unused
 	v.header = true
@@ -73,7 +73,7 @@ func (v *ivfWriter) writeFrame(frame []byte) error {
 	}
 	var h [12]byte
 	binary.LittleEndian.PutUint32(h[0:4], uint32(clampInt(len(frame), 0, 1<<31-1))) //nolint:gosec // dijepit clampInt
-	binary.LittleEndian.PutUint64(h[4:12], uint64(v.frames)*uint64(1_000_000/v.timebase))
+	binary.LittleEndian.PutUint64(h[4:12], uint64(v.frames))
 	v.frames++
 	if _, err := v.w.Write(h[:]); err != nil {
 		return err

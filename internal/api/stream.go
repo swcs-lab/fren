@@ -152,10 +152,25 @@ func (s *Server) wsStream(w http.ResponseWriter, r *http.Request) {
 	pipe := newStreamPipeline(s, cfg, ffmpegPath, uuid.Must(uuid.NewV7()).String())
 	defer pipe.close()
 
-	dc.OnOpen(func() {
+	// Hasil deteksi dikirim lewat data channel "results". Selama dc belum
+	// terbuka, hasil terbaru disimpan supaya frame pertama tidak hilang.
+	var pending *streamResult
+	var pendingMu sync.Mutex
+	dcOpen := false
+	go func() {
 		for {
 			select {
+			case <-pipe.done:
+				return
 			case res := <-pipe.results:
+				pendingMu.Lock()
+				if !dcOpen {
+					r := res
+					pending = &r
+					pendingMu.Unlock()
+					continue
+				}
+				pendingMu.Unlock()
 				payload, err := json.Marshal(res)
 				if err != nil {
 					continue
@@ -163,9 +178,20 @@ func (s *Server) wsStream(w http.ResponseWriter, r *http.Request) {
 				if err := dc.SendText(string(payload)); err != nil {
 					return
 				}
-			case <-pipe.done:
-				return
 			}
+		}
+	}()
+	dc.OnOpen(func() {
+		pendingMu.Lock()
+		dcOpen = true
+		first := pending
+		pending = nil
+		pendingMu.Unlock()
+		if first == nil {
+			return
+		}
+		if payload, err := json.Marshal(*first); err == nil {
+			_ = dc.SendText(string(payload))
 		}
 	})
 
@@ -196,9 +222,12 @@ func (s *Server) wsStream(w http.ResponseWriter, r *http.Request) {
 				if sample == nil {
 					break
 				}
+				// Jangan dibuang: frame VP8/H264 saling bergantung. Blokir sebentar
+				// (dengan jalan keluar) supaya rantai tetap utuh.
 				select {
 				case pipe.frames <- sample.Data:
-				default: // frame dibuang kalau pipeline masih sibuk
+				case <-pipe.done:
+					return
 				}
 			}
 		}
@@ -265,7 +294,7 @@ type streamPipeline struct {
 func newStreamPipeline(s *Server, cfg StreamConfig, ffmpegPath, requestID string) *streamPipeline {
 	return &streamPipeline{
 		srv: s, cfg: cfg, ffmpeg: ffmpegPath, request: requestID,
-		frames:  make(chan []byte, 4),
+		frames:  make(chan []byte, 32),
 		results: make(chan streamResult, 2),
 		done:    make(chan struct{}),
 	}
@@ -342,8 +371,9 @@ func (p *streamPipeline) run(mimeType string) {
 
 // pumpFrames menyalin frame terkompresi ke ffmpeg sesuai codec.
 func (p *streamPipeline) pumpFrames(w *bufio.Writer, ivf *ivfWriter) {
-	interval := time.Second / time.Duration(max(p.cfg.FPS, 1))
-	next := time.Now()
+	// Semua frame diteruskan: VP8/H264 antar-frame saling bergantung, membuang
+	// sebagian membuat bitstream rusak ("Invalid data found when processing
+	// input"). Sampling fps dilakukan saat konsumsi frame hasil decode.
 	for {
 		select {
 		case <-p.done:
@@ -352,11 +382,6 @@ func (p *streamPipeline) pumpFrames(w *bufio.Writer, ivf *ivfWriter) {
 			if !ok {
 				return
 			}
-			now := time.Now()
-			if now.Before(next) {
-				continue
-			}
-			next = now.Add(interval)
 			var err error
 			if ivf != nil {
 				err = ivf.writeFrame(frame)
@@ -378,6 +403,8 @@ func (p *streamPipeline) consume(stdout io.Reader) {
 	frameBytes := p.cfg.Width * p.cfg.Height * 3
 	reader := bufio.NewReaderSize(stdout, frameBytes)
 	buf := make([]byte, frameBytes)
+	interval := time.Second / time.Duration(max(p.cfg.FPS, 1))
+	nextSample := time.Now()
 
 	for {
 		select {
@@ -385,8 +412,15 @@ func (p *streamPipeline) consume(stdout io.Reader) {
 			return
 		default:
 		}
+		// Selalu baca frame dari ffmpeg (supaya pipe tidak tersumbat), tapi
+		// hanya deteksi pada interval stream_fps.
 		if _, err := io.ReadFull(reader, buf); err != nil {
 			return
+		}
+		if now := time.Now(); now.Before(nextSample) {
+			continue
+		} else {
+			nextSample = now.Add(interval)
 		}
 		jpg, err := rawToJPEG(buf, p.cfg.Width, p.cfg.Height)
 		if err != nil {

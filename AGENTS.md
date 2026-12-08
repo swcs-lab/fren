@@ -19,6 +19,14 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 
 ## Siklus PLAN → WALKTHROUGHS (CRITICAL)
 
+- **Aturan gerbang (CRITICAL ISSUE): prompt biasa = ubah `PLAN.md` saja, JANGAN sentuh kode.**
+  - Permintaan/revisi apa pun yang datang sebagai prompt biasa → **hanya** update `PLAN.md` (Konteks, Tujuan, Perubahan, Fase, Risiko, Pertanyaan terbuka). **Nol** perubahan pada `*.go`, template, CSS/JS, Dockerfile, workflow, Makefile, atau skema.
+  - Kode **hanya** boleh diubah setelah user memberi perintah eksplisit: **"kerjakan PLAN.md"**, "gas", "eksekusi", "implementasikan", "lanjutkan fase", atau kalimat sejenis yang jelas meminta implementasi.
+  - Kalau ragu apakah prompt itu permintaan implementasi atau revisi rencana → **anggap revisi rencana**, tulis ke `PLAN.md`, lalu tanyakan sekali apakah boleh dikerjakan.
+  - User bilang "kerjakan sekarang" di tengah kalimat revisi → tetap tulis rencananya dulu ke `PLAN.md`, baru kerjakan.
+  - **Jangan ngeyel**: alasan "perubahannya kecil", "cuma satu baris", "sudah jelas maksudnya", atau "sudah ada di PLAN sebelumnya" **bukan** izin untuk langsung mengedit kode.
+  - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
+  - `DESIGN.md`, `README.md`, dan `WALKTHROUGHS.md` **bukan** tempat menyimpan permintaan baru: permintaan masuk ke `PLAN.md`.
 - `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
 - Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka, Perubahan WALKTHROUGHS). Menolak kalau PLAN masih berisi rencana aktif.
 - Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering), arsipkan dengan:
@@ -85,21 +93,22 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 
 ## Aturan wajib
 
-1. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.
-2. **Vektor immutable.** Model/training tidak pernah menulis, mengubah, menghapus, atau memfilter baris `vectors`; training hanya membaca snapshot.
-3. **Tanpa CDN.** htmx (vendored), Chart.js, Tailwind, font dari `package.json`/`public` (Deno/Vite), hasil build `web/dist` di-`embed` lewat `web/embed.go`.
-4. **Jangan commit** `storage/`, `.env`, file model besar, atau data pribadi. `dist/` dan `.env.example` **harus** di-commit.
-5. **Jangan ubah** `dataset/` atau `uji/` untuk membuat test lulus. Model `v0` immutable; hapus model = soft delete.
-6. **API key/password/JWT** tidak pernah masuk log, response error, atau dokumen.
-7. **Loop Engineering wajib**: selesai hanya kalau checklist `PLAN.md` + `DESIGN.md` 100%. Ada deviasi → perbaiki dan ulangi.
-8. **Konfigurasi tooling**: `.golangci.yml` jangan diubah; `.air.toml` hanya diubah kalau struktur folder berubah.
-9. **Lint wajib hijau**: `golangci-lint run ./...` bagian dari `make test`.
-10. **Security dulu, baru fitur**: default aman (cookie HttpOnly, CSP ketat, rate limit, pagination wajib); longgar harus opt-in.
-11. **Jangan hardcode secret produksi**: `JWT_SECRET` wajib env proses saat `APP_ENV=production` (production juga menolak password default `12345678`).
-12. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/workflows/development.md`.
-13. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
-14. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
-15. **Training berbasis review**: foto kandidat MATCH disimpan ke `storage/photos/`, keputusan Ya/Tidak di dashboard; tidak ada training head/CNN dari folder foto.
+1. **PLAN dulu, kode belakangan.** Prompt biasa → hanya `PLAN.md`. Implementasi hanya setelah perintah eksplisit ("kerjakan PLAN.md" / "gas" / "eksekusi"). Tidak ada pengecualian "kecil" — lihat aturan gerbang di bagian siklus PLAN.
+2. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.
+3. **Vektor immutable.** Model/training tidak pernah menulis, mengubah, menghapus, atau memfilter baris `vectors`; training hanya membaca snapshot.
+4. **Tanpa CDN.** htmx (vendored), Chart.js, Tailwind, font dari `package.json`/`public` (Deno/Vite), hasil build `web/dist` di-`embed` lewat `web/embed.go`.
+5. **Jangan commit** `storage/`, `.env`, file model besar, atau data pribadi. `dist/` dan `.env.example` **harus** di-commit.
+6. **Jangan ubah** `dataset/` atau `uji/` untuk membuat test lulus. Model `v0` immutable; hapus model = soft delete.
+7. **API key/password/JWT** tidak pernah masuk log, response error, atau dokumen.
+8. **Loop Engineering wajib**: selesai hanya kalau checklist `PLAN.md` + `DESIGN.md` 100%. Ada deviasi → perbaiki dan ulangi.
+9. **Konfigurasi tooling**: `.golangci.yml` jangan diubah; `.air.toml` hanya diubah kalau struktur folder berubah.
+10. **Lint wajib hijau**: `golangci-lint run ./...` bagian dari `make test`.
+11. **Security dulu, baru fitur**: default aman (cookie HttpOnly, CSP ketat, rate limit, pagination wajib); longgar harus opt-in.
+12. **Jangan hardcode secret produksi**: `JWT_SECRET` wajib env proses saat `APP_ENV=production` (production juga menolak password default `12345678`).
+13. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/workflows/development.md`.
+14. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
+15. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
+16. **Training berbasis review**: kandidat review disimpan ke `storage/photos/`, keputusan Ya/Tidak di dashboard; tidak ada training head/CNN dari folder foto.
 
 ## Mode aplikasi
 

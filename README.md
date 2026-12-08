@@ -1,6 +1,6 @@
 # sawang-face-recognition
 
-Enroll wajah + identify (single & multi-wajah), dashboard internal, dan training head dari vektor.
+Enroll wajah + identify (single & multi-wajah), dashboard internal, dan review kandidat MATCH.
 Base embedding memakai dlib (`go-face`, cgo); perhitungan lain pure Go.
 
 ## Jalankan
@@ -43,11 +43,6 @@ Di container (`IS_DOCKER=true` atau build flag `dockerBuild`), mode `vector/lear
 | DELETE | `/api/v1/person/{id}` |
 | POST | `/api/v1/identify` (wajib tepat 1 wajah) |
 | POST | `/api/v1/identify/faces` (semua wajah + `box`) |
-| GET | `/api/v1/models` |
-| GET | `/api/v1/model/{id}` (status/progress training) |
-| POST | `/api/v1/train` (langsung 200, poll status) |
-| POST | `/api/v1/model/{id}/activate` |
-| DELETE | `/api/v1/model/{id}` (soft delete) |
 | GET | `/metrics` |
 
 Buat API key dari dashboard menu **API Keys**. Contoh:
@@ -59,18 +54,17 @@ curl -H "X-API-Key: $KEY" -F image=@uji/raffi-ahmad-3.jpg \
   http://127.0.0.1:5000/api/v1/identify
 ```
 
-## Training
+## Training berbasis review
 
-Menu Training → **Train**. Dataset = vektor yang ada (bukan foto); base selalu model dlib v0.
-Training berjalan di background, `progress` dipoll dari `GET /api/v1/model/{id}`; model baru
-otomatis diaktifkan (bisa dimatikan lewat setting `auto_activate_training=false`).
-Vektor tidak pernah diubah/dihapus oleh model.
+Menu **Training** menampilkan kandidat MATCH (satu wajah + fotonya) untuk diputuskan **Ya/Tidak**.
+Ya menambah satu vektor ke person tersebut; keduanya menghapus file foto kandidat. Tidak ada
+training head atau model versioning: pengenalan memakai vektor dlib apa adanya.
 
 ## Test
 
 ```bash
 make test          # gofmt + golangci-lint + go vet + go test + unit frontend (Vitest)
-make e2e           # Playwright: login → enroll → training → playground → setting → swagger
+make e2e           # Playwright: login → enroll → review → playground → setting → swagger
 make verify        # make test && make e2e
 ./learn.sh && ./test.sh   # regresi uji/ (target 9/9)
 ```

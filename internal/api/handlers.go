@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,10 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"sawang-face-recognition/internal/api/dto"
 	"sawang-face-recognition/internal/auth"
+	"sawang-face-recognition/internal/face"
 	"sawang-face-recognition/internal/store"
-	"sawang-face-recognition/internal/train"
 	"sawang-face-recognition/web"
 
 	"github.com/google/uuid"
@@ -231,6 +228,21 @@ func writeDTJSON(w http.ResponseWriter, dt dtData) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// templateFuncs dipakai semua template (dict untuk memanggil komponen dengan argumen).
+func templateFuncs() template.FuncMap {
+	return template.FuncMap{
+		"dict": func(kv ...any) map[string]any {
+			m := make(map[string]any, len(kv)/2)
+			for i := 0; i+1 < len(kv); i += 2 {
+				if k, ok := kv[i].(string); ok {
+					m[k] = kv[i+1]
+				}
+			}
+			return m
+		},
+	}
+}
+
 // safeHTML menandai string yang sudah di-escape oleh pemanggil.
 //
 //nolint:gosec // input sudah di-escape sebelum dipanggil
@@ -296,7 +308,7 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request, message, backU
 	if r.Header.Get("HX-Request") == "true" {
 		files = files[3:]
 	}
-	t, err := template.ParseFS(web.Dist, files...)
+	t, err := template.New("x").Funcs(templateFuncs()).ParseFS(web.Dist, files...)
 	if err != nil {
 		s.renderError(w, r, http.StatusNotFound, "Page not found", message)
 		return
@@ -356,7 +368,7 @@ type crumb struct {
 var menuDescriptions = map[string]string{
 	"dashboard":  "Live snapshot of recognition activity, vectors, and model health.",
 	"dataset":    "Manage enrolled people, their reference vectors, and validation results.",
-	"training":   "Train new head models from existing vectors and activate versions.",
+	"training":   "Review MATCH candidates before they join the dataset.",
 	"playground": "Upload a face and test identification against the current model.",
 	"api-keys":   "Create and revoke API keys for backend integrations.",
 	"origins":    "Control which browser origins may call the API.",
@@ -364,11 +376,6 @@ var menuDescriptions = map[string]string{
 }
 
 func (s *Server) base(title, menu string) pageData {
-	m, _ := s.st.ActiveModel()
-	ver := "v0"
-	if m.Version != "" {
-		ver = m.Version
-	}
 	desc := menuDescriptions[menu]
 	if desc == "" {
 		desc = title
@@ -378,7 +385,7 @@ func (s *Server) base(title, menu string) pageData {
 		crumbs = append(crumbs, crumb{"Dashboard", "/dashboard"})
 	}
 	return pageData{
-		"Title": title, "Menu": menu, "ActiveModel": ver,
+		"Title": title, "Menu": menu,
 		"PageTitle": title, "PageDescription": desc, "Breadcrumbs": crumbs,
 	}
 }
@@ -390,7 +397,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		data["ToastError"] = e
 	}
 	if r.Header.Get("HX-Request") == "true" {
-		t, err := template.ParseFS(web.Dist, "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
+		t, err := template.New("x").Funcs(templateFuncs()).ParseFS(web.Dist, "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/components/photo-input.html", "dist/templates/views/app/"+page)
 		if err != nil {
 			http.Error(w, "template: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -400,7 +407,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		}
 		return
 	}
-	t, err := template.ParseFS(web.Dist, "dist/templates/layouts/app.html", "dist/templates/components/confirm-dialog.html", "dist/templates/components/toast.html", "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/views/app/"+page)
+	t, err := template.New("x").Funcs(templateFuncs()).ParseFS(web.Dist, "dist/templates/layouts/app.html", "dist/templates/components/confirm-dialog.html", "dist/templates/components/toast.html", "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/components/photo-input.html", "dist/templates/views/app/"+page)
 	if err != nil {
 		http.Error(w, "template: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -477,16 +484,13 @@ func (s *Server) pageDashboard(w http.ResponseWriter, r *http.Request) {
 	if last7 > 0 {
 		matchRate = st.Match7d * 100 / last7
 	}
-	accuracy := "-"
-	if active, err := s.st.ActiveModel(); err == nil && active.Accuracy > 0 {
-		accuracy = fmt.Sprintf("%.1f%%", active.Accuracy*100)
-	}
 
 	data := s.base("Dashboard", "dashboard")
+	pending, _ := s.st.CountReviews()
 	data["Stats"] = map[string]any{
-		"Persons": st.Persons, "Vectors": st.Vectors, "Models": st.Models, "Identifies": st.Identifies,
+		"Persons": st.Persons, "Vectors": st.Vectors, "Identifies": st.Identifies,
 		"Match7d": st.Match7d, "Unknown7d": st.Unknown7d, "Last7": last7, "Delta": delta,
-		"MatchRate": matchRate, "Accuracy": accuracy,
+		"MatchRate": matchRate, "Pending": pending,
 	}
 	data["ChartJSON"] = string(chartJSON)
 	data["TrendJSON"] = string(trendJSON)
@@ -785,61 +789,6 @@ func (s *Server) createVectorDash(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
-	models, _, err := s.st.ListModels(1, 1000)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	page := dtPage(r)
-	size := dtSize(r)
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	var trainingID string
-	var all []dtRow
-	for _, m := range models {
-		if m.Status == "training" {
-			trainingID = m.ID
-		}
-		if q != "" && !strings.Contains(strings.ToLower(m.Version), q) && !strings.Contains(strings.ToLower(m.Status), q) {
-			continue
-		}
-		id := stdhtml.EscapeString(m.ID)
-		var actions []string
-		if m.Status == "ready" && !m.Active {
-			actions = append(actions, `<form method="post" action="/training/model/`+id+`/activate"><button class="dt-icon" type="submit" title="Aktifkan model" aria-label="Aktifkan model">`+iconCheck+`</button></form>`)
-		}
-		if !m.Active {
-			actions = append(actions, string(confirmForm("/training/model/"+id+"/delete", "Hapus model?",
-				"Model "+m.Version+" akan dihapus (soft delete); file-nya ikut dibuang.", "Hapus model")))
-		}
-		action := actionRow(actions...)
-		active := "-"
-		if m.Active {
-			active = "yes"
-		}
-		all = append(all, dtRow{Action: action, Cells: []template.HTML{
-			safeHTML(stdhtml.EscapeString(m.Version)),
-			safeHTML(stdhtml.EscapeString(m.Status)),
-			safeHTML(strconv.Itoa(m.Progress) + "%"),
-			safeHTML(fmt.Sprintf("%.3f", m.Accuracy)),
-			safeHTML(active),
-		}})
-	}
-	items, total := paginate(all, page, size)
-	data := s.base("Training", "training")
-	data["TrainingID"] = trainingID
-	data["Training"] = trainingID != ""
-	dt := buildDT("dt-models", "/training", "Search version or status", q, "/training", []string{"Version", "Status", "Progress", "Accuracy", "Active"}, items, page, size, total)
-	dt.RefreshURL = "/training"
-	dt.EmptyText = "Belum ada model. Jalankan Train untuk membuat versi pertama."
-	if wantsDTJSON(r) {
-		writeDTJSON(w, dt)
-		return
-	}
-	data["DT"] = dt
-	s.render(w, r, "training.html", data)
-}
-
 func (s *Server) pagePlayground(w http.ResponseWriter, r *http.Request) {
 	data := s.base("Playground", "playground")
 	if r.URL.Query().Get("error") != "" {
@@ -1116,43 +1065,55 @@ func (s *Server) playgroundSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/playground?error="+url.QueryEscape("image is required"), http.StatusSeeOther)
 		return
 	}
+	wpx, hpx, err := imageSize(data)
+	if err != nil {
+		http.Redirect(w, r, "/playground?error="+url.QueryEscape("file is not an image"), http.StatusSeeOther)
+		return
+	}
 	dets, err := s.face.DetectAll(data)
 	if err != nil || len(dets) == 0 {
 		http.Redirect(w, r, "/playground?error="+url.QueryEscape("no face detected"), http.StatusSeeOther)
 		return
 	}
-	type boxRow struct {
-		Box, Match, Status string
-		Distance           float64
-	}
-	rows := make([]boxRow, 0, len(dets))
+	results := make([]identifyDTO, 0, len(dets))
+	boxes := make([]map[string]any, 0, len(dets))
 	headline := identifyDTO{}
 	for i, d := range dets {
 		res := s.matchFace(d.Descriptor[:], "playground", reqID(r))
+		results = append(results, res)
 		if i == 0 {
 			headline = res
 		}
-		rows = append(rows, boxRow{
-			Box:   fmt.Sprintf("x=%d y=%d w=%d h=%d", d.Box.X, d.Box.Y, d.Box.W, d.Box.H),
-			Match: res.Match, Status: res.Status, Distance: res.Distance,
+		boxes = append(boxes, map[string]any{
+			"x": d.Box.X, "y": d.Box.Y, "w": d.Box.W, "h": d.Box.H,
+			"status": res.Status, "match": res.Match,
+			"distance": fmt.Sprintf("%.3f", res.Distance),
 		})
 	}
-	dtRows := make([]dtRow, 0, len(rows))
-	for _, b := range rows {
-		dtRows = append(dtRows, dtRow{Action: safeHTML("—"), Cells: []template.HTML{
-			safeHTML(stdhtml.EscapeString(b.Box)),
-			safeHTML(stdhtml.EscapeString(b.Match)),
-			safeHTML(fmt.Sprintf("%.3f", b.Distance)),
-			safeHTML(stdhtml.EscapeString(b.Status)),
-		}})
+
+	// Foto upload disimpan sekali; sekaligus jadi foto kandidat training kalau MATCH.
+	jpgs := s.normalizedJPEGs(data, dets)
+	uploadURL := ""
+	if len(jpgs) > 0 && len(jpgs[0]) > 0 {
+		dir := filepath.Join(s.cfg.PhotosDir(), "tmp")
+		if err := os.MkdirAll(dir, 0o750); err == nil {
+			path := filepath.Join(dir, uuid.Must(uuid.NewV7()).String()+".jpg")
+			if err := os.WriteFile(path, jpgs[0], 0o600); err == nil {
+				uploadURL = "/playground/photo/" + url.PathEscape(filepath.Base(path))
+				_ = path
+			}
+		}
 	}
+	s.captureReview(dets, results, jpgs, "playground")
+
 	out := map[string]any{
-		"Status": headline.Status, "Distance": headline.Distance, "Match": headline.Match,
-		"Count": len(dets),
-		"DT":    buildDT("dt-faces", "", "", "", "/playground", []string{"Box", "Match", "Distance", "Status"}, dtRows, 1, 100, len(dtRows)),
+		"Status": headline.Status, "Distance": fmt.Sprintf("%.3f", headline.Distance),
+		"Match": headline.Match, "Count": len(dets),
+		"Width": wpx, "Height": hpx, "Boxes": boxes, "UploadURL": uploadURL,
 	}
 	if headline.PersonID != "" {
-		out["PhotoURL"] = "/media/" + headline.PersonID
+		out["PhotoURL"] = "/media/" + url.PathEscape(headline.PersonID)
+		out["PersonURL"] = "/dataset/" + url.PathEscape(headline.PersonID)
 	}
 	s.notifyDashboard()
 	dataPage := s.base("Playground", "playground")
@@ -1160,261 +1121,19 @@ func (s *Server) playgroundSubmit(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "playground.html", dataPage)
 }
 
-// ---------- training ----------
-
-// startTrain godoc
-// @Summary Mulai training head
-// @Description Langsung 200; poll GET /model/{id} untuk progress.
-// @Tags models
-// @Produce json
-// @Success 200 {object} dto.Train
-// @Failure 409 {object} dto.Error
-// @Failure 422 {object} dto.Error
-// @Security ApiKeyAuth
-// @Router /train [post]
-func (s *Server) startTrain(w http.ResponseWriter, r *http.Request) {
-	models, _, _ := s.st.ListModels(1, 100)
-	for _, m := range models {
-		if m.Status == "training" {
-			s.fail(w, r, http.StatusConflict, "training already in progress")
-			return
-		}
-	}
-	vectors, err := s.st.AllVectors()
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "failed to read vectors")
-		return
-	}
-	samples := make([]train.Sample, 0, len(vectors))
-	counts := map[string]int{}
-	for _, v := range vectors {
-		emb, err := vector.DecodeEmbedding(v.Embedding)
-		if err != nil {
-			continue
-		}
-		samples = append(samples, train.Sample{PersonID: v.PersonID, Vector: emb})
-		counts[v.PersonID]++
-	}
-	if len(counts) < 2 || len(samples) < 20 {
-		s.fail(w, r, http.StatusUnprocessableEntity, "not enough training data (min 2 persons, 20 vectors)")
-		return
-	}
-	for pid, n := range counts {
-		_ = pid
-		if n < 5 {
-			s.fail(w, r, http.StatusUnprocessableEntity, "each person needs at least 5 vectors")
-			return
-		}
-	}
-	version, err := s.st.NextVersion()
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "failed to create version")
-		return
-	}
-	path := filepath.Join(s.cfg.ModelsDir(), version)
-	modelID, err := s.st.CreateTrainingModel(version, path, 128)
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "failed to save model")
-		return
-	}
-	s.notifyDashboard()
-	go s.runTraining(modelID, version, path, samples)
-	writeJSON(w, http.StatusOK, dto.Train{ModelID: modelID, Version: version, Status: "training", Progress: 0})
-}
-
-func (s *Server) runTraining(modelID, version, dir string, samples []train.Sample) {
-	lastNotify := -1
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = s.st.FailTraining(modelID)
-		}
-	}()
-	head, acc, err := train.Train(samples, 60, func(p int) {
-		if p > 99 {
-			p = 99
-		}
-		_ = s.st.SetProgress(modelID, p)
-		if p/10 != lastNotify {
-			lastNotify = p / 10
-			s.notifyDashboard()
-		}
-	})
-	if err != nil {
-		_ = s.st.FailTraining(modelID)
-		return
-	}
-	headPath := filepath.Join(dir, "head.json")
-	if err := head.Save(headPath); err != nil {
-		_ = s.st.FailTraining(modelID)
-		return
-	}
-	data, err := os.ReadFile(headPath) //nolint:gosec // path internal
-	if err != nil {
-		_ = s.st.FailTraining(modelID)
-		return
-	}
-	sum := sha256.Sum256(data)
-	if err := s.st.FinishTraining(modelID, acc, hex.EncodeToString(sum[:])); err != nil {
-		return
-	}
-	if s.settings.get("auto_activate_training", "true") != "false" {
-		if err := s.st.ActivateModel(modelID); err == nil {
-			s.reloadHead()
-		}
-	}
-	s.notifyDashboard()
-}
-
-func (s *Server) trainStatus(w http.ResponseWriter, r *http.Request) {
-	m, err := s.st.GetModel(r.PathValue("id"))
-	if err != nil {
+// serveTmpPhoto menyajikan foto upload sementara di storage/photos/tmp (nama file divalidasi).
+func (s *Server) serveTmpPhoto(w http.ResponseWriter, r *http.Request) {
+	name := filepath.Base(r.PathValue("name"))
+	if name == "" || strings.Contains(name, "..") || !strings.HasSuffix(name, ".jpg") {
 		http.NotFound(w, r)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": m.Status, "progress": m.Progress})
-}
-
-func (s *Server) dashTrain(w http.ResponseWriter, r *http.Request) {
-	// reuse startTrain lewat internal call
-	rec := &jsonRecorder{header: http.Header{}}
-	s.startTrain(rec, r)
-	http.Redirect(w, r, "/training", http.StatusSeeOther)
-}
-
-type jsonRecorder struct {
-	header http.Header
-	code   int
-	body   []byte
-}
-
-func (j *jsonRecorder) Header() http.Header { return j.header }
-func (j *jsonRecorder) Write(b []byte) (int, error) {
-	j.body = append(j.body, b...)
-	return len(b), nil
-}
-func (j *jsonRecorder) WriteHeader(code int) { j.code = code }
-
-func (s *Server) dashActivate(w http.ResponseWriter, r *http.Request) {
-	_ = s.st.ActivateModel(r.PathValue("id"))
-	s.reloadHead()
-	s.notifyDashboard()
-	http.Redirect(w, r, "/training", http.StatusSeeOther)
-}
-
-func (s *Server) dashDeleteModel(w http.ResponseWriter, r *http.Request) {
-	path, err := s.st.SoftDeleteModel(r.PathValue("id"))
-	if err == nil && path != "" && path != "@embed" {
-		_ = os.RemoveAll(path) //nolint:gosec // path dari DB, storage/models
-	}
-	s.notifyDashboard()
-	http.Redirect(w, r, "/training", http.StatusSeeOther)
-}
-
-// ---------- API models ----------
-
-func modelDTO(m store.Model) dto.Model {
-	del := ""
-	if m.DeletedAt.Valid {
-		del = m.DeletedAt.Time.Format(time.RFC3339)
-	}
-	return dto.Model{
-		ID: m.ID, Version: m.Version, Status: m.Status, Progress: m.Progress,
-		Accuracy: m.Accuracy, Active: m.Active,
-		Created: m.CreatedAt.Format(time.RFC3339), DeletedAt: del,
-	}
-}
-
-// listModels godoc
-// @Summary List model
-// @Tags models
-// @Produce json
-// @Param page query int false "page"
-// @Param per_page query int false "page size"
-// @Success 200 {object} dto.ModelPage
-// @Security ApiKeyAuth
-// @Router /models [get]
-func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
-	page, size := pageParams(r, s.pageSize())
-	models, total, err := s.st.ListModels(page, size)
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "failed to read models")
+	path := filepath.Join(s.cfg.PhotosDir(), "tmp", name)
+	if _, err := os.Stat(path); err != nil {
+		http.NotFound(w, r)
 		return
 	}
-	out := make([]dto.Model, 0, len(models))
-	for _, m := range models {
-		out = append(out, modelDTO(m))
-	}
-	writeJSON(w, http.StatusOK, dto.ModelPage{Data: out, Page: page, PerPage: size, Total: total})
-}
-
-// getModel godoc
-// @Summary Detail model / status training
-// @Tags models
-// @Produce json
-// @Param id path string true "model id"
-// @Success 200 {object} dto.Model
-// @Failure 404 {object} dto.Error
-// @Security ApiKeyAuth
-// @Router /model/{id} [get]
-func (s *Server) getModel(w http.ResponseWriter, r *http.Request) {
-	m, err := s.st.GetModel(r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		s.fail(w, r, http.StatusNotFound, "model not found")
-		return
-	}
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "failed to read models")
-		return
-	}
-	writeJSON(w, http.StatusOK, modelDTO(m))
-}
-
-// activateModel godoc
-// @Summary Aktifkan model
-// @Tags models
-// @Param id path string true "model id"
-// @Success 200 {object} map[string]string
-// @Failure 409 {object} dto.Error
-// @Security ApiKeyAuth
-// @Router /model/{id}/activate [post]
-func (s *Server) activateModel(w http.ResponseWriter, r *http.Request) {
-	if err := s.st.ActivateModel(r.PathValue("id")); err != nil {
-		s.fail(w, r, http.StatusConflict, "model cannot be activated")
-		return
-	}
-	s.reloadHead()
-	s.notifyDashboard()
-	m, _ := s.st.ActiveModel()
-	writeJSON(w, http.StatusOK, map[string]string{"active_version": m.Version})
-}
-
-// deleteModel godoc
-// @Summary Soft delete model
-// @Tags models
-// @Param id path string true "model id"
-// @Success 204
-// @Failure 409 {object} dto.Error
-// @Security ApiKeyAuth
-// @Router /model/{id} [delete]
-func (s *Server) deleteModel(w http.ResponseWriter, r *http.Request) {
-	path, err := s.st.SoftDeleteModel(r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		s.fail(w, r, http.StatusNotFound, "model not found")
-		return
-	}
-	if errors.Is(err, store.ErrActiveModel) {
-		s.fail(w, r, http.StatusConflict, "active model cannot be deleted")
-		return
-	}
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "failed to delete model")
-		return
-	}
-	if path != "" && path != "@embed" {
-		_ = os.RemoveAll(path) //nolint:gosec // path dari DB, storage/models
-	}
-	s.notifyDashboard()
-	w.WriteHeader(http.StatusNoContent)
+	http.ServeFile(w, r, path) //nolint:gosec // path sudah dibatasi ke photos/tmp
 }
 
 // ---------- reusable data table ----------
@@ -1564,4 +1283,137 @@ func buildDT(id, searchURL, placeholder, q, baseURL string, headers []string, ro
 		})
 	}
 	return d
+}
+
+// ---------- training berbasis review ----------
+
+// captureReview menyimpan satu kandidat training dari hasil identifikasi.
+// Aturan (PLAN §3.2): hanya MATCH dengan distance > 0, maksimal satu per request
+// (distance terkecil), foto disimpan sebagai JPEG normalisasi di storage/photos/tmp.
+func (s *Server) captureReview(dets []face.Detection, results []identifyDTO, jpgs [][]byte, source string) {
+	best := -1
+	for i, res := range results {
+		if res.Status != "MATCH" || res.Distance <= 0 || res.PersonID == "" {
+			continue
+		}
+		if best == -1 || res.Distance < results[best].Distance {
+			best = i
+		}
+	}
+	if best == -1 || best >= len(dets) || best >= len(jpgs) {
+		return
+	}
+	d := dets[best]
+	jpg := jpgs[best]
+	if len(jpg) == 0 {
+		return
+	}
+	dir := filepath.Join(s.cfg.PhotosDir(), "tmp")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return
+	}
+	path := filepath.Join(dir, uuid.Must(uuid.NewV7()).String()+".jpg")
+	if err := os.WriteFile(path, jpg, 0o600); err != nil {
+		return
+	}
+	emb, err := store.EncodeEmbedding(d.Descriptor[:])
+	if err != nil {
+		s.removePhoto(path)
+		return
+	}
+	box := fmt.Sprintf(`{"x":%d,"y":%d,"w":%d,"h":%d}`, d.Box.X, d.Box.Y, d.Box.W, d.Box.H)
+	if _, err := s.st.CreateReview(results[best].PersonID, results[best].Distance, path, box, emb); err != nil {
+		s.removePhoto(path)
+		return
+	}
+	_ = source
+	s.notifyDashboard()
+}
+
+func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
+	pending, _ := s.st.CountReviews()
+	data := s.base("Training", "training")
+	data["Pending"] = pending
+	rev, err := s.st.RandomPendingReview()
+	if errors.Is(err, store.ErrNotFound) {
+		if wantsDTJSON(r) {
+			writeJSON(w, http.StatusOK, map[string]any{"pending": 0, "review": nil})
+			return
+		}
+		s.render(w, r, "training.html", data)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if wantsDTJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]any{"pending": pending, "review": reviewDTO(rev)})
+		return
+	}
+	photo := "/training/photo/" + url.PathEscape(rev.ID)
+	data["Review"] = map[string]any{
+		"ID": rev.ID, "Name": rev.Person, "Distance": fmt.Sprintf("%.3f", rev.Distance),
+		"PhotoURL": photo, "Box": rev.BoxJSON,
+		"PersonURL":   "/dataset/" + url.PathEscape(rev.PersonID),
+		"PersonPhoto": "/media/" + url.PathEscape(rev.PersonID),
+		"Created":     rev.CreatedAt.Format("02 Jan 2006 15:04"),
+	}
+	s.render(w, r, "training.html", data)
+}
+
+// reviewDTO bentuk JSON untuk refresh CSR halaman training.
+func reviewDTO(rev store.Review) map[string]any {
+	return map[string]any{
+		"id": rev.ID, "name": rev.Person, "distance": rev.Distance,
+		"photo_url":    "/training/photo/" + url.PathEscape(rev.ID),
+		"person_photo": "/media/" + url.PathEscape(rev.PersonID),
+		"person_url":   "/dataset/" + url.PathEscape(rev.PersonID),
+		"created":      rev.CreatedAt.Format("02 Jan 2006 15:04"),
+	}
+}
+
+// serveReviewPhoto menyajikan foto review; hanya untuk sesi dashboard.
+func (s *Server) serveReviewPhoto(w http.ResponseWriter, r *http.Request) {
+	rev, err := s.st.ReviewByID(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !strings.HasPrefix(filepath.Clean(rev.PhotoPath), filepath.Clean(s.cfg.PhotosDir())+string(os.PathSeparator)) {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, rev.PhotoPath) //nolint:gosec // path divalidasi di bawah photos dir
+}
+
+// decideReview memproses tombol Ya/Tidak: approve menambah satu vektor, lalu file + baris dibuang.
+func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
+	approve := r.FormValue("decision") == "approve"
+	photo, err := s.st.ConsumeReview(r.PathValue("id"), approve)
+	if errors.Is(err, store.ErrNotFound) {
+		http.Redirect(w, r, "/training", http.StatusSeeOther)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.removePhoto(photo)
+	s.notifyDashboard()
+	http.Redirect(w, r, "/training", http.StatusSeeOther)
+}
+
+// normalizedJPEGs menormalkan foto upload satu kali (JPEG) untuk dipakai sebagai
+// foto kandidat review. Satu potongan per wajah agar mudah dipilih handler.
+func (s *Server) normalizedJPEGs(raw []byte, dets []face.Detection) [][]byte {
+	jpg, _, _, err := face.DecodeBytes(raw)
+	if err != nil {
+		return nil
+	}
+	out := make([][]byte, len(dets))
+	for i := range out {
+		out[i] = jpg
+	}
+	return out
 }

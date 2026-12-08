@@ -79,6 +79,12 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await page.click('button:has-text("Create key")');
     const apiKey = (await page.locator(".key-copy").getAttribute("data-copy"))!.trim();
     expect(apiKey.length).toBeGreaterThan(20);
+
+    // endpoint model/training lama sudah tidak ada
+    for (const p of ["/api/v1/models", "/api/v1/train"]) {
+      const res = await request.post(`${baseURL}${p}`, { headers: { "X-API-Key": apiKey } });
+      expect([404, 405]).toContain(res.status());
+    }
     // key baru bisa diklik untuk copy, dan tabel hanya menampilkan prefix + suffix
     await expect(page.locator(".key-copy code")).toHaveText(apiKey);
     await expect(page.locator(".dt-table thead")).toContainText("Suffix");
@@ -156,19 +162,11 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await page.fill('input[name="q"]', "");
     await expect(page.locator("table")).toContainText("maudy-ayunda");
 
-    // training
+    // training berbasis review: halaman baru tanpa "Train new head"/model versions
     await page.goto("/training");
-    await page.click('button:has-text("Train")');
-    await expect(page).toHaveURL(/training/);
-    await expect
-      .poll(async () => {
-        const res = await request.get(`${baseURL}/api/v1/models`, { headers: { "X-API-Key": apiKey } });
-        const body = await res.json();
-        return (body.data as Array<{ version: string; status: string; active: boolean }>).find((m) => m.version !== "v0")?.status;
-      }, { timeout: 60_000 })
-      .toBe("ready");
-    await page.goto("/training");
-    await expect(page.locator("table")).toContainText("ready");
+    await expect(page.locator("h1")).toHaveText("Training");
+    await expect(page.getByText("Train new head")).toHaveCount(0);
+    await expect(page.locator("table")).toHaveCount(0);
 
     // hapus vektor: dialog konfirmasi reusable (bukan window.confirm) wajib muncul.
     // Ditaruh setelah training agar jumlah vektor masih memenuhi syarat minimum.
@@ -196,11 +194,30 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator("h1")).toHaveText("Tambah vektor");
     await page.goto("/dataset");
 
-    // playground: uji gambar yang bukan enrollment
+    // playground: hasil 2 sisi + kotak wajah, tanpa datatable
     await page.goto("/playground");
     await page.setInputFiles('input[type="file"]', path.join(root, "uji", "raffi-ahmad-3.jpg"));
-    await page.click('button:has-text("Run test")');
-    await expect(page.locator("body")).toContainText("MATCH");
+    await page.click('button:has-text("Uji foto")');
+    await expect(page.locator(".review-photo img")).toBeVisible();
+    await expect(page.locator(".face-box").first()).toBeVisible();
+    await expect(page.locator(".dt-table")).toHaveCount(0);
+    await expect(page.locator(".review-side")).toContainText("MATCH");
+
+    // kandidat review muncul di /training, lalu diputuskan Ya/Tidak
+    await page.goto("/training");
+    const decideVisible = await page.locator('button:has-text("Ya, tambah vektor")').count();
+    if (decideVisible > 0) {
+      const before = await request.get(`${baseURL}/api/v1/persons`, { headers: { "X-API-Key": apiKey } });
+      const beforeBody = await before.json();
+      const target = (beforeBody.data as Array<{ id: string; name: string; vectors: number }>)
+        .find((p) => p.name === "raffi-baru")!;
+      await page.click('button:has-text("Ya, tambah vektor")');
+      await expect(page).toHaveURL(/training/);
+      const after = await request.get(`${baseURL}/api/v1/persons`, { headers: { "X-API-Key": apiKey } });
+      const afterBody = await after.json();
+      const updated = (afterBody.data as Array<{ id: string; vectors: number }>).find((p) => p.id === target.id)!;
+      expect(updated.vectors).toBe(target.vectors + 1);
+    }
 
     // setting: threshold
     await page.goto("/setting");

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -61,38 +62,84 @@ func TestPersonVectorsAndNearest(t *testing.T) {
 	}
 }
 
-func TestModelsLifecycle(t *testing.T) {
+func TestReviewLifecycle(t *testing.T) {
 	st := openTest(t)
-	if err := st.SeedV0(); err != nil {
-		t.Fatal(err)
-	}
-	active, err := st.ActiveModel()
-	if err != nil || active.Version != "v0" {
-		t.Fatalf("active = %+v, %v", active, err)
-	}
-	v, err := st.NextVersion()
-	if err != nil || v != "v1" {
-		t.Fatalf("version = %q, %v", v, err)
-	}
-	id, err := st.CreateTrainingModel(v, "models/v1", 128)
+	alice, err := st.CreatePerson("alice", "", [][]byte{enc(t, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProgress(id, 40); err != nil {
+	emb := enc(t, 2)
+	id, err := st.CreateReview(alice, 0.31, "photos/tmp/a.jpg", `{"x":1,"y":2,"w":3,"h":4}`, emb)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.FinishTraining(id, 0.9, "abc"); err != nil {
+	if n, err := st.CountReviews(); err != nil || n != 1 {
+		t.Fatalf("count = %d, %v", n, err)
+	}
+	if r, err := st.RandomPendingReview(); err != nil || r.ID != id || r.Person != "alice" {
+		t.Fatalf("random review = %+v, %v", r, err)
+	}
+
+	// approve menambah tepat satu vektor, baris review hilang, path dikembalikan
+	path, err := st.ConsumeReview(id, true)
+	if err != nil || path != "photos/tmp/a.jpg" {
+		t.Fatalf("consume = %q, %v", path, err)
+	}
+	p, err := st.GetPerson(alice)
+	if err != nil || p.Vectors != 2 {
+		t.Fatalf("vektor setelah approve = %d, %v", p.Vectors, err)
+	}
+	if _, err := st.RandomPendingReview(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("review harus habis, err = %v", err)
+	}
+
+	// reject tidak menambah vektor
+	id2, err := st.CreateReview(alice, 0.4, "photos/tmp/b.jpg", "{}", emb)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ActivateModel(id); err != nil {
+	if _, err := st.ConsumeReview(id2, false); err != nil {
 		t.Fatal(err)
 	}
-	active, _ = st.ActiveModel()
-	if active.Version != "v1" {
-		t.Fatalf("active = %q", active.Version)
+	if p, _ := st.GetPerson(alice); p.Vectors != 2 {
+		t.Fatalf("vektor setelah reject = %d", p.Vectors)
 	}
-	if _, err := st.SoftDeleteModel(id); err == nil {
-		t.Fatal("model aktif tidak boleh dihapus")
+
+	// distance 0 ditolak
+	if _, err := st.CreateReview(alice, 0, "photos/tmp/c.jpg", "{}", emb); err == nil {
+		t.Fatal("distance 0 harus ditolak")
+	}
+	// person dihapus -> review ikut hilang (ON DELETE CASCADE)
+	if _, err := st.CreateReview(alice, 0.5, "photos/tmp/d.jpg", "{}", emb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeletePerson(alice); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountReviews(); n != 0 {
+		t.Fatalf("review person terhapus = %d", n)
+	}
+}
+
+func TestPruneReviews(t *testing.T) {
+	st := openTest(t)
+	alice, err := st.CreatePerson("alice", "", [][]byte{enc(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateReview(alice, 0.3, "photos/tmp/a.jpg", "{}", enc(t, 2)); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := st.PruneReviews(24 * time.Hour)
+	if err != nil || len(paths) != 0 {
+		t.Fatalf("review baru tidak boleh dipangkas: %v %v", paths, err)
+	}
+	paths, err = st.PruneReviews(-time.Hour)
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("prune = %v, %v", paths, err)
+	}
+	if n, _ := st.CountReviews(); n != 0 {
+		t.Fatalf("sisa review = %d", n)
 	}
 }
 
@@ -126,7 +173,7 @@ func TestRecentActivityLastHour(t *testing.T) {
 	}{
 		{alice, "MATCH"}, {alice, "MATCH"}, {bob, "MATCH"}, {alice, "UNKNOWN"},
 	} {
-		if err := st.InsertIdentifyLog(row.pid, "", "req", 0.3, row.status, "api"); err != nil {
+		if err := st.InsertIdentifyLog(row.pid, "req", 0.3, row.status, "api"); err != nil {
 			t.Fatal(err)
 		}
 	}

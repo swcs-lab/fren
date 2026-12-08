@@ -1,6 +1,6 @@
 // @title sawang-face-recognition
 // @version 1.0
-// @description Enroll wajah, identify single/multi wajah, dan training head dari vektor.
+// @description Enroll wajah, identify single/multi wajah, dan review kandidat MATCH.
 // @BasePath /api/v1
 // @securityDefinitions.apikey ApiKeyAuth
 // @in header
@@ -51,9 +51,6 @@ func run() error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
-	if err := st.SeedV0(); err != nil {
-		return err
-	}
 	if cfg.BootstrapAPIKey != "" {
 		kp, ks := auth.KeyParts(cfg.BootstrapAPIKey)
 		if err := st.BootstrapKey("bootstrap", cfg.BootstrapAPIKey, auth.HashAPIKey(cfg.BootstrapAPIKey), kp, ks); err != nil {

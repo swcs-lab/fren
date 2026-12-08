@@ -4,13 +4,12 @@
   <article class="card analytics">
     <header class="card-head">
       <h3>Recognition analytics</h3>
-      <span class="pill blue">model {{.ActiveModel}}</span>
     </header>
     <div class="analytics-grid">
       <div><span>Match (7d)</span><strong>{{.Stats.Match7d}}</strong></div>
       <div><span>Unknown (7d)</span><strong>{{.Stats.Unknown7d}}</strong></div>
       <div><span>Match rate</span><strong>{{.Stats.MatchRate}}%</strong></div>
-      <div><span>Model accuracy</span><strong>{{.Stats.Accuracy}}</strong></div>
+      <div><span>Menunggu training</span><strong>{{.Stats.Pending}}</strong></div>
     </div>
     {{if gt .Stats.Last7 0}}
     <div class="chart-box mini">
@@ -23,7 +22,7 @@
 
   <article class="card stat">
     <span class="stat-label">Vectors</span>
-    <div class="stat-row"><strong>{{.Stats.Vectors}}</strong><span class="trend up">{{if eq .Stats.Models 1}}1 model{{else}}{{.Stats.Models}} models{{end}}</span></div>
+    <div class="stat-row"><strong>{{.Stats.Vectors}}</strong><span class="trend up">vektor referensi</span></div>
     <p class="muted">Total stored vectors</p>
     <div class="spark-wrap"><canvas class="spark" data-series='{{.ChartJSON}}' data-key="values" aria-label="Vector distribution"></canvas></div>
   </article>

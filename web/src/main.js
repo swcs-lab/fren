@@ -5,6 +5,7 @@ import "./login.css";
 import "./legacy.js";
 import { chartConfig, donutConfig, sparkConfig } from "./chart.js";
 import { initSidebar, initTheme, initToasts, toast } from "./ui.js";
+import { initPhotoInputs } from "./photo-input.js";
 
 let charts = [];
 
@@ -53,12 +54,14 @@ window.__dtAnimateRows = function (dt) {
 initTheme();
 initSidebar();
 initToasts();
+initPhotoInputs();
 window.__toast = toast;
 initCharts();
 animatePage();
 
 document.body.addEventListener("htmx:afterSwap", () => {
   initCharts();
+  initPhotoInputs();
   animatePage();
 });
 window.addEventListener("themechange", initCharts);

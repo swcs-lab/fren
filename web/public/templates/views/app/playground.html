@@ -2,17 +2,27 @@
 {{template "pageheader" .}}
 <section class="card">
   <form method="post" action="/playground" enctype="multipart/form-data" class="row">
-    <input type="file" name="image" accept="image/png,image/jpeg" required>
-    <button class="primary">Run test</button>
+    {{template "photo-input" (dict "Name" "image" "ID" "playground-photo" "Multiple" false "Label" "Foto yang akan diuji")}}
+    <button class="primary">Uji foto</button>
   </form>
 </section>
 {{if .Result}}
-<section class="card">
-  <h2>Result</h2>
-  <p>{{.Result.Status}} · distance {{printf "%.3f" .Result.Distance}} · faces {{.Result.Count}}</p>
-  {{if .Result.Match}}<p>Match: <b>{{.Result.Match}}</b></p>{{end}}
-  {{if .Result.PhotoURL}}<img class="avatar" src="{{.Result.PhotoURL}}" alt="reference photo">{{end}}
-  {{template "datatable" .Result.DT}}
+<section class="card review-card">
+  <div class="review-grid">
+    <figure class="review-photo" style="--ar: {{.Result.Width}} / {{.Result.Height}}">
+      {{if .Result.UploadURL}}<img src="{{.Result.UploadURL}}" alt="Foto yang diuji" width="{{.Result.Width}}" height="{{.Result.Height}}">{{end}}
+      {{range .Result.Boxes}}
+      <span class="face-box" style="left: calc({{.x}} / {{$.Result.Width}} * 100%); top: calc({{.y}} / {{$.Result.Height}} * 100%); width: calc({{.w}} / {{$.Result.Width}} * 100%); height: calc({{.h}} / {{$.Result.Height}} * 100%)" data-status="{{.status}}"></span>
+      {{end}}
+    </figure>
+    <aside class="review-side">
+      <p class="muted">Hasil</p>
+      <p><b>{{.Result.Status}}</b> · distance {{.Result.Distance}} · {{.Result.Count}} wajah</p>
+      {{if .Result.PhotoURL}}<img class="avatar" src="{{.Result.PhotoURL}}" alt="Foto {{.Result.Match}}">{{end}}
+      {{if .Result.Match}}<h3>{{.Result.Match}}</h3>{{else}}<h3 class="muted">Tidak dikenali</h3>{{end}}
+      {{if .Result.PersonURL}}<a class="btn-ghost" href="{{.Result.PersonURL}}" hx-get="{{.Result.PersonURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Buka person</a>{{end}}
+    </aside>
+  </div>
 </section>
 {{end}}
 {{end}}

@@ -2,9 +2,7 @@
 {{template "pageheader" .}}
 <section class="card">
   <form method="post" action="{{.Action}}" enctype="multipart/form-data" class="stack">
-    <label for="image">Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)
-      <input id="image" type="file" name="image" accept="image/png,image/jpeg" multiple required>
-    </label>
+    {{template "photo-input" (dict "Name" "image" "ID" "new-vector-photo" "Multiple" true "Label" "Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)")}}
     <div class="row">
       <button class="primary">Simpan</button>
       <a class="btn-ghost" href="{{.BackURL}}" hx-get="{{.BackURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Batal</a>

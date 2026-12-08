@@ -5,9 +5,7 @@
     <label for="name">Nama person
       <input id="name" name="name" required maxlength="64" placeholder="misal maudy-ayunda">
     </label>
-    <label for="image">Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)
-      <input id="image" type="file" name="image" accept="image/png,image/jpeg" multiple required>
-    </label>
+    {{template "photo-input" (dict "Name" "image" "ID" "new-person-photo" "Multiple" true "Label" "Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)")}}
     <div class="row">
       <button class="primary">Simpan</button>
       <a class="btn-ghost" href="/dataset" hx-get="/dataset" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Batal</a>

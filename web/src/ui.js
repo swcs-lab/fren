@@ -69,7 +69,7 @@ export function initSidebar() {
 }
 
 function SIDEBAR_TEXT(sidebar) {
-  return sidebar.querySelectorAll(".brand-text, .nav-label, .nav-item span, .logout span");
+  return sidebar.querySelectorAll(".brand-text, .nav-item span, .logout span");
 }
 
 // Transisi tema: fade singkat lewat overlay supaya tidak "flash bang".

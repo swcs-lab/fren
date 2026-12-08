@@ -1,17 +1,46 @@
 {{define "content"}}
 {{template "pageheader" .}}
-<section class="card"{{if .Training}} data-training="{{.TrainingID}}"{{end}}>
-  <div class="row">
-    <div>
-      <h2>Train new head</h2>
-      <p class="muted">The base is always dlib v0; the dataset comes from existing vectors. Vectors are never modified.</p>
-    </div>
-    <form method="post" action="/training/train"><button class="primary">Train</button></form>
+{{if .Review}}
+<section class="card review-card">
+  <header class="review-head">
+    <h2>Latih dari hasil identifikasi</h2>
+    <span class="pill amber">{{.Pending}} menunggu</span>
+  </header>
+  <div class="review-grid">
+    <figure class="review-photo">
+      <img src="{{.Review.PhotoURL}}" alt="Foto yang diidentifikasi" width="640" height="480">
+      <span class="review-badge">{{.Review.Distance}}</span>
+    </figure>
+    <aside class="review-side">
+      <p class="muted">Cocok dengan</p>
+      <img class="avatar" src="{{.Review.PersonPhoto}}" alt="Foto {{.Review.Name}}">
+      <h3>{{.Review.Name}}</h3>
+      <p class="muted">distance {{.Review.Distance}} · masuk {{.Review.Created}}</p>
+      <a class="btn-ghost" href="{{.Review.PersonURL}}" hx-get="{{.Review.PersonURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Buka person</a>
+    </aside>
   </div>
-  {{if .Training}}<p class="muted">Training in progress… <b id="pct">0</b>%</p>{{end}}
+  <div class="review-actions">
+    <form method="post" action="/training/review/{{.Review.ID}}">
+      <input type="hidden" name="decision" value="approve">
+      <button class="primary review-btn" type="submit">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+        Ya, tambah vektor
+      </button>
+    </form>
+    <form method="post" action="/training/review/{{.Review.ID}}">
+      <input type="hidden" name="decision" value="reject">
+      <button class="danger review-btn" type="submit">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>
+        Tidak
+      </button>
+    </form>
+  </div>
 </section>
+{{else}}
 <section class="card">
-  <h2>Model versions</h2>
-  {{template "datatable" .DT}}
+  <h2>Belum ada kandidat</h2>
+  <p class="muted">Tidak ada hasil identifikasi MATCH yang menunggu. Jalankan identifikasi dari Playground atau API; hasil dengan distance di atas nol akan muncul di sini.</p>
+  <a class="btn-ghost" href="/playground" hx-get="/playground" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Buka Playground</a>
 </section>
+{{end}}
 {{end}}

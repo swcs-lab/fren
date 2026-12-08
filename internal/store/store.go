@@ -1,4 +1,4 @@
-// Package store menyimpan semua state di SQLite (persons, vectors, models, api_keys, logs, settings).
+// Package store menyimpan semua state di SQLite (persons, vectors, reviews, api_keys, logs, settings).
 package store
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/viant/sqlite-vec/vector"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 type Person struct {
 	ID        string
@@ -31,20 +31,17 @@ type Vector struct {
 	Embedding []byte
 }
 
-type Model struct {
+// Review adalah kandidat training: satu wajah MATCH beserta fotonya.
+// Baris dihapus setelah diputuskan Ya/Tidak (bukan ditandai).
+type Review struct {
 	ID        string
-	Version   string
-	Name      string
-	BaseID    string
-	Path      string
-	Dim       int
-	Accuracy  float64
-	Status    string
-	Progress  int
-	Checksum  string
-	Active    bool
+	PersonID  string
+	Person    string
+	Distance  float64
+	PhotoPath string
+	BoxJSON   string
+	Embedding []byte
 	CreatedAt time.Time
-	DeletedAt sql.NullTime
 }
 
 type APIKey struct {
@@ -67,7 +64,6 @@ type Match struct {
 type Stats struct {
 	Persons    int
 	Vectors    int
-	Models     int
 	Identifies int
 	PerPerson  []struct {
 		Name    string
@@ -124,14 +120,15 @@ func (s *Store) migrate() error {
 			embedding BLOB NOT NULL,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE INDEX IF NOT EXISTS vectors_person_id ON vectors(person_id)`,
-		`CREATE TABLE IF NOT EXISTS models (
-			id TEXT PRIMARY KEY, version TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-			base_model_id TEXT REFERENCES models(id), path TEXT NOT NULL,
-			dim INTEGER NOT NULL, accuracy REAL NOT NULL DEFAULT 0,
-			status TEXT NOT NULL DEFAULT 'ready', progress INTEGER NOT NULL DEFAULT 0,
-			checksum TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 0,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted_at DATETIME)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS models_one_active ON models(active) WHERE active = 1`,
+		`CREATE TABLE IF NOT EXISTS identify_reviews (
+			id TEXT PRIMARY KEY,
+			person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+			distance REAL NOT NULL CHECK (distance > 0),
+			photo_path TEXT NOT NULL,
+			box_json TEXT NOT NULL,
+			embedding BLOB NOT NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE INDEX IF NOT EXISTS identify_reviews_created ON identify_reviews(created_at)`,
 		`CREATE TABLE IF NOT EXISTS api_keys (
 			id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL,
 			suffix TEXT NOT NULL DEFAULT '',
@@ -140,7 +137,6 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS identify_log (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			person_id TEXT REFERENCES persons(id) ON DELETE SET NULL,
-			model_id TEXT REFERENCES models(id) ON DELETE SET NULL,
 			distance REAL NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL,
 			request_id TEXT NOT NULL DEFAULT '',
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
@@ -169,10 +165,53 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migrate suffix: %w", err)
 		}
 	}
+	if err := dropModelTraces(tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// dropModelTraces menghapus tabel models dan kolom identify_log.model_id.
+// Idempoten: aman di DB yang belum punya keduanya.
+func dropModelTraces(tx *sql.Tx) error {
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS models_one_active`); err != nil {
+		return fmt.Errorf("migrate: drop index: %w", err)
+	}
+	if _, err := tx.Exec(`DROP TABLE IF EXISTS models`); err != nil {
+		return fmt.Errorf("migrate: drop models: %w", err)
+	}
+	var hasCol int
+	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('identify_log') WHERE name='model_id'`).Scan(&hasCol); err != nil {
+		return fmt.Errorf("migrate: cek kolom model_id: %w", err)
+	}
+	if hasCol == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(`ALTER TABLE identify_log DROP COLUMN model_id`); err == nil {
+		return nil
+	}
+	// fallback SQLite tanpa DROP COLUMN: bangun ulang tabel tanpa kolom itu.
+	for _, q := range []string{
+		`CREATE TABLE identify_log_new (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			person_id TEXT REFERENCES persons(id) ON DELETE SET NULL,
+			distance REAL NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL,
+			request_id TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`INSERT INTO identify_log_new (id, person_id, distance, status, source, request_id, created_at)
+			SELECT id, person_id, distance, status, source, request_id, created_at FROM identify_log`,
+		`DROP TABLE identify_log`,
+		`ALTER TABLE identify_log_new RENAME TO identify_log`,
+		`CREATE INDEX IF NOT EXISTS identify_log_created_at ON identify_log(created_at)`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return fmt.Errorf("migrate: rebuild identify_log: %w", err)
+		}
+	}
+	return nil
 }
 
 // ---------- settings ----------
@@ -379,144 +418,104 @@ func (s *Store) Nearest(embedding []byte) (Match, error) {
 	return m, err
 }
 
-// ---------- models ----------
+// ---------- reviews (kandidat training) ----------
 
-func (s *Store) SeedV0() error {
-	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM models`).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
-	_, err := s.db.Exec(`INSERT INTO models(id, version, name, path, dim, status, progress, active)
-		VALUES(?, 'v0', 'dlib baseline', '@embed', 128, 'ready', 100, 1)`, uuid.Must(uuid.NewV7()).String())
-	return err
-}
-
-func (s *Store) ActiveModel() (Model, error) {
-	m := Model{}
-	err := s.db.QueryRow(`SELECT id, version, name, COALESCE(base_model_id,''), path, dim, accuracy,
-		status, progress, checksum, active, created_at, deleted_at
-		FROM models WHERE active=1 AND deleted_at IS NULL`).
-		Scan(&m.ID, &m.Version, &m.Name, &m.BaseID, &m.Path, &m.Dim, &m.Accuracy,
-			&m.Status, &m.Progress, &m.Checksum, &m.Active, &m.CreatedAt, &m.DeletedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return m, ErrNotFound
-	}
-	return m, err
-}
-
-func (s *Store) GetModel(id string) (Model, error) {
-	m := Model{}
-	err := s.db.QueryRow(`SELECT id, version, name, COALESCE(base_model_id,''), path, dim, accuracy,
-		status, progress, checksum, active, created_at, deleted_at FROM models WHERE id=?`, id).
-		Scan(&m.ID, &m.Version, &m.Name, &m.BaseID, &m.Path, &m.Dim, &m.Accuracy,
-			&m.Status, &m.Progress, &m.Checksum, &m.Active, &m.CreatedAt, &m.DeletedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return m, ErrNotFound
-	}
-	return m, err
-}
-
-func (s *Store) ListModels(page, size int) ([]Model, int, error) {
-	var total int
-	if err := s.db.QueryRow(`SELECT count(*) FROM models WHERE deleted_at IS NULL`).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := s.db.Query(`SELECT id, version, name, COALESCE(base_model_id,''), path, dim, accuracy,
-		status, progress, checksum, active, created_at, deleted_at
-		FROM models WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ? OFFSET ?`, size, (page-1)*size)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Model
-	for rows.Next() {
-		var m Model
-		if err := rows.Scan(&m.ID, &m.Version, &m.Name, &m.BaseID, &m.Path, &m.Dim, &m.Accuracy,
-			&m.Status, &m.Progress, &m.Checksum, &m.Active, &m.CreatedAt, &m.DeletedAt); err != nil {
-			return nil, 0, err
-		}
-		out = append(out, m)
-	}
-	return out, total, rows.Err()
-}
-
-func (s *Store) NextVersion() (string, error) {
-	var max int
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(CAST(SUBSTR(version,2) AS INTEGER)), 0) FROM models`).Scan(&max); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("v%d", max+1), nil
-}
-
-func (s *Store) CreateTrainingModel(version, path string, dim int) (string, error) {
-	var baseID string
-	if err := s.db.QueryRow(`SELECT id FROM models WHERE version='v0'`).Scan(&baseID); err != nil {
-		return "", err
+// CreateReview menyimpan satu kandidat review; distance harus > 0 (dijaga juga oleh CHECK).
+func (s *Store) CreateReview(personID string, distance float64, photoPath, boxJSON string, embedding []byte) (string, error) {
+	if distance <= 0 {
+		return "", errors.New("review: distance harus lebih dari nol")
 	}
 	id := uuid.Must(uuid.NewV7()).String()
-	_, err := s.db.Exec(`INSERT INTO models(id, version, name, base_model_id, path, dim, status, progress)
-		VALUES(?, ?, ?, ?, ?, ?, 'training', 0)`, id, version, "head "+version, baseID, path, dim)
+	_, err := s.db.Exec(`INSERT INTO identify_reviews(id, person_id, distance, photo_path, box_json, embedding)
+		VALUES(?, ?, ?, ?, ?, ?)`, id, personID, distance, photoPath, boxJSON, embedding)
 	return id, err
 }
 
-func (s *Store) SetProgress(id string, p int) error {
-	_, err := s.db.Exec(`UPDATE models SET progress=? WHERE id=?`, p, id)
-	return err
+const reviewCols = `SELECT r.id, r.person_id, COALESCE(p.name,''), r.distance, r.photo_path, r.box_json, r.embedding, r.created_at
+	FROM identify_reviews r LEFT JOIN persons p ON p.id=r.person_id`
+
+func scanReview(scan func(...any) error) (Review, error) {
+	var r Review
+	err := scan(&r.ID, &r.PersonID, &r.Person, &r.Distance, &r.PhotoPath, &r.BoxJSON, &r.Embedding, &r.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	return r, err
 }
 
-func (s *Store) FinishTraining(id string, accuracy float64, checksum string) error {
-	_, err := s.db.Exec(`UPDATE models SET status='ready', progress=100, accuracy=?, checksum=? WHERE id=?`,
-		accuracy, checksum, id)
-	return err
+// RandomPendingReview mengambil satu review acak; ErrNotFound kalau antrean kosong.
+func (s *Store) RandomPendingReview() (Review, error) {
+	return scanReview(s.db.QueryRow(reviewCols + ` ORDER BY RANDOM() LIMIT 1`).Scan)
 }
 
-func (s *Store) FailTraining(id string) error {
-	_, err := s.db.Exec(`UPDATE models SET status='failed', progress=100 WHERE id=?`, id)
-	return err
+// ReviewByID dipakai untuk menyajikan foto review.
+func (s *Store) ReviewByID(id string) (Review, error) {
+	return scanReview(s.db.QueryRow(reviewCols+` WHERE r.id=?`, id).Scan)
 }
 
-func (s *Store) FailTrainingOnBoot() error {
-	_, err := s.db.Exec(`UPDATE models SET status='failed' WHERE status='training'`)
-	return err
+func (s *Store) CountReviews() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM identify_reviews`).Scan(&n)
+	return n, err
 }
 
-func (s *Store) ActivateModel(id string) error {
+// ConsumeReview memutuskan satu review: approve menambah tepat satu vektor ke person tersebut,
+// lalu baris review dihapus. photoPath dikembalikan agar handler menghapus file-nya.
+func (s *Store) ConsumeReview(id string, approve bool) (photoPath string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`UPDATE models SET active=0 WHERE active=1`); err != nil {
-		return err
-	}
-	res, err := tx.Exec(`UPDATE models SET active=1 WHERE id=? AND status='ready' AND deleted_at IS NULL`, id)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return tx.Commit()
-}
-
-func (s *Store) SoftDeleteModel(id string) (string, error) {
-	var path string
-	var active bool
-	if err := s.db.QueryRow(`SELECT path, active FROM models WHERE id=? AND deleted_at IS NULL`, id).Scan(&path, &active); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrNotFound
-		}
 		return "", err
 	}
-	if active {
-		return "", ErrActiveModel
+	defer func() { _ = tx.Rollback() }()
+
+	var personID string
+	var embedding []byte
+	err = tx.QueryRow(`SELECT person_id, embedding, photo_path FROM identify_reviews WHERE id=?`, id).
+		Scan(&personID, &embedding, &photoPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
 	}
-	_, err := s.db.Exec(`UPDATE models SET deleted_at=CURRENT_TIMESTAMP WHERE id=?`, id)
-	return path, err
+	if err != nil {
+		return "", err
+	}
+	if approve {
+		if _, err := tx.Exec(`INSERT INTO vectors(id, person_id, embedding) VALUES(?, ?, ?)`,
+			uuid.Must(uuid.NewV7()).String(), personID, embedding); err != nil {
+			return "", err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM identify_reviews WHERE id=?`, id); err != nil {
+		return "", err
+	}
+	return photoPath, tx.Commit()
+}
+
+// PruneReviews membuang review yang lebih tua dari durasi dan mengembalikan path file-nya.
+func (s *Store) PruneReviews(olderThan time.Duration) ([]string, error) {
+	cutoff := time.Now().Add(-olderThan).UTC().Format("2006-01-02 15:04:05")
+	rows, err := s.db.Query(`SELECT id, photo_path FROM identify_reviews WHERE created_at < ?`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids, paths []string
+	for rows.Next() {
+		var id, path string
+		if err := rows.Scan(&id, &path); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+		paths = append(paths, path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, err := s.db.Exec(`DELETE FROM identify_reviews WHERE id=?`, id); err != nil {
+			return paths, err
+		}
+	}
+	return paths, nil
 }
 
 // ---------- api keys ----------
@@ -607,16 +606,13 @@ func (s *Store) FindAPIKey(hash string) (APIKey, error) {
 
 // ---------- logs & stats ----------
 
-func (s *Store) InsertIdentifyLog(personID, modelID, requestID string, distance float64, status, source string) error {
-	var pid, mid any
+func (s *Store) InsertIdentifyLog(personID, requestID string, distance float64, status, source string) error {
+	var pid any
 	if personID != "" {
 		pid = personID
 	}
-	if modelID != "" {
-		mid = modelID
-	}
-	_, err := s.db.Exec(`INSERT INTO identify_log(person_id, model_id, distance, status, source, request_id)
-		VALUES(?, ?, ?, ?, ?, ?)`, pid, mid, distance, status, source, requestID)
+	_, err := s.db.Exec(`INSERT INTO identify_log(person_id, distance, status, source, request_id)
+		VALUES(?, ?, ?, ?, ?)`, pid, distance, status, source, requestID)
 	return err
 }
 
@@ -716,7 +712,6 @@ func (s *Store) Stats() (Stats, error) {
 	}{
 		{`SELECT count(*) FROM persons`, &st.Persons},
 		{`SELECT count(*) FROM vectors`, &st.Vectors},
-		{`SELECT count(*) FROM models WHERE deleted_at IS NULL`, &st.Models},
 		{`SELECT count(*) FROM identify_log`, &st.Identifies},
 		{`SELECT count(*) FROM identify_log WHERE status='MATCH' AND created_at >= datetime('now','-7 days')`, &st.Match7d},
 		{`SELECT count(*) FROM identify_log WHERE status='UNKNOWN' AND created_at >= datetime('now','-7 days')`, &st.Unknown7d},
@@ -746,10 +741,7 @@ func (s *Store) Stats() (Stats, error) {
 	return st, rows.Err()
 }
 
-var (
-	ErrNotFound    = errors.New("not found")
-	ErrActiveModel = errors.New("model aktif tidak bisa dihapus")
-)
+var ErrNotFound = errors.New("not found")
 
 func EncodeEmbedding(d []float32) ([]byte, error) { return vector.EncodeEmbedding(d) }
 

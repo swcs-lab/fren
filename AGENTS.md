@@ -12,8 +12,8 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - Frontend: sumber di `web/` (Vite), hasil build `web/dist/` (di-`go:embed` lewat `web/embed.go`). `dist/` jangan diedit manual.
 - Aset UI di-`go:embed` (`templates/`, `static/`), tanpa CDN dan tanpa font eksternal.
 - Dataset contoh: `dataset/` (10 foto/orang), uji: `uji/` (3 foto/orang).
-- API developer: prefix **`/api/v1/*`**, collection plural (`/persons`, `/models`), item singular (`/person/{id}`, `/model/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
-- Model versioning: tabel `models` dengan soft delete (`deleted_at`); file dihapus, baris tetap.
+- API developer: prefix **`/api/v1/*`**, collection plural (`/persons`), item singular (`/person/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
+- Training berbasis review: kandidat MATCH masuk tabel `identify_reviews`; dashboard `/training` memutuskan Ya (tambah vektor) atau Tidak (hapus baris + file). Tidak ada model versioning/head.
 - Env backend: `PORT` (default **5000**), `IS_DOCKER`, `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma). Ada di `.env.example`; konfigurasi lain di tabel `settings`.
 - `APP_ENV` dan `API_KEY` **tidak** disetup di `.env`; keduanya env proses saja (deploy/CI/E2E). Kosong = `APP_ENV=development`, tanpa bootstrap API key (buat key dari dashboard menu **API Keys**).
 
@@ -33,7 +33,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 
 - Saat arsip, **`PLAN.md` adalah sumber kebenaran**. Jangan menyalin apa adanya lalu membiarkan riwayat lama bertentangan dengannya.
 - `archive_plan.sh` **wajib** menulis entri baru (append) **dan** menyelaraskan entri lama yang kini salah, dalam satu kali jalan:
-  1. **Tambahkan** bagian `## 7. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
+  1. **Tambahkan** bagian `## 8. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
   2. **Terapkan** butir-butir di bagian itu ke entri lama `WALKTHROUGHS.md` — mis. mengganti "chip model v0" menjadi "chip dihapus", menandai tabel `models` sebagai dihapus, memperbaiki path/route/port yang sudah berubah.
   3. **Jangan pernah** menghapus, memendekkan, atau menulis ulang entri lama secara keseluruhan; koreksi bersifat **minimal dan bersifat penyesuaian** (ganti frasa usang/tambahkan catatan `> Diperbarui: …`).
   4. Setiap koreksi harus tercatat pada entri baru (bagian 7), sehingga jejak "apa yang dianggap benar sekarang" jelas dan tidak hilang.
@@ -42,7 +42,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 
 ```markdown
-## 7. Perubahan WALKTHROUGHS
+## 8. Perubahan WALKTHROUGHS
 - [<judul entri lama / kata kunci>] ganti "<frasa lama>" → "<frasa baru>"
 - [<judul entri lama>] tandai <tabel/fitur> sebagai dihapus
 - Tidak ada perubahan bila semua entri lama masih akurat.
@@ -79,14 +79,13 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 12. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/workflows/development.md`.
 13. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
 14. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
-15. **Training dari vektor, bukan folder foto**; yang dihasilkan head classifier, bukan CNN baru.
+15. **Training berbasis review**: foto kandidat MATCH disimpan ke `storage/photos/`, keputusan Ya/Tidak di dashboard; tidak ada training head/CNN dari folder foto.
 
 ## Mode aplikasi
 
 | Perintah | Mode |
 |---|---|
 | `./sawangfr` atau `./sawangfr serve` | App (HTTP) |
-| `./bin/trainer` | Worker fine-tune (cgo, tidak ikut image app) |
 | `./sawangfr vector <img>` / `learn <dir>` / `test <dir>` | Test (CLI) |
 | `IS_DOCKER=true` atau build flag `dockerBuild` + argumen CLI | Ditolak (exit 1) |
 

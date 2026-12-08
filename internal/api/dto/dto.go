@@ -17,31 +17,12 @@ type PersonPage struct {
 	Total   int      `json:"total"`
 }
 
-type Model struct {
-	ID        string  `json:"id"`
-	Version   string  `json:"version"`
-	Status    string  `json:"status"`
-	Progress  int     `json:"progress"`
-	Accuracy  float64 `json:"accuracy"`
-	Active    bool    `json:"active"`
-	Created   string  `json:"created_at"`
-	DeletedAt string  `json:"deleted_at,omitempty"`
-}
-
-type ModelPage struct {
-	Data    []Model `json:"data"`
-	Page    int     `json:"page"`
-	PerPage int     `json:"per_page"`
-	Total   int     `json:"total"`
-}
-
 type Identify struct {
-	Match        string  `json:"match"`
-	PersonID     string  `json:"person_id"`
-	Distance     float64 `json:"distance"`
-	Status       string  `json:"status"`
-	ModelVersion string  `json:"model_version"`
-	RequestID    string  `json:"request_id"`
+	Match     string  `json:"match"`
+	PersonID  string  `json:"person_id"`
+	Distance  float64 `json:"distance"`
+	Status    string  `json:"status"`
+	RequestID string  `json:"request_id"`
 }
 
 type Box struct {
@@ -60,18 +41,10 @@ type Face struct {
 }
 
 type FacesResponse struct {
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	ModelVersion string `json:"model_version"`
-	Faces        []Face `json:"faces"`
-	RequestID    string `json:"request_id"`
-}
-
-type Train struct {
-	ModelID  string `json:"model_id"`
-	Version  string `json:"version"`
-	Status   string `json:"status"`
-	Progress int    `json:"progress"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Faces     []Face `json:"faces"`
+	RequestID string `json:"request_id"`
 }
 
 type PasswordStatus struct {

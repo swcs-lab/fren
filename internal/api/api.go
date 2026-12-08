@@ -35,7 +35,6 @@ import (
 	"sawang-face-recognition/internal/config"
 	"sawang-face-recognition/internal/face"
 	"sawang-face-recognition/internal/store"
-	"sawang-face-recognition/internal/train"
 )
 
 const (
@@ -52,10 +51,7 @@ type Server struct {
 	metrics  *metrics
 	limiter  *rateLimiter
 
-	headMu  sync.RWMutex
-	head    *train.Head
-	hub     *wsHub
-	headVer string
+	hub *wsHub
 }
 
 func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
@@ -68,8 +64,6 @@ func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
 		limiter:  newRateLimiter(),
 		hub:      newWSHub(),
 	}
-	_ = s.st.FailTrainingOnBoot()
-	s.reloadHead()
 	return s
 }
 
@@ -235,11 +229,6 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /api/v1/person/{id}/images", s.requireAPIKey(http.HandlerFunc(s.addPersonImages)))
 	mux.Handle("POST /api/v1/identify", s.requireAPIKey(http.HandlerFunc(s.identify)))
 	mux.Handle("POST /api/v1/identify/faces", s.requireAPIKey(http.HandlerFunc(s.identifyFaces)))
-	mux.Handle("GET /api/v1/models", s.requireAPIKey(http.HandlerFunc(s.listModels)))
-	mux.Handle("POST /api/v1/train", s.requireAPIKey(http.HandlerFunc(s.startTrain)))
-	mux.Handle("GET /api/v1/model/{id}", s.requireAPIKey(http.HandlerFunc(s.getModel)))
-	mux.Handle("POST /api/v1/model/{id}/activate", s.requireAPIKey(http.HandlerFunc(s.activateModel)))
-	mux.Handle("DELETE /api/v1/model/{id}", s.requireAPIKey(http.HandlerFunc(s.deleteModel)))
 
 	// dashboard
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -258,10 +247,9 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /dataset/{id}/new-vector", s.requireSession(http.HandlerFunc(s.pageVectorNew)))
 	mux.Handle("POST /dataset/{id}/new-vector", s.requireSession(http.HandlerFunc(s.createVectorDash)))
 	mux.Handle("GET /training", s.requireSession(http.HandlerFunc(s.pageTraining)))
-	mux.Handle("POST /training/train", s.requireSession(http.HandlerFunc(s.dashTrain)))
-	mux.Handle("GET /training/status/{id}", s.requireSession(http.HandlerFunc(s.trainStatus)))
-	mux.Handle("POST /training/model/{id}/activate", s.requireSession(http.HandlerFunc(s.dashActivate)))
-	mux.Handle("POST /training/model/{id}/delete", s.requireSession(http.HandlerFunc(s.dashDeleteModel)))
+	mux.Handle("GET /training/photo/{id}", s.requireSession(http.HandlerFunc(s.serveReviewPhoto)))
+	mux.Handle("POST /training/review/{id}", s.requireSession(http.HandlerFunc(s.decideReview)))
+	mux.Handle("GET /playground/photo/{name}", s.requireSession(http.HandlerFunc(s.serveTmpPhoto)))
 	mux.Handle("GET /playground", s.requireSession(http.HandlerFunc(s.pagePlayground)))
 	mux.Handle("POST /playground", s.requireSession(http.HandlerFunc(s.playgroundSubmit)))
 	mux.Handle("GET /api-keys", s.requireSession(http.HandlerFunc(s.pageAPIKeys)))
@@ -832,23 +820,25 @@ func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	model, _ := s.st.ActiveModel()
 	out := make([]dto.Face, 0, len(dets))
+	results := make([]identifyDTO, 0, len(dets))
 	for _, d := range dets {
 		res := s.matchFace(d.Descriptor[:], "api", reqID(r))
+		results = append(results, res)
 		out = append(out, dto.Face{
 			Box:   dto.Box{X: d.Box.X, Y: d.Box.Y, W: d.Box.W, H: d.Box.H},
 			Match: res.Match, PersonID: res.PersonID, Distance: res.Distance, Status: res.Status,
 		})
 	}
+	// Kandidat training: hanya MATCH dengan distance > 0 (satu per request).
+	s.captureReview(dets, results, s.normalizedJPEGs(data, dets), "api")
 	s.notifyDashboard()
 	writeJSON(w, http.StatusOK, dto.FacesResponse{
-		Width: wpx, Height: hpx, ModelVersion: model.Version, Faces: out, RequestID: reqID(r),
+		Width: wpx, Height: hpx, Faces: out, RequestID: reqID(r),
 	})
 }
 
 func (s *Server) matchFace(desc []float32, source, requestID string) identifyDTO {
-	model, _ := s.st.ActiveModel()
 	emb, _ := store.EncodeEmbedding(desc)
 	m, err := s.st.Nearest(emb)
 	status := "UNKNOWN"
@@ -863,18 +853,9 @@ func (s *Server) matchFace(desc []float32, source, requestID string) identifyDTO
 			status, match, pid = "MATCH", m.Name, m.PersonID
 		}
 	}
-	// Head hanya boleh memilih di antara kandidat yang sudah lolos ambang jarak.
-	// Tanpa ini, wajah asing bisa dipaksa MATCH hanya karena confidence head tinggi.
-	if head := s.currentHead(); head != nil && status == "MATCH" {
-		if pred, conf := head.Confidence(desc); conf >= 0.6 {
-			if p, e := s.st.PersonByName(pred); e == nil {
-				match, pid = p.Name, p.ID
-			}
-		}
-	}
-	_ = s.st.InsertIdentifyLog(logPID, model.ID, requestID, dist, status, source)
+	_ = s.st.InsertIdentifyLog(logPID, requestID, dist, status, source)
 	s.metrics.inc("identify_status_" + status)
-	return identifyDTO{Match: match, PersonID: pid, Distance: dist, Status: status, ModelVersion: model.Version, RequestID: requestID}
+	return identifyDTO{Match: match, PersonID: pid, Distance: dist, Status: status, RequestID: requestID}
 }
 
 func (s *Server) intSetting(key string, def int) int {
@@ -883,25 +864,4 @@ func (s *Server) intSetting(key string, def int) int {
 		return def
 	}
 	return n
-}
-
-func (s *Server) currentHead() *train.Head {
-	s.headMu.RLock()
-	defer s.headMu.RUnlock()
-	return s.head
-}
-
-func (s *Server) reloadHead() {
-	s.headMu.Lock()
-	defer s.headMu.Unlock()
-	s.head = nil
-	m, err := s.st.ActiveModel()
-	if err != nil || m.Path == "@embed" {
-		return
-	}
-	h, err := train.Load(filepath.Join(s.cfg.ModelsDir(), m.Version, "head.json"))
-	if err == nil {
-		s.head = h
-		s.headVer = m.Version
-	}
 }

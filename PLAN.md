@@ -65,7 +65,8 @@ Artinya dari 10 tujuan rencana lama: **2 selesai, 1 tidak relevan (AGENTS.md sud
 
 - `web/public/templates/views/app/setting.html`: dropdown resolusi + input fps + input max wajah.
 - `saveSetting` memvalidasi ketiganya bersama threshold/rate limit/retensi yang sudah ada (gagal → `?error=stream`).
-- `GET /api/v1/stream/config` → `{width,height,fps,max_faces}` untuk klien Playground.
+- `GET /api/v1/stream/config` → `{width,height,fps,max_faces}` untuk klien Playground. **Dianotasi swaggo** (ringkasan, 200/401).
+- **Swagger**: hanya `GET /api/v1/stream/config` yang masuk. `GET /ws/stream` tidak (bukan HTTP JSON) dan `GET /api/v1/person/{id}/distances` tidak (sesi dashboard) — konsisten dengan aturan "endpoint dashboard tidak didokumentasikan".
 
 ### 3.2 Backend stream (`internal/api/stream.go`)
 - `GET /ws/stream` (WebSocket, upgrade dari HTTP): satu koneksi untuk signaling + status. Pesan:
@@ -119,6 +120,7 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 - `Add person` → dropdown (hanya person yang belum dipilih) → `Add`.
 - Kartu: foto person kiri, `<canvas>` Chart.js line kanan (label `1..N`), garis merah `borderDash:[6,4]` pada `threshold`, ringkasan `min/max/mean` + jumlah pasangan, tombol `Remove`.
 - Sidebar: `Evaluate` setelah `Playground`; breadcrumb `Dashboard / Evaluate`.
+- `menuDescriptions` di `internal/api/handlers.go` ditambah entri `evaluate` (agar topbar menampilkan deskripsi seperti halaman lain, bukan fallback judul).
 
 ### 3.5 Test
 - `TestTrainingReviewDecline` — sudah tercakup `TestReviewThrottleAndDecisions`; tambahkan bila belum ada.
@@ -136,10 +138,10 @@ Respons: `{"person_id":"…","threshold":0.45,"pairs":[{"a":"…","b":"…","dis
 
 ## 4. Fase
 
-- [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting` + pesan error per kode (`?error=stream|threshold|limit|password`)
+- [ ] F1 — Settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config` + validasi `saveSetting` + pesan error per kode (`?error=stream|threshold|limit|password`) + anotasi swaggo untuk `/stream/config`
 - [ ] F2 — `internal/api/stream.go`: WebSocket `GET /ws/stream` (pion signaling offer/answer/ICE), decode SampleBuilder+ffmpeg (VP8→IVF, H264 annex-B), sesi unik per identitas, sampling fps, `stream_max_faces` (maks 20 dari settings), data channel `results`, JPEG per frame untuk review, log 1 baris/sesi (`status` wajah pertama, `source=stream`), review via `captureReviews` (throttle **per person** 60 detik), **perbaikan `api_key_id` di `requireAPIKey`**; Dockerfile + `ffmpeg`
 - [ ] F3 — Playground tab Identify/Stream (`web/src/stream.js` + init di `main.js` dan `htmx:afterSwap`), overlay canvas 2D, start/stop, pesan "camera unavailable"
-- [ ] F4 — Menu Evaluate: sidebar + route + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
+- [ ] F4 — Menu Evaluate: sidebar + route + `menuDescriptions["evaluate"]` + `GET /api/v1/person/{id}/distances` + kartu foto & line chart (threshold merah putus-putus), state memori
 - [ ] F5 — Test Go (`TestIVFWriter`, `TestStreamConfig`, `TestStreamSignalingAuth`, `TestFFmpegMissing`, `TestPersonDistances`, `TestStreamMaxFacesLimit`, `TestStreamLogStatus`, `TestStreamReviewThrottle`) + E2E UI tanpa WebRTC
 - [ ] F6 — `AGENTS.md`: larangan mengganti PLAN saat masih ada fase belum selesai + cara verifikasi
 - [ ] F7 — Verifikasi penuh (`make test`, `./test.sh` 9/9, `make e2e`, `make build`), screenshot 1280px, revisi snapshot `WALKTHROUGHS.md`, commit
@@ -184,3 +186,5 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di Tujuan (�
 8. **`api_key_id` diperbaiki di F2**: `requireAPIKey` menyimpan `k.ID` ke context (`apiKeyIDKey`) sehingga `identify_logs.api_key_id` terisi — berlaku juga untuk baris lama-kedepan dari semua endpoint API.
 9. **Pesan error Setting per kode**: `pageSetting` memakai switch `?error=stream|threshold|limit|password` (sekarang semua `?error=` menampilkan pesan password).
 10. **`stream_resolution` = constraint `getUserMedia` saja**; server memakai dimensi frame nyata, tanpa resize.
+11. **Swagger**: hanya `GET /api/v1/stream/config` didokumentasikan. `/ws/stream` (WebSocket) dan `/person/{id}/distances` (sesi dashboard) tidak.
+12. **`menuDescriptions["evaluate"]`** ditambahkan agar topbar konsisten (bukan fallback judul).

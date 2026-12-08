@@ -526,10 +526,10 @@ flowchart TD
 | `log_retention_days` | `30` | 1–365; dibaca **sekali saat boot** → ubah butuh restart |
 | `review_min_gap_seconds` | `60` | throttle antrean review |
 | `swagger_enabled` | nyala | `false` → 404 |
-| `page_size` | `20` | 10–100 (di luar itu → 20); **tidak ada form di Setting**, hanya bisa lewat DB |
+| `page_size` | `20` | 10–100 (di luar itu → 20); **tidak ada form di Setting** dan tidak dirender (nilai dihitung tapi tidak dipakai template), hanya bisa lewat DB |
 | `allowed_origins` | kosong | menimpa `CORS_ORIGINS`, **tetapi allowlist CORS dibekukan saat `Routes()`** → origin baru/terhapus butuh restart |
 | `dashboard_password_hash` | kosong | kosong = password default `12345678` |
-| `auto_activate_training` | `false` | disimpan & ditampilkan; tanpa trainer, tidak berefek |
+| `auto_activate_training` | `true` | disimpan & ditampilkan; tanpa trainer, **tidak berefek** (sisa dari train head) |
 
 `.env` opsional; precedence: env proses > `.env` > default kode. Yang di-commit hanya `.env.example`.
 
@@ -547,4 +547,106 @@ flowchart TD
 - Docker: `-ldflags "-X main.dockerBuild=true"`, entrypoint tanpa argumen, healthcheck `sawangfr healthcheck`,
   volume `./storage:/app/storage`, `TZ=Asia/Jakarta` untuk scheduler 04:00.
 
+
+
+### 6.8 Perintah, build & distribusi
+
+| Perintah | Isi |
+|---|---|
+| `make build` | `CGO_ENABLED=1 go build -o bin/sawangfr ./cmd/sawangfr` (butuh dlib/openblas/libjpeg) |
+| `make dev` | `air` foreground (jangan background); `.air.toml` tidak diubah kecuali struktur folder berubah |
+| `make trigger` | sentuh file pemicu agar air restart (`.agents/scripts/touch_trigger.sh`) |
+| `make lint` | `golangci-lint run ./...` dengan `.golangci.yml` yang ada (jangan diubah) |
+| `make test` | gofmt + golangci-lint + `go vet` + `go test` + Vitest (`node node_modules/vitest/vitest.mjs run`) |
+| `make check` | `make lint` + `make test` |
+| `make web` | `deno install` + `deno task build` → `web/dist` (di-`go:embed`) |
+| `make e2e` | Playwright; reset `./storage`, port **5051** (AirPlay macOS memakai 5000) |
+| `make swagger` | `swag init -g cmd/sawangfr/main.go -o docs --parseInternal` |
+| `make verify` | `make test` + `make e2e` |
+| `./learn.sh` → `./test.sh` | regresi CLI pada `uji/`, baseline **9/9**; jangan ubah `dataset/` atau `uji/` |
+| `docker compose up --build` | app di `:5000`, volume `./storage:/app/storage`, `TZ=Asia/Jakarta` |
+| `.agents/scripts/archive_plan.sh` | validasi PLAN selesai + reset; snapshot direvisi manual |
+
+- Urutan verifikasi wajib: unit backend → Vitest → E2E. E2E merah = perbaiki, ulangi sampai hijau.
+- Jumlah test saat ini: **48 fungsi** Go (api 29, store 12, auth 4, face 1, migrate 1, cli 2, scheduler 1) + 2 file Vitest.
+- Test yang wajib tetap ada: `TestAllPagesRenderFullLayout` (semua halaman + 404 memakai layout penuh — menangkap regresi template seperti toast tidak ikut di-parse), handler `httptest` (401 tanpa key, 409 nama duplikat, 422 wajah ≠ 1, MATCH/UNKNOWN, JWT kedaluwarsa), migrasi v3→v4 (`migrate_v4_test.go`), `nextRunAt`, `TestFormatBytesCompact`, banner TTY/non-TTY, Vitest pemetaan data chart.
+- Tidak boleh: `time.Sleep` untuk menunggu, test yang bergantung jaringan, backend di background (`&`/`nohup`/`setsid`).
+- Distribusi: `.github/workflows/release.yml` — **satu runner ubuntu** menghasilkan binary linux (native) + windows (mingw + dlib), lalu satu release berisi semuanya; `release_notes.py` mengelompokkan per Conventional Commit + tanggal + artefak + checksums + kontributor; versi dari tag `vX.Y.Z` (semver ketat, prerelease ditolak).
+- Definition of done: `make build`, `make test`, `./test.sh` 9/9, `make e2e`, `make swagger`, setting di tabel `settings`, UI sesuai `DESIGN.md`, PLAN 100%, commit dengan working tree bersih.
+
+### 6.9 Struktur repo, aset & data contoh
+
+| Path | Isi |
+|---|---|
+| `cmd/sawangfr/` | composition root: `main.go` (mode switch, banner, guard container), `scheduler.go` (retensi 04:00), mode test CLI (`vector`, `learn`, `test`) |
+| `banner.go`, `banner.txt` | paket `banner` + art ASCII (`go:embed`) |
+| `internal/api/` | `api.go` (router, middleware, API handler), `handlers.go` (dashboard + review + settings), `ws.go` (hub WebSocket), `dto/`, `static/`, `templates/` |
+| `internal/store/` | `store.go` (schema v4, migrasi, semua query), test migrasi v4 |
+| `internal/face/` | adapter `go-face` (cgo): `DetectAll`, `DetectSingle`, `DecodeBytes/File` |
+| `internal/auth/` | `auth.go` (SHA-256 API key, bcrypt password, JWT HS256 + `pv`) |
+| `internal/config/` | `config.go` (env bootstrap + dotenv) |
+| `internal/media/` | helper path foto |
+| `internal/devtrigger/` | pemicu restart air |
+| `models/` | `embed.go` + file dlib `.dat` (`go:embed`) — dipakai `face.New` |
+| `web/src/` | `main.js` (entry: htmx + CSS), `legacy.js` (dialog, toast, datatable + refresh JSON, GSAP, WebSocket, switch API key), `ui.js`, `photo-input.js` (tab File/Kamera, 1280×720 JPEG 0.92), `chart.js`, `app.css`, `login.css`, `fonts/`; unit test Vitest: `chart.test.js`, `photo-input.test.js` |
+| `web/public/templates/` | `layouts/app.html`, `components/` (datatable, page-header, photo-input, toast, confirm-dialog), `views/app/*.html`, `views/auth/login.html`, `error/` |
+| `web/dist/` | hasil build (di-`go:embed` lewat `web/embed.go`); **jangan diedit manual** |
+| `dataset/` | 30 foto, 10 per orang (raffi-ahmad, maudy-ayunda, nagita-slavina) — sumber `learn.sh` |
+| `uji/` | 9 foto (3 per orang) — target regresi `test.sh` **9/9**, dibekukan |
+| `docs/` | hasil `swag init` (di-commit) |
+| `e2e/` | `playwright.config.ts` + spec; `make e2e` → `deno task e2e` (port 5051, reset `./storage`) |
+| `.agents/` | script (`archive_plan.sh`, `new_plan.sh`, `touch_trigger.sh`), workflow, rules, skills |
+| `THIRD_PARTY.md`, `.tool-versions`, `Dockerfile`, `docker-compose.yml`, `.env.example` | lisensi, pin tool, image, env contoh |
+
+- Jarak acuan model dlib (dipakai memilih threshold): intra ≤ **0.325**, inter ≥ **0.506** (margin ≥ 0.195). Vektor **tidak dinormalisasi**, konsisten di enroll & identify.
+- `learn.sh` menghapus `storage/database/face.db` + `storage/photos` + `storage/models`, lalu `go run ./cmd/sawangfr learn dataset`; `test.sh` menjalankan `go run ./cmd/sawangfr test uji`.
+- Dependency runtime: `go-face` (dlib, cgo), `viant/sqlite-vec` + `modernc.org/sqlite`, `google/uuid`, `golang-jwt/jwt/v5`, `golang.org/x/crypto` (bcrypt), `joho/godotenv`, `swaggo/swag` + `http-swagger/v2`, `gorilla/websocket`, `golang.org/x/term`. Frontend: Vite, Tailwind, Chart.js, GSAP, htmx, Vitest, Playwright (via Deno/`package.json`).
+- **Tidak ada** target `make docker`; image dibangun lewat `docker compose up --build` / `docker build`.
+- EXIF auto-orient **tidak** diimplementasi: box memakai piksel file apa adanya.
+
+
 ## 7. Riwayat pekerjaan & batasan
+
+### 7.1 Riwayat (ringkas, tanpa tanggal)
+
+| Area | Yang dikerjakan |
+|---|---|
+| Fondasi | CLI → app HTTP berlapis, JWT + API key, dashboard glassmorphism, Vite/Tailwind/Chart.js, swagger, E2E Playwright dari DB kosong, mode app vs CLI |
+| Datatable | toolbar ikon (tambah + refresh) kiri search, footer Indonesia, `AddURL`/`RefreshURL`, nama bukan link, satu kolom statistik, aksi per baris (vektor, edit nama), tambah person & edit nama dari dashboard, fokus search pulih |
+| Dialog & animasi | dialog konfirmasi reusable menggantikan `window.confirm` di semua aksi hapus, aksi hapus pindah dari card ke baris tabel, workflow pindah ke `.agents/workflows/development.md` + mermaid |
+| Refresh & tema | refresh tabel via JSON (`?format=json`) + render klien, sidebar/tema dengan GSAP (reduced-motion aman), dialog center, tombol destructive merah saat hover, route `/dataset/{id}/new-vector` |
+| Toast | satu komponen untuk semua pesan form; sukses auto-dismiss, error bertahan sampai ditutup, animasi + tombol tutup |
+| Animasi kontrol | transisi hover/active semua button (warna, shadow, angkat 1px) dan hover/focus semua input, konsisten light & dark |
+| API key | copy ke clipboard ("Tersalin"), tombol add dihapus dari datatable, switch aktif/nonaktif via `PATCH` berdampingan dengan delete permanen, prefix 8 + suffix 4 dipotong di backend |
+| Training review | train head/versi model/accuracy dihapus (tabel `models`, `internal/train`, `head.json`, `dto.ModelVersion`, chip model v0); kartu review Ya/Tidak/assign/promote, pengambilan acak, UNKNOWN ikut antre, prune 14 hari, jumlah antrean di header |
+| Playground | dua sisi: foto + box tergambar di kiri, foto person di kanan, datatable dihapus, foto tmp dibersihkan TTL |
+| Input foto | komponen reusable tab File/Kamera (1280×720 JPEG 0.92) di form person, form vektor, playground; ikon & label sejajar (diukur pusat svg vs tombol) |
+| Perapian UI | chip model v0 & label grup sidebar dihapus, tombol ikon topbar persegi & ikon terpusat, Logout merah saat hover, animasi hover semua nav sidebar |
+| Skema v4 | `identify_log` → `identify_logs`, `VARCHAR(36)` + UUIDv7, `last_insert_review_at`, review `person_id` nullable, `CHECK (distance > 0)`, kolom audit `request`/`response`/`api_key_id`/`review_id`, index, migrasi rebuild + test |
+| Retensi | cronjob 04:00 (`TZ=Asia/Jakarta`): log > 30 hari, review > 14 hari; juga saat boot; `nextRunAt` + test |
+| Branding & distribusi | judul produk "Sawang Face Recognition" lewat `AppName`, htmx penuh via Vite (vendor + task `vendor` dihapus), banner dari `banner.txt`, log `req=108.4KB`, `IS_DOCKER` dihapus (guard ldflags), release workflow satu runner + `release_notes.py` |
+| Perbaikan 404 | `notFound()` memuat komponen layout lengkap, tidak lagi bergantung urutan slice `files[3:]`, `TestAllPagesRenderFullLayout` menjaga regresi |
+
+### 7.2 Batasan & keputusan yang mengikat
+
+- Vektor **immutable**: hanya hapus person (CASCADE) atau hapus vektor manual dari dashboard yang mengurangi `vectors`.
+- Training hanya menambah vektor lewat keputusan review; **tidak ada** training head/CNN dari folder foto dan tidak ada model versioning.
+- `storage/` satu-satunya state runtime; konfigurasi runtime di tabel `settings`, bukan env. State UI tidak disimpan di localStorage.
+- Tanpa CDN, tanpa font eksternal, tanpa emoji sebagai ikon, tanpa gradient text/hero marketing; token warna/radius/blur dari `DESIGN.md`.
+- Security default aman: cookie HttpOnly, CSP ketat, rate limit, pagination wajib; longgar harus opt-in. `JWT_SECRET` wajib di production (yang juga menolak password default).
+- Non-goal: multi-tenant, liveness/anti-spoof, mobile SDK. Deteksi banyak wajah **sudah** ada di API (`/identify/faces`, max 20) dan dashboard.
+- Jangan commit `storage/`, `.env`, `dataset/`, `uji/`, model besar, atau secret. Commit per pekerjaan selesai, stage eksplisit, tanpa push/amend tanpa diminta.
+
+### 7.3 Aturan kerja & UI yang berlaku
+
+| Aturan | Isi |
+|---|---|
+| Gerbang PLAN | Prompt biasa = hanya ubah `PLAN.md`. Kode hanya setelah perintah yang menyebut `PLAN.md` persis (case-sensitive). |
+| Loop Engineering | Pekerjaan selesai hanya kalau checklist `PLAN.md` + `DESIGN.md` 100%; deviasi → perbaiki dan ulangi. |
+| Commit | Satu commit per pekerjaan (`type(scope): ringkasan`), stage eksplisit (bukan `git add .`), tanpa push/amend tanpa diminta. |
+| Yang tidak boleh di-commit | `storage/`, `.env`, `dataset/`, `uji/`, model besar, secret. `web/dist/` dan `.env.example` **harus** di-commit. |
+| File yang terkunci | `.golangci.yml` tidak diubah; `.air.toml` hanya bila struktur folder berubah. `dataset/` dan `uji/` tidak diubah untuk membuat test lulus. |
+| Dev runtime | Backend **jangan** dijalankan di background (`&`/`nohup`/`setsid`); pakai `make dev`, paksa restart `make trigger`. |
+| UI — sumber | `DESIGN.md` (token warna/radius/blur, glassmorphism) + skill `anti-ai-slop-design`. Tanpa CDN, tanpa font eksternal, tanpa emoji ikon, tanpa gradient text/hero marketing. |
+| UI — gerbang | Semua angka chart/tabel dari query (bukan placeholder); label nyata, `:focus-visible`, kontras ≥ 4.5:1, target ≥ 40px; screenshot 1280px & 390px; Network tanpa request eksternal. |
+| Swagger | Setiap endpoint `/api/v1` dianotasi swaggo (ringkasan, multipart, 200/401/403/409/422); security `apiKey` header `X-API-Key`; endpoint dashboard tidak didokumentasikan. |

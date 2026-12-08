@@ -170,6 +170,7 @@ func printBanner(cfg *config.Config) {
 		width, _ = strconv.Atoi(os.Getenv("COLUMNS"))
 	}
 	color := os.Getenv("BANNER_COLOR") == "1" && os.Getenv("NO_COLOR") == ""
+	pwd, _ := os.Getwd()
 	info := bannerui.Info{
 		Name:         api.AppName,
 		Version:      buildVersion(),
@@ -178,7 +179,7 @@ func printBanner(cfg *config.Config) {
 		GoVersion:    runtime.Version(),
 		OSArch:       runtime.GOOS + "/" + runtime.GOARCH,
 		Port:         cfg.Port,
-		Storage:      "./" + cfg.StorageDir,
+		Storage:      pwd + "/" + cfg.StorageDir,
 		DashboardURL: "http://127.0.0.1:" + cfg.Port,
 		HealthURL:    "http://127.0.0.1:" + cfg.Port + "/api/v1/health",
 	}

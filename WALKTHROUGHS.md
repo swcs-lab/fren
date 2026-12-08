@@ -135,46 +135,46 @@ erDiagram
     identify_reviews ||--o{ identify_logs : "melahirkan"
 
     persons {
-        VARCHAR36 id PK
-        VARCHAR64 name UK
-        VARCHAR255 photo
+        VARCHAR(36) id PK
+        VARCHAR(64) name UK
+        VARCHAR(255) photo
         DATETIME created_at
         DATETIME last_insert_review_at
     }
     vectors {
-        VARCHAR36 id PK
-        VARCHAR36 person_id FK
+        VARCHAR(36) id PK
+        VARCHAR(36) person_id FK
         BLOB embedding
         DATETIME created_at
     }
     api_keys {
-        VARCHAR36 id PK
-        VARCHAR64 name
-        VARCHAR8 prefix
-        VARCHAR4 suffix
-        VARCHAR64 hash UK
+        VARCHAR(36) id PK
+        VARCHAR(64) name
+        VARCHAR(8) prefix
+        VARCHAR(4) suffix
+        VARCHAR(64) hash UK
         DATETIME created_at
         DATETIME last_used_at
         DATETIME revoked_at
     }
     identify_reviews {
-        VARCHAR36 id PK
-        VARCHAR36 person_id FK "NULL = UNKNOWN"
+        VARCHAR(36) id PK
+        VARCHAR(36) person_id FK "NULL = UNKNOWN"
         REAL distance "CHECK > 0"
-        VARCHAR255 photo_path
-        VARCHAR255 box_json
+        VARCHAR(255) photo_path
+        VARCHAR(255) box_json
         BLOB embedding
         DATETIME created_at
     }
     identify_logs {
         INTEGER id PK
-        VARCHAR36 person_id FK "kandidat terdekat"
-        VARCHAR36 api_key_id FK "NULL = sesi dashboard"
-        VARCHAR36 review_id FK
+        VARCHAR(36) person_id FK "kandidat terdekat"
+        VARCHAR(36) api_key_id FK "NULL = sesi dashboard"
+        VARCHAR(36) review_id FK
         REAL distance
-        VARCHAR16 status "MATCH | UNKNOWN"
-        VARCHAR16 source "api | dashboard | playground"
-        VARCHAR64 request_id
+        VARCHAR(16) status "MATCH | UNKNOWN"
+        VARCHAR(16) source "api | dashboard | playground"
+        VARCHAR(64) request_id
         TEXT request
         TEXT response
         DATETIME created_at

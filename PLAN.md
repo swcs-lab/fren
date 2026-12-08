@@ -40,6 +40,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - `stream: error …` untuk codec tak didukung, ffmpeg hilang, sesi dobel
 5. **Tidak mengubah** perilaku lain: settings `stream_*`, throttle review per person, log `identify_logs` 1 baris/sesi, auth WS.
 6. **Regresi terjaga**: `TestIVFWriter*`, `TestStream*`, E2E tetap hijau; tambah test untuk aturan "klien tidak boleh membuat channel" (unit) dan assert canvas sizing (E2E).
+7. **Seluruh teks UI berbahasa Inggris.** Saat ini campur: "Simpan", "Batal", "Hapus", "Uji foto", "Hasil", "Kandidat UNKNOWN", "Menunggu training", "Tambah person", "Belum ada …", "Kembali ke …", "Nama wajib diisi", "Upload tidak valid", "Pilih minimal satu foto", "Tampilkan … dari total … data", "Tidak dikenali", "Person baru", "Assign ke person", "Ambil"/"Ulangi" (tab kamera), "Salin", "Konfirmasi", dan notifikasi server. Semua diganti Inggris yang konsisten; tidak ada string Indonesia yang tampil di UI atau pesan error yang dikirim ke pengguna.
 
 ## 3. Perubahan (rencana teknis)
 
@@ -73,35 +74,57 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 - Naikkan `WriteBufferSize`/`ReadBufferSize` tetap 1024 (tidak berubah).
 
 ### 3.3 Template (`web/public/templates/views/app/playground.html`)
-- Start: `<button class="primary" data-stream-start>` (tanpa `hidden`).
-- Stop: `<button class="btn-ghost" data-stream-stop hidden>`.
-- Tambah `<p class="muted small" data-stream-hint hidden>…</p>` untuk pesan kamera tidak tersedia (opsional, pakai `[data-stream-status]` yang sudah ada).
+- Start: `<button class="primary" data-stream-start>Start camera</button>` (tanpa `hidden`).
+- Stop: `<button class="btn-ghost" data-stream-stop hidden>Stop</button>`.
+- Status: `<span class="muted" data-stream-status role="status" aria-live="polite">`.
+- Semua label baru dalam bahasa Inggris (`Start camera`, `Stop`, `Stream active`, `Stream stopped`, `Camera unavailable`, `Requesting camera permission…`, `Stream connection lost`).
 
 ### 3.4 CSS (`web/src/app.css`)
 - `.stream-stage[data-live="true"] canvas` tetap `position:absolute`; tambahkan `canvas { display:block; }` dan pastikan saat `hidden` video tidak menyisakan ruang.
 - `.stream-actions [hidden] { display: none !important; }` agar `hidden` menang atas `display:flex` parent.
 
-### 3.5 Test
+### 3.5 Bahasa Inggris menyeluruh (scan + ganti)
+
+Cakupan (semua yang terlihat pengguna):
+| Lokasi | Contoh sekarang | Ganti |
+|---|---|---|
+| `web/public/templates/layouts/app.html` | Loader/aria label berbahasa Indonesia (bila ada) | English |
+| `views/app/*.html` | Simpan, Batal, Hapus, Uji foto, Hasil, Tambah person, Tambah vektor, Kandidat UNKNOWN, Menunggu training, Latih dari hasil identifikasi, Person baru, Assign ke person, Belum ada …, Tidak dikenali, Nama person, Pilih person… , Kamera, Ambil, Ulangi, Salin | Save, Cancel, Delete, Test photo, Result, Add person, Add vector, UNKNOWN candidate, Pending training, Train from identification results, New person, Assign to person, No … yet, Not recognized, Person name, Choose person…, Camera, Capture, Retake, Copy |
+| `components/photo-input.html` | tab File/Kamera, "Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)", "Pilih foto PNG atau JPEG" | File/Camera, "Reference photos (one face per photo)", "Choose a PNG or JPEG photo" |
+| `components/confirm-dialog.html` | Konfirmasi, Hapus, Batal | Confirm, Delete, Cancel |
+| `components/datatable.html` | "Tampilkan … dari total … data" | "Show … of … rows" |
+| `views/app/evaluate.html` | Tambah person, Belum ada person. Tambahkan dulu di Dataset | Add person, No people yet. Add one in Dataset first |
+| `web/src/*.js` | label tombol/toast batasan | English |
+| `internal/api/handlers.go` | pesan notFound ("Halaman yang dituju tidak ada."), error form ("Nama wajib diisi, 1 sampai 64 karakter.", "sudah dipakai person lain"), EmptyText ("Belum ada person…"), AddLabel ("Tambah…"), redirect error ("Upload tidak valid.", "Pilih minimal satu foto.") | English |
+| `internal/store/store.go` | pesan error internal | English (tidak tampil ke UI, tapi konsisten) |
+
+Aturan:
+- Tanpa string Indonesia tersisa pada output yang bisa dilihat pengguna. Verifikasi: `grep -rniE '(simpan|batal|hapus|tidak|belum|kembali|pilih|foto|wajah|nama|tambah|vektor|hasil|kandidat|menunggu|salın|salin)' web/public/templates internal/api/handlers.go` → 0 kecocokan.
+- ID/atribut/komentar kode boleh tetap seperti sekarang; yang wajib Inggris hanya teks tampil + pesan error.
+- Istilah domain tetap: `MATCH`, `UNKNOWN`, `distance`, `vector`, `person`, `threshold`.
+
+### 3.6 Test
 - Go: `TestStreamDataChannelServerOwned` — pastikan server membuat channel `results` (assert lewat helper internal) dan tidak ada jalur yang menerima channel klien. (Bila tidak bisa diuji tanpa peer nyata, cukup assert konstanta `streamDataChannelLabel` dipakai di satu tempat.)
 - E2E: sebelum start → `[data-stream-stop]` `hidden`; setelah start (kamera fake: izin ditolak) → Start muncul lagi dan status berisi `camera unavailable`.
 - E2E: canvas punya `width>0` setelah video tampil (pakai fake camera).
 
-### 3.6 Log contoh yang diharapkan
+### 3.7 Log contoh yang diharapkan
 ```
-stream: sesi mulai id=01a2… codec=video/VP8 auth=session fps=5 res=640x480 max_faces=3
-stream: ffmpeg siap
-stream: data channel terbuka
-stream: frame #1 wajah=1 kirim=ya → UNKNOWN d=0.612
-stream: review dibuat person=UNKNOWN distance=0.612
-stream: frame #30 wajah=0 (tidak ada wajah 5s terakhir)
-stream: sesi selesai id=01a2… durasi=31.2s packet=352 frame=64 wajah=17 alasan=client close
+stream: session start id=01a2… codec=video/VP8 auth=session fps=5 res=640x480 max_faces=3
+stream: ffmpeg ready
+stream: data channel open
+stream: frame #1 faces=1 sent=yes → UNKNOWN d=0.612
+stream: review created person=UNKNOWN distance=0.612
+stream: frame #30 faces=0 (no face in last 5s)
+stream: session end id=01a2… duration=31.2s packets=352 frames=64 faces=17 reason=client close
 ```
 
 ```mermaid
 flowchart TD
     F1["F1 — Klien: ondatachannel + tombol state + canvas sizing"] --> F2["F2 — Server: log sesi stream lengkap"]
     F2 --> F3["F3 — Template/CSS: Stop hidden, hidden menang"]
-    F3 --> F4["F4 — Test: Go + E2E (tombol, canvas, log)"]
+    F3 --> F3b["F3b — Semua teks UI → English"]
+    F3b --> F4["F4 — Test: Go + E2E (tombol, canvas, log)"]
     F4 --> F5["F5 — Verifikasi manual kamera + revisi snapshot + commit"]
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
@@ -112,8 +135,9 @@ flowchart TD
 - [ ] F1 — `web/src/stream.js`: `pc.ondatachannel` (hapus `createDataChannel`), `setButtons(idle|starting|live)`, `syncCanvasSize` + clear overlay saat tanpa payload
 - [ ] F2 — `internal/api/stream.go`: log sesi mulai/codec/ffmpeg siap/data channel/deteksi/review/selesai + alasan berhenti
 - [ ] F3 — `playground.html` + `app.css`: Stop `hidden` sejak awal, aturan `[hidden]{display:none!important}`
+- [ ] F3b — Scan semua teks UI + pesan error, ganti ke bahasa Inggris (templates, `handlers.go`, `web/src/*.js`, `store.go`), lalu verifikasi grep 0 sisa
 - [ ] F4 — Test: E2E tombol + canvas; Go: label channel satu sumber (`streamDataChannelLabel`)
-- [ ] F5 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, uji manual stream (box UNKNOWN muncul), revisi `WALKTHROUGHS.md`, commit
+- [ ] F5 — Verifikasi: `make test`, `./test.sh` 9/9, `make e2e`, uji manual stream (box UNKNOWN muncul), screenshot EN, revisi `WALKTHROUGHS.md`, commit
 
 ## 5. Risiko
 1. **`ondatachannel` hanya terpicu setelah peer connection menerima channel** — kalau klien mendaftarkannya setelah `setRemoteDescription`, event bisa terlewat. Mitigasi: pasang handler **sebelum** `createOffer`.
@@ -123,6 +147,10 @@ flowchart TD
 5. **Regresi E2E**: test lama mengandalkan tombol Start terlihat setelah start gagal; perlu disesuaikan agar tidak rapuh.
 
 ## 6. Pertanyaan terbuka
-1. Log deteksi: tiap frame yang ada wajahnya, atau tiap 5 detik sekali? Usul: **tiap frame yang ada wajah + ringkasan 5 detik saat kosong** — alasan: terlihat langsung di terminal tanpa membanjiri log saat kamera sepi.
-2. Setelah Stop, apakah status teks dikosongkan atau menampilkan "stream dihentikan"? Usul: **"stream dihentikan"** — alasan: memberi konfirmasi aksi, bukan kembali ke keadaan awal yang ambigu.
-3. Tombol Stop saat `starting` (belum dapat kamera): enabled untuk membatalkan, atau disabled sampai live? Usul: **enabled** — alasan: pengguna harus bisa membatalkan permintaan izin kamera yang menggantung.
+Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, dan di bawah ini.
+
+### 6.1 Keputusan yang mengikat
+1. **Log deteksi**: log **setiap frame yang ada wajahnya** (`frame #N faces=K sent=yes → STATUS d=…`), dan bila tidak ada wajah log **ringkasan tiap 5 detik** (`frames=… faces=0`). Tidak ada log per frame kosong.
+2. **Setelah Stop**: status menampilkan **"Stream stopped"** (bahasa Inggris, sesuai aturan §3.5), bukan dikosongkan.
+3. **Stop saat `starting`** (izin kamera belum selesai): **enabled**, supaya pengguna bisa membatalkan permintaan yang menggantung. Tombol Stop tampil sejak mode `starting`, Start disembunyikan.
+4. **Semua teks UI wajib bahasa Inggris** — termasuk tombol, label, empty state, toast, pesan error form, dan halaman 404. Verifikasi grep 0 sisa sebelum commit.

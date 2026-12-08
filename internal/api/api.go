@@ -135,6 +135,50 @@ func (s *Server) swaggerEnabled() bool {
 	return s.settings.get("swagger_enabled", "true") != "false"
 }
 
+// ---------- konfigurasi stream (Playground Stream) ----------
+
+// streamResolutions adalah nilai resolusi yang diterima; stream_resolution hanya
+// menjadi constraint getUserMedia di klien, server memakai dimensi frame nyata.
+var streamResolutions = map[string][2]int{
+	"320x240":  {320, 240},
+	"640x480":  {640, 480},
+	"1280x720": {1280, 720},
+}
+
+// StreamConfig adalah bentuk JSON GET /api/v1/stream/config.
+type StreamConfig struct {
+	Width    int `json:"width"`
+	Height   int `json:"height"`
+	FPS      int `json:"fps"`
+	MaxFaces int `json:"max_faces"`
+}
+
+const (
+	streamFPSMin      = 1
+	streamFPSMax      = 30
+	streamMaxFacesMin = 1
+	streamMaxFacesMax = 20
+)
+
+// streamSettings membaca ketiga nilai stream dari tabel settings dengan fallback
+// default kode, sekaligus menjaga nilainya tetap di rentang valid.
+func (s *Server) streamSettings() StreamConfig {
+	res := s.settings.get("stream_resolution", "640x480")
+	dim, ok := streamResolutions[res]
+	if !ok {
+		dim = streamResolutions["640x480"]
+	}
+	fps := s.intSetting("stream_fps", 5)
+	if fps < streamFPSMin || fps > streamFPSMax {
+		fps = 5
+	}
+	maxFaces := s.intSetting("stream_max_faces", 3)
+	if maxFaces < streamMaxFacesMin || maxFaces > streamMaxFacesMax {
+		maxFaces = 3
+	}
+	return StreamConfig{Width: dim[0], Height: dim[1], FPS: fps, MaxFaces: maxFaces}
+}
+
 // ---------- rate limit & metrics ----------
 
 type rateLimiter struct {
@@ -224,6 +268,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/healthz", s.health)
 	mux.HandleFunc("GET /api/v1/auth/password-status", s.passwordStatus)
 	mux.Handle("GET /metrics", s.requireAPIKey(http.HandlerFunc(s.metrics.handler)))
+	mux.Handle("GET /api/v1/stream/config", s.requireSessionOrAPIKey(http.HandlerFunc(s.streamConfig)))
 
 	mux.Handle("POST /api/v1/persons", s.requireAPIKey(http.HandlerFunc(s.enroll)))
 	mux.Handle("GET /api/v1/persons", s.requireAPIKey(http.HandlerFunc(s.listPersons)))

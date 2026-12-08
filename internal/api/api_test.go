@@ -1088,3 +1088,99 @@ func TestAllPagesRenderFullLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamConfig(t *testing.T) {
+	srv, _, key, _ := testServer(t)
+
+	get := func(hdr string) *http.Response {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/stream/config", nil)
+		if hdr != "" {
+			req.Header.Set("X-API-Key", hdr)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Default: 640x480, fps 5, max 3 wajah.
+	resp := get(key)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream config status = %d, want 200", resp.StatusCode)
+	}
+	var cfg StreamConfig
+	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	_ = resp.Body.Close()
+	if cfg.Width != 640 || cfg.Height != 480 || cfg.FPS != 5 || cfg.MaxFaces != 3 {
+		t.Fatalf("config default = %+v, want 640x480/5/3", cfg)
+	}
+
+	// Tanpa auth → 401.
+	if resp := get(""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("tanpa auth status = %d, want 401", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestStreamSettingsValidation(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	form := url.Values{"password": {"12345678"}}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	if resp, err := client.Do(req); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = resp.Body.Close()
+	}
+
+	base := url.Values{
+		"threshold": {"0.45"}, "login_limit": {"5"}, "identify_limit": {"30"},
+		"log_retention_days": {"30"}, "stream_resolution": {"640x480"},
+		"stream_fps": {"5"}, "stream_max_faces": {"3"},
+	}
+	save := func(v url.Values) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/setting", strings.NewReader(v.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	for _, bad := range []url.Values{
+		{"stream_max_faces": {"21"}},
+		{"stream_max_faces": {"0"}},
+		{"stream_fps": {"0"}},
+		{"stream_fps": {"31"}},
+		{"stream_resolution": {"1920x1080"}},
+	} {
+		form := url.Values{}
+		for k, v := range base {
+			form[k] = v
+		}
+		for k, v := range bad {
+			form[k] = v
+		}
+		if loc := save(form).Header.Get("Location"); !strings.Contains(loc, "error=stream") {
+			t.Fatalf("%v: redirect = %q, want error=stream", bad, loc)
+		}
+	}
+
+	// Nilai valid tersimpan.
+	if loc := save(base).Header.Get("Location"); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("valid settings redirect = %q, want saved=1", loc)
+	}
+	if got := app.streamSettings(); got.MaxFaces != 3 || got.FPS != 5 || got.Width != 640 {
+		t.Fatalf("settings stream = %+v, want 640x480/5/3", got)
+	}
+}

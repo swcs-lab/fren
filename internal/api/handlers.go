@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,12 +36,15 @@ func (s *Server) requireAPIKey(next http.Handler) http.Handler {
 			s.fail(w, r, http.StatusUnauthorized, "X-API-Key is required")
 			return
 		}
-		if _, err := s.st.FindAPIKey(auth.HashAPIKey(key)); err != nil {
+		k, err := s.st.FindAPIKey(auth.HashAPIKey(key))
+		if err != nil {
 			s.metrics.inc("api_auth_failed_total")
 			s.fail(w, r, http.StatusUnauthorized, "invalid API key")
 			return
 		}
-		next.ServeHTTP(w, r)
+		// ID key disimpan ke context agar identify_logs.api_key_id terisi (audit per key).
+		ctx := context.WithValue(r.Context(), apiKeyIDKey, k.ID)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -48,6 +52,35 @@ func (s *Server) cookieName() string { return "dash_token" }
 
 func (s *Server) currentPV() string {
 	return auth.PasswordVerifier(s.cfg.JWTSecret, s.passwordHash())
+}
+
+// requireSessionOrAPIKey menerima sesi dashboard ATAU header X-API-Key.
+// Dipakai endpoint yang dibutuhkan dashboard (cookie) dan integrasi (header).
+func (s *Server) requireSessionOrAPIKey(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.hasSession(r) {
+			s.noStore(w)
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("X-API-Key") != "" {
+			s.requireAPIKey(next).ServeHTTP(w, r)
+			return
+		}
+		s.fail(w, r, http.StatusUnauthorized, "session or X-API-Key is required")
+	})
+}
+
+// streamConfig godoc
+// @Summary Konfigurasi stream (resolusi, fps, batas wajah per frame)
+// @Tags stream
+// @Produce json
+// @Success 200 {object} api.StreamConfig
+// @Failure 401 {object} dto.Error
+// @Security ApiKeyAuth
+// @Router /stream/config [get]
+func (s *Server) streamConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.streamSettings())
 }
 
 func (s *Server) hasSession(r *http.Request) bool {
@@ -364,6 +397,14 @@ type pageData map[string]any
 type crumb struct {
 	Label string
 	URL   string
+}
+
+// settingErrors memetakan kode ?error= di halaman Setting ke pesan yang sesuai.
+var settingErrors = map[string]string{
+	"password":  "Passwords do not match or are shorter than 8 characters.",
+	"threshold": "Match threshold must be greater than 0.1 and at most 1.0.",
+	"limit":     "Rate limit or log retention value is out of range.",
+	"stream":    "Nilai stream tidak valid (resolusi, fps 1–30, max wajah 1–20).",
 }
 
 var menuDescriptions = map[string]string{
@@ -896,8 +937,12 @@ func (s *Server) pageSetting(w http.ResponseWriter, r *http.Request) {
 	data["AutoActivate"] = s.settings.get("auto_activate_training", "true") != "false"
 	data["LogRetention"] = s.settings.get("log_retention_days", "30")
 	data["Version"] = "dev"
-	if r.URL.Query().Get("error") != "" {
-		data["Error"] = "Passwords do not match or are shorter than 8 characters."
+	sc := s.streamSettings()
+	data["StreamResolution"] = fmt.Sprintf("%dx%d", sc.Width, sc.Height)
+	data["StreamFPS"] = sc.FPS
+	data["StreamMaxFaces"] = sc.MaxFaces
+	if e := r.URL.Query().Get("error"); e != "" {
+		data["Error"] = settingErrors[e]
 	}
 	if r.URL.Query().Get("saved") != "" {
 		data["Flash"] = "Settings saved"
@@ -935,6 +980,24 @@ func (s *Server) saveSetting(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setting?error=limit", http.StatusSeeOther)
 		return
 	}
+	resolution := r.FormValue("stream_resolution")
+	if resolution == "" {
+		resolution = s.settings.get("stream_resolution", "640x480")
+	}
+	if _, ok := streamResolutions[resolution]; !ok {
+		http.Redirect(w, r, "/setting?error=stream", http.StatusSeeOther)
+		return
+	}
+	streamFPS, err4 := strconv.Atoi(r.FormValue("stream_fps"))
+	if err4 != nil || streamFPS < streamFPSMin || streamFPS > streamFPSMax {
+		http.Redirect(w, r, "/setting?error=stream", http.StatusSeeOther)
+		return
+	}
+	streamMaxFaces, err5 := strconv.Atoi(r.FormValue("stream_max_faces"))
+	if err5 != nil || streamMaxFaces < streamMaxFacesMin || streamMaxFaces > streamMaxFacesMax {
+		http.Redirect(w, r, "/setting?error=stream", http.StatusSeeOther)
+		return
+	}
 	swagger := "false"
 	if r.FormValue("swagger") == "on" {
 		swagger = "true"
@@ -947,6 +1010,8 @@ func (s *Server) saveSetting(w http.ResponseWriter, r *http.Request) {
 		"match_threshold": threshold, "login_rate_limit_per_min": strconv.Itoa(loginLimit),
 		"identify_rate_limit_per_min": strconv.Itoa(idLimit), "swagger_enabled": swagger,
 		"auto_activate_training": auto, "log_retention_days": strconv.Itoa(retention),
+		"stream_resolution": resolution, "stream_fps": strconv.Itoa(streamFPS),
+		"stream_max_faces": strconv.Itoa(streamMaxFaces),
 	} {
 		if err := s.settings.set(k, v); err != nil {
 			http.Error(w, "failed to save", http.StatusInternalServerError)

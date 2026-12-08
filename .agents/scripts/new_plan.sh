@@ -21,7 +21,7 @@ topic="$1"
 {
 	printf '# PLAN — %s\n\n' "$topic"
 	cat <<'TPL'
-Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS.md` (append-only) — baca dulu sebelum menyusun rencana baru.
+Dokumen kerja (draft diskusi). Keadaan repo sebelum rencana sebelumnya ada di `WALKTHROUGHS.md` (satu entri) — baca dulu sebelum menyusun rencana baru.
 
 ## 1. Konteks
 - Kondisi sekarang: ...
@@ -68,10 +68,7 @@ flowchart TD
 - ...
 
 ## 6. Pertanyaan terbuka
-- ...
-
-## 7. Perubahan WALKTHROUGHS
-- Tidak ada perubahan.
+1. … — Usul: **…** — <alasan>; alasan: <alasan teknis/produk>.
 TPL
 } >"$plan"
 

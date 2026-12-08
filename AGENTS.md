@@ -14,7 +14,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - Dataset contoh: `dataset/` (10 foto/orang), uji: `uji/` (3 foto/orang).
 - API developer: prefix **`/api/v1/*`**, collection plural (`/persons`), item singular (`/person/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
 - Training berbasis review: semua wajah dengan `distance > 0` (MATCH & UNKNOWN) masuk `identify_reviews` (throttle 1 menit per person via `persons.last_insert_review_at`); dashboard `/training` memutuskan approve/reject/assign/promote. Tidak ada model versioning/head.
-- Env backend: `PORT` (default **5000**), `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma), plus `NO_BANNER`/`BANNER_COLOR` untuk startup. `IS_DOCKER` sudah dihapus: guard container hanya dari ldflags `main.dockerBuild`. Konfigurasi lain di tabel `settings`.
+- Env backend: `PORT` (default **5000**), `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY` (batas concurrency identify, **bukan** batas wajah per frame), `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma), plus `NO_BANNER`/`BANNER_COLOR` untuk startup. Batas wajah per frame stream diatur di tabel `settings` (`stream_max_faces`, default 3). `IS_DOCKER` sudah dihapus: guard container hanya dari ldflags `main.dockerBuild`. Konfigurasi lain di tabel `settings`.
 - `APP_ENV` dan `API_KEY` **tidak** disetup di `.env`; keduanya env proses saja (deploy/CI/E2E). Kosong = `APP_ENV=development`, tanpa bootstrap API key (buat key dari dashboard menu **API Keys**).
 
 ## Siklus PLAN → WALKTHROUGHS (CRITICAL)
@@ -35,35 +35,24 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
   - `DESIGN.md`, `README.md`, dan `WALKTHROUGHS.md` **bukan** tempat menyimpan permintaan baru: permintaan masuk ke `PLAN.md`.
 - `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
-- Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka, Perubahan WALKTHROUGHS). Menolak kalau PLAN masih berisi rencana aktif.
+- Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka). Menolak kalau PLAN masih berisi rencana aktif.
 - Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering), arsipkan dengan:
   `.agents/scripts/archive_plan.sh`
-  Script meng-append `PLAN.md` ke `WALKTHROUGHS.md`, lalu me-reset `PLAN.md` ke template terformat.
-- `WALKTHROUGHS.md` = riwayat permanen, **append-only**:
-  - **DILARANG** diedit manual, dirapikan, dihapus, atau ditulis ulang oleh AI. Ini CRITICAL.
-  - Hanya `archive_plan.sh` yang boleh menulis file itu.
+  Script membaca `WALKTHROUGHS.md`, **merevisi** satu entri keadaannya memakai `PLAN.md` (§1 Konteks, §3 Perubahan, §4 Fase), lalu me-reset `PLAN.md` ke 3 baris.
+- `WALKTHROUGHS.md` = **satu entri keadaan**, bukan log per tanggal dan bukan append:
+  - Isinya: keadaan repo **sebelum** `PLAN.md` terakhir dieksekusi + apa yang dieksekusi.
+  - Setiap arsip **merevisi** entri itu; tidak menambah entri baru.
+  - **DILARANG** diedit manual; hanya `archive_plan.sh` yang menulis file itu. Ini CRITICAL.
+  - Riwayat lengkap = git (`git log -p -- WALKTHROUGHS.md`), **bukan** isi file.
   - Baca `WALKTHROUGHS.md` sebelum menyusun PLAN baru, supaya pekerjaan lama tidak terlupa/terulang.
-- Script menolak arsip kalau masih ada `- [ ]` (belum selesai) atau PLAN masih template kosong.
+- Script menolak arsip kalau masih ada `- [ ]` (belum selesai), PLAN masih template kosong, atau `## 1. Konteks` tidak ada.
 
-### PLAN dianggap BENAR; WALKTHROUGHS ikut direvisi saat join (CRITICAL)
+### Revisi entri WALKTHROUGHS (CRITICAL)
 
-- Saat arsip, **`PLAN.md` adalah sumber kebenaran**. Jangan menyalin apa adanya lalu membiarkan riwayat lama bertentangan dengannya.
-- `archive_plan.sh` **wajib** menulis entri baru (append) **dan** menyelaraskan entri lama yang kini salah, dalam satu kali jalan:
-  1. **Tambahkan** bagian `## 7. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
-  2. **Terapkan** butir-butir di bagian itu ke entri lama `WALKTHROUGHS.md` — mis. mengganti "chip model v0" menjadi "chip dihapus", menandai tabel `models` sebagai dihapus, memperbaiki path/route/port yang sudah berubah.
-  3. **Jangan pernah** menghapus, memendekkan, atau menulis ulang entri lama secara keseluruhan; koreksi bersifat **minimal dan bersifat penyesuaian** (ganti frasa usang/tambahkan catatan `> Diperbarui: …`).
-  4. Setiap koreksi harus tercatat pada entri baru (bagian 7), sehingga jejak "apa yang dianggap benar sekarang" jelas dan tidak hilang.
-- Script menolak arsip bila bagian 7 kosong/template, atau bila daftar koreksinya menunjuk entri yang tidak ada. Pelanggaran aturan ini = CRITICAL, sama beratnya dengan menulis `WALKTHROUGHS.md` manual.
+- Saat arsip, **`PLAN.md` adalah sumber kebenaran** untuk isi entri. Script mengekstrak `## 1. Konteks`, `## 3. Perubahan`, dan `## 4. Fase` dari PLAN ke entri tunggal, lalu me-reset `PLAN.md`.
+- **Jangan** menambah entri baru, menyelaraskan entri lama, atau menulis `WALKTHROUGHS.md` manual — semuanya melanggar aturan ini.
+- Kalau dokumen lain menyebut keadaan yang sudah berubah, perbarui dokumen itu saat pekerjaan yang sama; jangan menumpuk riwayat di `WALKTHROUGHS.md`.
 - Setelah reset, `PLAN.md` **wajib kosong** (lihat bagian "`PLAN.md` WAJIB kosong setelah selesai" di bawah).
-
-Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
-
-```markdown
-## 7. Perubahan WALKTHROUGHS
-- [<judul entri lama / kata kunci>] ganti "<frasa lama>" → "<frasa baru>"
-- [<judul entri lama>] tandai <tabel/fitur> sebagai dihapus
-- Tidak ada perubahan bila semua entri lama masih akurat.
-```
 
 ### `PLAN.md` WAJIB kosong setelah selesai (CRITICAL ISSUE)
 
@@ -73,16 +62,18 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
   ```markdown
   # PLAN
 
-  Tidak ada rencana aktif. Riwayat pekerjaan ada di `WALKTHROUGHS.md` (append-only).
+  Tidak ada rencana aktif. Riwayat pekerjaan ada di `WALKTHROUGHS.md` (satu entri keadaan) dan `git log`.
   ```
 
 - Alasannya: PLAN yang masih berisi kerangka `- ...` mudah disalahartikan sebagai pekerjaan yang belum dikerjakan (sudah pernah terjadi).
 - `archive_plan.sh` yang melakukan reset ini; kalau script tidak menghasilkan bentuk di atas, itu **bug script** dan wajib diperbaiki, bukan diperbaiki manual di PLAN.
 - Siklus lengkap: `new_plan.sh "<topik>"` → kerja → `archive_plan.sh` → PLAN kosong → ulangi.
-- `WALKTHROUGHS.md` tetap tidak boleh disentuh manual — hanya script.
+- `WALKTHROUGHS.md` tetap tidak boleh disentuh manual — hanya script (`archive_plan.sh`).
 
 ### Bagian "Pertanyaan terbuka" di PLAN
 
+- **Format wajib: daftar bernomor** (`1.`, `2.`, …). Jangan pakai `- ` atau `- ...`; nomor dipakai sebagai pointer konteks saat merujuk pertanyaan (mis. "jawaban untuk 2"). Kalau tidak ada pertanyaan, tulis tepat: `Tidak ada; semua pertanyaan sudah dijawab.`
+- **Wajib menyertakan usul + alasan.** Setiap pertanyaan diakhiri dengan `Usul: **<pilihan>** — <alasan singkat>; alasan: <alasan teknis/produk>`. Jangan hanya bertanya tanpa usul: reviewer butuh rekomendasi, bukan daftar kosong. Saat pertanyaan dijawab, keputusan pindah ke §2/§3/§4 dan usul yang tidak dipakai tetap dicatat singkat bila relevan.
 - **Satu pertanyaan hanya boleh muncul sekali.** Sebelum menambah pertanyaan baru, baca ulang bagian itu dan jangan menduplikasi yang sudah ada.
 - **Sudah dijawab user = hapus dari daftar.** Jangan biarkan pertanyaan terjawab menumpuk dengan label "sudah dijawab" atau pindah ke daftar lain.
 - Jawaban yang sudah final **dipindahkan ke bagian yang mengikat**: keputusan masuk ke `## 2. Tujuan` / fase di `## 4. Fase` / catatan di bagian teknisnya. Bagian `## 6. Pertanyaan terbuka` hanya berisi pertanyaan yang **belum** dijawab.

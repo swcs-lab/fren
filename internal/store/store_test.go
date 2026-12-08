@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -249,5 +250,98 @@ func TestDeleteAPIKey(t *testing.T) {
 	}
 	if err := st.DeleteAPIKey(id); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("hapus ulang = %v", err)
+	}
+}
+
+func TestReviewThrottleAndDecisions(t *testing.T) {
+	st := openTest(t)
+	emb := enc(t, 3)
+	alice, err := st.CreatePerson("alice", "", [][]byte{enc(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, created, err := st.TryCreateReview(alice, 0.2, "a.jpg", "{}", emb, 60)
+	if err != nil || !created || id == "" {
+		t.Fatalf("create = %v %v %v", id, created, err)
+	}
+	if _, created, _ := st.TryCreateReview(alice, 0.25, "b.jpg", "{}", emb, 60); created {
+		t.Fatal("throttle per person gagal")
+	}
+	if _, created, _ := st.TryCreateReview("", 0, "c.jpg", "{}", emb, 60); created {
+		t.Fatal("distance 0 tidak boleh masuk review")
+	}
+
+	// UNKNOWN (person NULL) + assign ke alice
+	unknownID, created, err := st.TryCreateReview("", 0.4, "u.jpg", "{}", emb, 60)
+	if err != nil || !created {
+		t.Fatalf("unknown review = %v %v", created, err)
+	}
+	rev, err := st.ReviewByID(unknownID)
+	if err != nil || rev.PersonID != "" {
+		t.Fatalf("review unknown = %+v %v", rev, err)
+	}
+	if _, err := st.DecideReview(unknownID, "assign", alice, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.GetPerson(alice); p.Vectors != 2 {
+		t.Fatalf("vektor assign = %d", p.Vectors)
+	}
+
+	// promote membuat person baru
+	promoID, created, err := st.TryCreateReview("", 0.5, "p.jpg", "{}", emb, 60)
+	if err != nil || !created {
+		t.Fatalf("promote review = %v %v", created, err)
+	}
+	if _, err := st.DecideReview(promoID, "promote", "", "bob", "photos/bob.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := st.PersonByName("bob"); err != nil || p.Photo != "photos/bob.jpg" {
+		t.Fatalf("person promote = %+v %v", p, err)
+	}
+
+	// approve lama tetap jalan
+	id2, _ := st.CreateReview(alice, 0.6, "x.jpg", "{}", emb)
+	if _, err := st.ConsumeReview(id2, true); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.GetPerson(alice); p.Vectors != 3 {
+		t.Fatalf("vektor approve = %d", p.Vectors)
+	}
+}
+
+func TestIdentifyLogAuditColumns(t *testing.T) {
+	st := openTest(t)
+	if err := st.InsertIdentifyLogEntry(IdentifyLog{
+		APIKeyID: "", ReviewID: "", Distance: 0.4, Status: "UNKNOWN", Source: "api",
+		RequestID: "req-1", Request: `{"a":1}`, Response: `{"b":2}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var req, resp, source string
+	if err := st.db.QueryRow(`SELECT request, response, source FROM identify_logs`).Scan(&req, &resp, &source); err != nil {
+		t.Fatal(err)
+	}
+	if req != `{"a":1}` || resp != `{"b":2}` || source != "api" {
+		t.Fatalf("audit = %q %q %q", req, resp, source)
+	}
+}
+
+func TestPurgeOldLogs(t *testing.T) {
+	st := openTest(t)
+	for _, days := range []int{31, 29} {
+		if _, err := st.db.Exec(`INSERT INTO identify_logs(distance,status,source,created_at)
+			VALUES(0.4,'UNKNOWN','api',datetime('now', ?))`, fmt.Sprintf("-%d days", days)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PurgeOldLogs(30); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.db.QueryRow(`SELECT count(*) FROM identify_logs`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("log tersisa = %d, mau 1", n)
 	}
 }

@@ -43,8 +43,6 @@ COPY --from=build --chown=app:app /out/sawangfr /app/sawangfr
 # siapkan folder storage agar named volume mewarisi ownership nonroot
 COPY --from=build --chown=app:app /out/storage /app/storage
 
-# storage selalu ./storage relatif cwd (di sini /app/storage), tidak bisa diubah env
-ENV IS_DOCKER=true
 
 VOLUME ["/app/storage"]
 EXPOSE 5000

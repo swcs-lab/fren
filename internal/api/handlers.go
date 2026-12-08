@@ -110,7 +110,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		help = "Dashboard accounts are created by the admin (single-user). Self sign-up is not available."
 	}
 	s.renderStandalone(w, "login.html", map[string]any{
-		"Error": "", "Help": help, "DefaultPassword": s.passwordHash() == "",
+		"Error": "", "Help": help, "DefaultPassword": s.passwordHash() == "", "AppName": AppName,
 	})
 }
 
@@ -121,13 +121,13 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.limiter.allow("login:"+clientIP(r), s.intSetting("login_rate_limit_per_min", 5)) {
-		s.renderStandalone(w, "login.html", map[string]any{"Error": "too many attempts, try again later", "Help": "", "DefaultPassword": s.passwordHash() == ""})
+		s.renderStandalone(w, "login.html", map[string]any{"Error": "too many attempts, try again later", "Help": "", "DefaultPassword": s.passwordHash() == "", "AppName": AppName})
 		return
 	}
 	pw := r.FormValue("password")
 	if !auth.VerifyPassword(pw, s.passwordHash()) {
 		s.metrics.inc("login_failed_total")
-		s.renderStandalone(w, "login.html", map[string]any{"Error": "wrong password", "Help": "", "DefaultPassword": s.passwordHash() == ""})
+		s.renderStandalone(w, "login.html", map[string]any{"Error": "wrong password", "Help": "", "DefaultPassword": s.passwordHash() == "", "AppName": AppName})
 		return
 	}
 	token, err := auth.IssueJWT(s.cfg.JWTSecret, s.currentPV(), 24*time.Hour)
@@ -341,7 +341,7 @@ func (s *Server) renderError(w http.ResponseWriter, r *http.Request, code int, t
 	s.noStore(w)
 	w.WriteHeader(code)
 	_ = tmpl.Execute(w, map[string]any{
-		"Code": title, "Message": message, "Home": home, "HomeLabel": label,
+		"Code": title, "Message": message, "Home": home, "HomeLabel": label, "AppName": AppName,
 	})
 }
 
@@ -387,7 +387,7 @@ func (s *Server) base(title, menu string) pageData {
 	}
 	return pageData{
 		"Title": title, "Menu": menu,
-		"PageTitle": title, "PageDescription": desc, "Breadcrumbs": crumbs,
+		"PageTitle": title, "PageDescription": desc, "Breadcrumbs": crumbs, "AppName": AppName,
 	}
 }
 
@@ -398,13 +398,26 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		data["ToastError"] = e
 	}
 	if r.Header.Get("HX-Request") == "true" {
-		t, err := template.New("x").Funcs(templateFuncs()).ParseFS(web.Dist, "dist/templates/components/datatable.html", "dist/templates/components/page-header.html", "dist/templates/components/photo-input.html", "dist/templates/views/app/"+page)
+		t, err := template.New("x").Funcs(templateFuncs()).ParseFS(web.Dist,
+			"dist/templates/components/datatable.html",
+			"dist/templates/components/page-header.html",
+			"dist/templates/components/photo-input.html",
+			"dist/templates/components/toast.html",
+			"dist/templates/views/app/"+page)
 		if err != nil {
 			http.Error(w, "template: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if err := t.ExecuteTemplate(w, "content", data); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// Toast dikirim lewat out-of-band swap karena berada di luar #page.
+		if data["Flash"] != nil || data["ToastError"] != nil {
+			data["OOB"] = true
+			if err := t.ExecuteTemplate(w, "toast", data); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 		}
 		return
 	}
@@ -881,6 +894,7 @@ func (s *Server) pageSetting(w http.ResponseWriter, r *http.Request) {
 	data["IdentifyLimit"] = s.settings.get("identify_rate_limit_per_min", "30")
 	data["PageSize"] = s.pageSize()
 	data["AutoActivate"] = s.settings.get("auto_activate_training", "true") != "false"
+	data["LogRetention"] = s.settings.get("log_retention_days", "30")
 	data["Version"] = "dev"
 	if r.URL.Query().Get("error") != "" {
 		data["Error"] = "Passwords do not match or are shorter than 8 characters."
@@ -916,7 +930,8 @@ func (s *Server) saveSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	loginLimit, err1 := strconv.Atoi(r.FormValue("login_limit"))
 	idLimit, err2 := strconv.Atoi(r.FormValue("identify_limit"))
-	if err1 != nil || loginLimit < 1 || loginLimit > 100 || err2 != nil || idLimit < 1 || idLimit > 1000 {
+	retention, err3 := strconv.Atoi(r.FormValue("log_retention_days"))
+	if err1 != nil || loginLimit < 1 || loginLimit > 100 || err2 != nil || idLimit < 1 || idLimit > 1000 || err3 != nil || retention < 1 || retention > 365 {
 		http.Redirect(w, r, "/setting?error=limit", http.StatusSeeOther)
 		return
 	}
@@ -931,7 +946,7 @@ func (s *Server) saveSetting(w http.ResponseWriter, r *http.Request) {
 	for k, v := range map[string]string{
 		"match_threshold": threshold, "login_rate_limit_per_min": strconv.Itoa(loginLimit),
 		"identify_rate_limit_per_min": strconv.Itoa(idLimit), "swagger_enabled": swagger,
-		"auto_activate_training": auto,
+		"auto_activate_training": auto, "log_retention_days": strconv.Itoa(retention),
 	} {
 		if err := s.settings.set(k, v); err != nil {
 			http.Error(w, "failed to save", http.StatusInternalServerError)
@@ -1105,7 +1120,10 @@ func (s *Server) playgroundSubmit(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.captureReview(dets, results, jpgs, "playground")
+	reviews := s.captureReviews(dets, results, jpgs)
+	for i, res := range results {
+		s.auditIdentify(r, "dashboard", reviews[i], res, boxes[i])
+	}
 
 	out := map[string]any{
 		"Status": headline.Status, "Distance": fmt.Sprintf("%.3f", headline.Distance),
@@ -1288,53 +1306,67 @@ func buildDT(id, searchURL, placeholder, q, baseURL string, headers []string, ro
 
 // ---------- training berbasis review ----------
 
-// captureReview menyimpan satu kandidat training dari hasil identifikasi.
-// Aturan (PLAN §3.2): hanya MATCH dengan distance > 0, maksimal satu per request
-// (distance terkecil), foto disimpan sebagai JPEG normalisasi di storage/photos/tmp.
-func (s *Server) captureReview(dets []face.Detection, results []identifyDTO, jpgs [][]byte, source string) {
-	best := -1
-	for i, res := range results {
-		if res.Status != "MATCH" || res.Distance <= 0 || res.PersonID == "" {
-			continue
-		}
-		if best == -1 || res.Distance < results[best].Distance {
-			best = i
-		}
-	}
-	if best == -1 || best >= len(dets) || best >= len(jpgs) {
-		return
-	}
-	d := dets[best]
-	jpg := jpgs[best]
-	if len(jpg) == 0 {
-		return
-	}
+// captureReviews menyimpan kandidat review untuk setiap wajah dengan distance > 0.
+// Throttle per person (atau global untuk UNKNOWN) dijaga di store.
+func (s *Server) captureReviews(dets []face.Detection, results []identifyDTO, jpgs [][]byte) []string {
+	ids := make([]string, len(results))
+	gap := s.intSetting("review_min_gap_seconds", 60)
 	dir := filepath.Join(s.cfg.PhotosDir(), "tmp")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return
+		return ids
 	}
-	path := filepath.Join(dir, uuid.Must(uuid.NewV7()).String()+".jpg")
-	if err := os.WriteFile(path, jpg, 0o600); err != nil {
-		return
+	for i, res := range results {
+		if res.Distance <= 0 || i >= len(dets) || i >= len(jpgs) || len(jpgs[i]) == 0 {
+			continue
+		}
+		personID := ""
+		if res.Status == "MATCH" {
+			personID = res.PersonID
+		}
+		path := filepath.Join(dir, uuid.Must(uuid.NewV7()).String()+".jpg")
+		if err := os.WriteFile(path, jpgs[i], 0o600); err != nil {
+			continue
+		}
+		emb, err := store.EncodeEmbedding(dets[i].Descriptor[:])
+		if err != nil {
+			s.removePhoto(path)
+			continue
+		}
+		box := fmt.Sprintf(`{"x":%d,"y":%d,"w":%d,"h":%d}`, dets[i].Box.X, dets[i].Box.Y, dets[i].Box.W, dets[i].Box.H)
+		id, created, err := s.st.TryCreateReview(personID, res.Distance, path, box, emb, gap)
+		if err != nil || !created {
+			s.removePhoto(path)
+			continue
+		}
+		ids[i] = id
 	}
-	emb, err := store.EncodeEmbedding(d.Descriptor[:])
-	if err != nil {
-		s.removePhoto(path)
-		return
-	}
-	box := fmt.Sprintf(`{"x":%d,"y":%d,"w":%d,"h":%d}`, d.Box.X, d.Box.Y, d.Box.W, d.Box.H)
-	if _, err := s.st.CreateReview(results[best].PersonID, results[best].Distance, path, box, emb); err != nil {
-		s.removePhoto(path)
-		return
-	}
-	_ = source
-	s.notifyDashboard()
+	return ids
+}
+
+// auditIdentify menyimpan satu baris identify_logs lengkap dengan request/response JSON.
+func (s *Server) auditIdentify(r *http.Request, source, reviewID string, res identifyDTO, response any) {
+	requestJSON, _ := json.Marshal(map[string]any{
+		"method": r.Method, "path": r.URL.Path, "source": source,
+		"api_key_id": apiKeyID(r), "request_id": reqID(r),
+	})
+	responseJSON, _ := json.Marshal(response)
+	_ = s.st.InsertIdentifyLogEntry(store.IdentifyLog{
+		PersonID: res.CandidateID, APIKeyID: apiKeyID(r), ReviewID: reviewID,
+		Distance: res.Distance, Status: res.Status, Source: source,
+		RequestID: reqID(r), Request: string(requestJSON), Response: string(responseJSON),
+	})
 }
 
 func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
 	pending, _ := s.st.CountReviews()
+	persons, _, _ := s.st.ListPersons(1, 1000, "")
+	opts := make([]map[string]string, 0, len(persons))
+	for _, p := range persons {
+		opts = append(opts, map[string]string{"ID": p.ID, "Name": p.Name})
+	}
 	data := s.base("Training", "training")
 	data["Pending"] = pending
+	data["Persons"] = opts
 	rev, err := s.st.RandomPendingReview()
 	if errors.Is(err, store.ErrNotFound) {
 		if wantsDTJSON(r) {
@@ -1352,26 +1384,33 @@ func (s *Server) pageTraining(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"pending": pending, "review": reviewDTO(rev)})
 		return
 	}
-	photo := "/training/photo/" + url.PathEscape(rev.ID)
-	data["Review"] = map[string]any{
-		"ID": rev.ID, "Name": rev.Person, "Distance": fmt.Sprintf("%.3f", rev.Distance),
-		"PhotoURL": photo, "Box": rev.BoxJSON,
-		"PersonURL":   "/dataset/" + url.PathEscape(rev.PersonID),
-		"PersonPhoto": "/media/" + url.PathEscape(rev.PersonID),
-		"Created":     rev.CreatedAt.Format("02 Jan 2006 15:04"),
+	unknown := rev.PersonID == ""
+	review := map[string]any{
+		"ID": rev.ID, "Unknown": unknown, "Name": rev.Person,
+		"Distance": fmt.Sprintf("%.3f", rev.Distance), "Box": rev.BoxJSON,
+		"PhotoURL": "/training/photo/" + url.PathEscape(rev.ID),
+		"Created":  rev.CreatedAt.Format("02 Jan 2006 15:04"),
 	}
+	if !unknown {
+		review["PersonURL"] = "/dataset/" + url.PathEscape(rev.PersonID)
+		review["PersonPhoto"] = "/media/" + url.PathEscape(rev.PersonID)
+	}
+	data["Review"] = review
 	s.render(w, r, "training.html", data)
 }
 
 // reviewDTO bentuk JSON untuk refresh CSR halaman training.
 func reviewDTO(rev store.Review) map[string]any {
-	return map[string]any{
-		"id": rev.ID, "name": rev.Person, "distance": rev.Distance,
-		"photo_url":    "/training/photo/" + url.PathEscape(rev.ID),
-		"person_photo": "/media/" + url.PathEscape(rev.PersonID),
-		"person_url":   "/dataset/" + url.PathEscape(rev.PersonID),
-		"created":      rev.CreatedAt.Format("02 Jan 2006 15:04"),
+	out := map[string]any{
+		"id": rev.ID, "unknown": rev.PersonID == "", "name": rev.Person, "distance": rev.Distance,
+		"photo_url": "/training/photo/" + url.PathEscape(rev.ID),
+		"created":   rev.CreatedAt.Format("02 Jan 2006 15:04"),
 	}
+	if rev.PersonID != "" {
+		out["person_photo"] = "/media/" + url.PathEscape(rev.PersonID)
+		out["person_url"] = "/dataset/" + url.PathEscape(rev.PersonID)
+	}
+	return out
 }
 
 // serveReviewPhoto menyajikan foto review; hanya untuk sesi dashboard.
@@ -1388,10 +1427,11 @@ func (s *Server) serveReviewPhoto(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, rev.PhotoPath) //nolint:gosec // path divalidasi di bawah photos dir
 }
 
-// decideReview memproses tombol Ya/Tidak: approve menambah satu vektor, lalu file + baris dibuang.
+// decideReview memproses keputusan review (approve|reject|assign|promote).
 func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
-	approve := r.FormValue("decision") == "approve"
-	photo, err := s.st.ConsumeReview(r.PathValue("id"), approve)
+	id := r.PathValue("id")
+	decision := r.FormValue("decision")
+	rev, err := s.st.ReviewByID(id)
 	if errors.Is(err, store.ErrNotFound) {
 		http.Redirect(w, r, "/training", http.StatusSeeOther)
 		return
@@ -1400,7 +1440,38 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.removePhoto(photo)
+
+	newPhoto := ""
+	oldPhoto := rev.PhotoPath
+	if decision == "promote" {
+		newPhoto = filepath.Join(s.cfg.PhotosDir(), uuid.Must(uuid.NewV7()).String()+".jpg")
+		if err := os.Rename(oldPhoto, newPhoto); err != nil {
+			http.Error(w, "failed to move review photo", http.StatusInternalServerError)
+			return
+		}
+	}
+	_, err = s.st.DecideReview(id, decision, r.FormValue("person_id"), r.FormValue("name"), newPhoto)
+	if errors.Is(err, store.ErrInvalidReview) {
+		if newPhoto != "" {
+			_ = os.Rename(newPhoto, oldPhoto)
+		}
+		http.Error(w, "invalid review decision", http.StatusUnprocessableEntity)
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		http.Redirect(w, r, "/training", http.StatusSeeOther)
+		return
+	}
+	if err != nil {
+		if newPhoto != "" {
+			_ = os.Rename(newPhoto, oldPhoto)
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if decision != "promote" {
+		s.removePhoto(oldPhoto)
+	}
 	s.notifyDashboard()
 	http.Redirect(w, r, "/training", http.StatusSeeOther)
 }

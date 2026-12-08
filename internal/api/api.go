@@ -37,6 +37,8 @@ import (
 	"sawang-face-recognition/internal/store"
 )
 
+const AppName = "Sawang Face Recognition"
+
 const (
 	maxUploadBytes = 10 << 20
 	maxPixels      = 40_000_000
@@ -307,7 +309,7 @@ func (s *Server) logging(next http.Handler) http.Handler {
 		log.Printf("| %d %s %s %s | req=%s res=%s", //nolint:gosec // path disanitasi
 			status, method, sanitizeLog(r.URL.Path),
 			time.Since(start).Round(time.Millisecond),
-			formatBytes(reqBody.n), formatBytes(rw.bytes))
+			formatBytesCompact(reqBody.n), formatBytesCompact(rw.bytes))
 	})
 }
 
@@ -366,6 +368,11 @@ func (c *countingBody) Close() error {
 	return c.rc.Close()
 }
 
+// formatBytesCompact seperti formatBytes tanpa spasi untuk log request.
+func formatBytesCompact(n int64) string {
+	return strings.ReplaceAll(formatBytes(n), " ", "")
+}
+
 // formatBytes menampilkan ukuran dengan unit otomatis (B, KB, MB, ...).
 func formatBytes(n int64) string {
 	const unit = int64(1024)
@@ -390,7 +397,10 @@ func (s *Server) requestID(next http.Handler) http.Handler {
 
 type ctxKey string
 
-const requestIDKey ctxKey = "request_id"
+const (
+	requestIDKey ctxKey = "request_id"
+	apiKeyIDKey  ctxKey = "api_key_id"
+)
 
 func withRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, requestIDKey, id)
@@ -398,6 +408,13 @@ func withRequestID(ctx context.Context, id string) context.Context {
 
 func reqID(r *http.Request) string {
 	if v, ok := r.Context().Value(requestIDKey).(string); ok {
+		return v
+	}
+	return ""
+}
+
+func apiKeyID(r *http.Request) string {
+	if v, ok := r.Context().Value(apiKeyIDKey).(string); ok {
 		return v
 	}
 	return ""
@@ -777,6 +794,8 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) {
 	}
 	s.metrics.inc("identify_total")
 	res := s.matchFace(det.Descriptor[:], "api", reqID(r))
+	reviews := s.captureReviews([]face.Detection{det}, []identifyDTO{res}, s.normalizedJPEGs(data, []face.Detection{det}))
+	s.auditIdentify(r, "api", reviews[0], res, res)
 	s.notifyDashboard()
 	writeJSON(w, http.StatusOK, res)
 }
@@ -830,15 +849,18 @@ func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 			Match: res.Match, PersonID: res.PersonID, Distance: res.Distance, Status: res.Status,
 		})
 	}
-	// Kandidat training: hanya MATCH dengan distance > 0 (satu per request).
-	s.captureReview(dets, results, s.normalizedJPEGs(data, dets), "api")
+	reviews := s.captureReviews(dets, results, s.normalizedJPEGs(data, dets))
+	for i, res := range results {
+		faceResp := dto.Face{Box: dto.Box{X: dets[i].Box.X, Y: dets[i].Box.Y, W: dets[i].Box.W, H: dets[i].Box.H}, Match: res.Match, PersonID: res.PersonID, Distance: res.Distance, Status: res.Status}
+		s.auditIdentify(r, "api", reviews[i], res, faceResp)
+	}
 	s.notifyDashboard()
 	writeJSON(w, http.StatusOK, dto.FacesResponse{
 		Width: wpx, Height: hpx, Faces: out, RequestID: reqID(r),
 	})
 }
 
-func (s *Server) matchFace(desc []float32, source, requestID string) identifyDTO {
+func (s *Server) matchFace(desc []float32, _ string, requestID string) identifyDTO {
 	emb, _ := store.EncodeEmbedding(desc)
 	m, err := s.st.Nearest(emb)
 	status := "UNKNOWN"
@@ -853,9 +875,8 @@ func (s *Server) matchFace(desc []float32, source, requestID string) identifyDTO
 			status, match, pid = "MATCH", m.Name, m.PersonID
 		}
 	}
-	_ = s.st.InsertIdentifyLog(logPID, requestID, dist, status, source)
 	s.metrics.inc("identify_status_" + status)
-	return identifyDTO{Match: match, PersonID: pid, Distance: dist, Status: status, RequestID: requestID}
+	return identifyDTO{CandidateID: logPID, Match: match, PersonID: pid, Distance: dist, Status: status, RequestID: requestID}
 }
 
 func (s *Server) intSetting(key string, def int) int {

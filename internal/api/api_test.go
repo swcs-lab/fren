@@ -295,6 +295,15 @@ func TestTrainAndModelEndpointsGone(t *testing.T) {
 	}
 }
 
+func TestFormatBytesCompact(t *testing.T) {
+	cases := map[int64]string{0: "0B", 16: "16B", 111001: "108.4KB", 1258291: "1.2MB"}
+	for in, want := range cases {
+		if got := formatBytesCompact(in); got != want {
+			t.Errorf("formatBytesCompact(%d)=%q want %q", in, got, want)
+		}
+	}
+}
+
 func TestFormatBytes(t *testing.T) {
 	cases := map[int64]string{
 		0:       "0 B",
@@ -1070,6 +1079,12 @@ func TestAllPagesRenderFullLayout(t *testing.T) {
 		}
 		if p == "/does-not-exist" && !strings.Contains(text, "Page not found") {
 			t.Fatalf("%s: halaman 404 tidak dirender", p)
+		}
+		if !strings.Contains(text, "· Sawang Face Recognition") {
+			t.Fatalf("%s: judul produk tidak memakai AppName", p)
+		}
+		if strings.Contains(text, "· sawang-face-recognition") {
+			t.Fatalf("%s: judul masih memakai slug", p)
 		}
 	}
 }

@@ -17,7 +17,6 @@ const DefaultJWTSecret = "dev-insecure-jwt-secret-change-me"
 type Config struct {
 	Port             string
 	AppEnv           string
-	IsDocker         bool
 	JWTSecret        string
 	BootstrapAPIKey  string
 	CORSOrigins      []string
@@ -36,7 +35,6 @@ func Load() *Config {
 	cfg := &Config{
 		Port:            env("PORT", "5000"),
 		AppEnv:          env("APP_ENV", "development"),
-		IsDocker:        envBool("IS_DOCKER", false),
 		JWTSecret:       env("JWT_SECRET", ""),
 		BootstrapAPIKey: env("API_KEY", ""),
 		CORSOrigins:     splitCSV(env("CORS_ORIGINS", "")),
@@ -75,18 +73,6 @@ func env(key, def string) string {
 		return v
 	}
 	return def
-}
-
-func envBool(key string, def bool) bool {
-	v, ok := os.LookupEnv(key)
-	if !ok || v == "" {
-		return def
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return def
-	}
-	return b
 }
 
 func envInt(key string, def int) int {

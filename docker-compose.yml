@@ -6,8 +6,7 @@ services:
     ports:
       - "5000:5000"
     environment:
-      # hardcode mode container: test mode (vector/learn/test) ditolak
-      IS_DOCKER: "true"
+      TZ: "Asia/Jakarta"
     volumes:
       - ./storage:/app/storage
     restart: unless-stopped

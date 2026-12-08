@@ -1,3 +1,4 @@
+import "htmx.org";
 import Chart from "chart.js/auto";
 import gsap from "gsap";
 import "./app.css";

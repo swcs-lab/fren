@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"testing"
 )
 
@@ -19,14 +18,23 @@ func TestPersonFromFile(t *testing.T) {
 	}
 }
 
-func TestDockerBuildBlocksTestMode(t *testing.T) {
-	oldBuild := dockerBuild
-	oldArgs := os.Args
-	defer func() { dockerBuild = oldBuild; os.Args = oldArgs }()
-
-	dockerBuild = "true"
-	os.Args = []string{"sawangfr", "vector", "x.png"}
-	if err := run(); err == nil || err.Error() != "test mode disabled in container" {
-		t.Fatalf("err = %v", err)
+func TestCLIGuard(t *testing.T) {
+	cases := []struct {
+		docker string
+		args   []string
+		want   bool
+	}{
+		{"true", []string{"vector", "x.png"}, true},
+		{"true", []string{"learn", "dataset"}, true},
+		{"true", []string{"test", "uji"}, true},
+		{"true", []string{"healthcheck"}, false},
+		{"true", []string{"serve"}, false},
+		{"false", []string{"vector", "x.png"}, false},
+		{"false", nil, false},
+	}
+	for _, c := range cases {
+		if got := cliBlocked(c.docker, c.args); got != c.want {
+			t.Errorf("cliBlocked(%q,%v)=%v want %v", c.docker, c.args, got, c.want)
+		}
 	}
 }

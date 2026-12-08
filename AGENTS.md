@@ -8,13 +8,13 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - DB: SQLite pure Go (`modernc.org/sqlite`) + `viant/sqlite-vec` (`vec_l2`).
 - State runtime **hanya** di `storage/` (`storage/database/face.db`, `storage/photos/`, `storage/models/`).
 - Konfigurasi runtime di tabel `settings` (key/value); **env hanya bootstrap**. `.env` opsional (dotenv), precedence: env proses > `.env` > default kode. Commit hanya `.env.example`.
-- Path state **fix** di `./storage` relatif cwd (tidak bisa diubah env). Env hanya `IS_DOCKER` dan `JWT_SECRET` (opsional).
+- Path state **fix** di `./storage` relatif cwd (tidak bisa diubah env).
 - Frontend: sumber di `web/` (Vite), hasil build `web/dist/` (di-`go:embed` lewat `web/embed.go`). `dist/` jangan diedit manual.
 - Aset UI di-`go:embed` (`templates/`, `static/`), tanpa CDN dan tanpa font eksternal.
 - Dataset contoh: `dataset/` (10 foto/orang), uji: `uji/` (3 foto/orang).
 - API developer: prefix **`/api/v1/*`**, collection plural (`/persons`), item singular (`/person/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
-- Training berbasis review: kandidat MATCH masuk tabel `identify_reviews`; dashboard `/training` memutuskan Ya (tambah vektor) atau Tidak (hapus baris + file). Tidak ada model versioning/head.
-- Env backend: `PORT` (default **5000**), `IS_DOCKER`, `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma). Ada di `.env.example`; konfigurasi lain di tabel `settings`.
+- Training berbasis review: semua wajah dengan `distance > 0` (MATCH & UNKNOWN) masuk `identify_reviews` (throttle 1 menit per person via `persons.last_insert_review_at`); dashboard `/training` memutuskan approve/reject/assign/promote. Tidak ada model versioning/head.
+- Env backend: `PORT` (default **5000**), `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma), plus `NO_BANNER`/`BANNER_COLOR` untuk startup. `IS_DOCKER` sudah dihapus: guard container hanya dari ldflags `main.dockerBuild`. Konfigurasi lain di tabel `settings`.
 - `APP_ENV` dan `API_KEY` **tidak** disetup di `.env`; keduanya env proses saja (deploy/CI/E2E). Kosong = `APP_ENV=development`, tanpa bootstrap API key (buat key dari dashboard menu **API Keys**).
 
 ## Siklus PLAN → WALKTHROUGHS (CRITICAL)
@@ -26,8 +26,10 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
     - `gas PLAN.md` / `lanjut PLAN.md` / `eksekusi PLAN.md` / `implementasikan PLAN.md`
     - `kerjakan F1 PLAN.md`, `kerjakan fase 3 PLAN.md` (menyebut fase **dan** `PLAN.md`)
   - **Tidak dihitung izin** (tetap hanya boleh update `PLAN.md`): `eksekusi`, `gas`, `kerjakan`, `implementasikan`, `lanjutkan`, `lanjutkan fase`, `kerjakan F1` — **tanpa** kata `PLAN.md`. Kata kerja saja, atau nama fase saja, tidak pernah cukup.
-  - Perintah yang menyebut PLAN.md tapi maksudnya merevisi rencana (mis. "tambahkan ke PLAN.md: …") juga bukan izin: itu revisi, bukan implementasi.
+  - **Aturan identik (CRITICAL):** izin hanya berlaku jika prompt memuat token **`PLAN.md` persis, case-sensitive** (`PLAN` huruf besar, `.md` huruf kecil). Bentuk lain seperti `plan.md`, `Plan.md`, `PLAN.MD`, `PLAN.d`, `PLAN`, atau `PLANMD` **tetap ditolak** — jangan menebak maksud typo. Kalau tidak ada token persis itu, tolak.
+  - Perintah yang menyebut `PLAN.md` tapi maksudnya merevisi rencana (mis. "tambahkan ke `PLAN.md`: …") juga bukan izin implementasi: itu revisi, bukan eksekusi.
   - Kalau ragu apakah prompt itu permintaan implementasi atau revisi rencana → **anggap revisi rencana**, tulis ke `PLAN.md`, lalu tanyakan sekali apakah boleh dikerjakan.
+  - **Cara menjawab prompt tanpa izin (WAJIB):** tolak singkat, 1–2 kalimat, dan sebutkan bahwa perintah harus menyebut `PLAN.md` (contoh sah: `kerjakan PLAN.md`, `kerjakan F1 PLAN.md`). **Jangan** menawarkan pilihan, menu, atau `ask_user_question`; **jangan** mengulang tawaran; **jangan** mengeksekusi sebagian. Kalau user mendesak dengan kata kerja yang sama (mis. "ayo kerjakan", "gas", "lanjut"), tetap tolak dengan jawaban yang sama.
   - User bilang "kerjakan sekarang" di tengah kalimat revisi → tetap tulis rencananya dulu ke `PLAN.md`, baru kerjakan setelah ada perintah ber-flag `PLAN.md`.
   - **Jangan ngeyel**: alasan "perubahannya kecil", "cuma satu baris", "sudah jelas maksudnya", atau "sudah ada di PLAN sebelumnya" **bukan** izin untuk langsung mengedit kode.
   - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
@@ -113,7 +115,8 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 13. **Commit setiap selesai**: perubahan yang sudah memenuhi Definition of done langsung di-commit (satu commit utuh per pekerjaan, pesan jelas). Ikuti alur di `.agents/workflows/development.md`.
 14. **JANGAN jalankan backend di background** (`&`, `nohup`, `setsid`). Dev memakai `air` (`make dev`); paksa restart dengan `make trigger` (lihat `.agents/rules/backend-runtime.md`).
 15. **DTO wajib** di handler; jangan mengembalikan struct DB atau path filesystem (pakai `photo_url`).
-16. **Training berbasis review**: kandidat review disimpan ke `storage/photos/`, keputusan Ya/Tidak di dashboard; tidak ada training head/CNN dari folder foto.
+16. **Judul produk**: tampilkan `Sawang Face Recognition` (`api.AppName`), slug repo hanya untuk path/module.
+17. **Training berbasis review**: foto kandidat review disimpan ke `storage/photos/tmp`, keputusan approve/reject/assign/promote di dashboard; tidak ada training head/CNN dari folder foto.
 
 ## Mode aplikasi
 
@@ -121,9 +124,9 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 |---|---|
 | `./sawangfr` atau `./sawangfr serve` | App (HTTP) |
 | `./sawangfr vector <img>` / `learn <dir>` / `test <dir>` | Test (CLI) |
-| `IS_DOCKER=true` atau build flag `dockerBuild` + argumen CLI | Ditolak (exit 1) |
+| build flag `dockerBuild` + argumen `vector`/`learn`/`test` | Ditolak (exit 1); `healthcheck` tetap diizinkan |
 
-- Dockerfile: `ENV IS_DOCKER=true` + `-ldflags "-X main.dockerBuild=true"`, entrypoint tanpa argumen, healthcheck `sawangfr healthcheck`. Guard aktif kalau salah satu true (env bisa ditimpa `docker run -e IS_DOCKER=false`).
+- Dockerfile: `-ldflags "-X main.dockerBuild=true"`, entrypoint tanpa argumen, healthcheck `sawangfr healthcheck`. `docker-compose.yml` menyetel `TZ=Asia/Jakarta` untuk scheduler retensi 04:00.
 - `docker-compose.yml` memakai volume `./storage:/app/storage`.
 - Test mode memakai pipeline pure Go yang sama dengan app; jangan bikin jalur kedua.
 

@@ -18,11 +18,12 @@ type PersonPage struct {
 }
 
 type Identify struct {
-	Match     string  `json:"match"`
-	PersonID  string  `json:"person_id"`
-	Distance  float64 `json:"distance"`
-	Status    string  `json:"status"`
-	RequestID string  `json:"request_id"`
+	CandidateID string  `json:"-"`
+	Match       string  `json:"match"`
+	PersonID    string  `json:"person_id"`
+	Distance    float64 `json:"distance"`
+	Status      string  `json:"status"`
+	RequestID   string  `json:"request_id"`
 }
 
 type Box struct {

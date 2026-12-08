@@ -15,9 +15,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
+	"strconv"
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
+	bannerui "sawang-face-recognition"
 	"sawang-face-recognition/internal/api"
 	"sawang-face-recognition/internal/auth"
 	"sawang-face-recognition/internal/config"
@@ -26,8 +32,25 @@ import (
 	"sawang-face-recognition/models"
 )
 
-// dockerBuild di-set lewat -ldflags di image Docker.
-var dockerBuild = "false"
+// di-set lewat -ldflags saat rilis.
+var (
+	dockerBuild = "false"
+	version     = "dev"
+	commit      = ""
+	buildDate   = ""
+)
+
+// cliBlocked menolak mode test di image Docker; healthcheck tetap diizinkan.
+func cliBlocked(docker string, args []string) bool {
+	if docker != "true" || len(args) == 0 || args[0] == "healthcheck" {
+		return false
+	}
+	switch args[0] {
+	case "vector", "learn", "test":
+		return true
+	}
+	return false
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -39,11 +62,12 @@ func run() error {
 	cfg := config.Load()
 	args := os.Args[1:]
 
-	if len(args) > 0 && (dockerBuild == "true" || cfg.IsDocker) {
-		switch args[0] {
-		case "vector", "learn", "test":
-			return errors.New("test mode disabled in container")
-		}
+	if cliBlocked(dockerBuild, args) {
+		return errors.New("test mode disabled in container")
+	}
+
+	if len(args) == 0 || args[0] == "serve" {
+		printBanner(cfg)
 	}
 
 	st, err := store.Open(cfg.DatabasePath(), cfg.PhotosDir(), cfg.ModelsDir())
@@ -57,7 +81,6 @@ func run() error {
 			return err
 		}
 	}
-	_ = st.PurgeOldLogs(90)
 
 	modelDir, err := models.EnsureDir(cfg.ModelsDir() + "/_embedded")
 	if err != nil {
@@ -86,6 +109,10 @@ func run() error {
 }
 
 func serve(cfg *config.Config, st *store.Store, rec *face.Recognizer) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go startScheduler(ctx, st, cfg.PhotosDir(), retentionDays(st))
+
 	srv := api.New(cfg, st, rec)
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -110,9 +137,9 @@ func serve(cfg *config.Config, st *store.Store, rec *face.Recognizer) error {
 			return err
 		}
 	case <-sig:
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := httpSrv.Shutdown(ctx); err != nil {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutdownCancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 			return err
 		}
 	}
@@ -130,4 +157,65 @@ func healthcheck(port string) error {
 		return fmt.Errorf("health: %s", resp.Status)
 	}
 	return nil
+}
+
+func printBanner(cfg *config.Config) {
+	if os.Getenv("NO_BANNER") == "1" {
+		return
+	}
+	fd := int(os.Stdout.Fd())
+	tty := term.IsTerminal(fd)
+	width, _, err := term.GetSize(fd)
+	if err != nil || width == 0 {
+		width, _ = strconv.Atoi(os.Getenv("COLUMNS"))
+	}
+	color := os.Getenv("BANNER_COLOR") == "1" && os.Getenv("NO_COLOR") == ""
+	info := bannerui.Info{
+		Name:         api.AppName,
+		Version:      buildVersion(),
+		Commit:       buildCommit(),
+		BuildDate:    buildTimestamp(),
+		GoVersion:    runtime.Version(),
+		OSArch:       runtime.GOOS + "/" + runtime.GOARCH,
+		Port:         cfg.Port,
+		Storage:      "./" + cfg.StorageDir,
+		DashboardURL: "http://127.0.0.1:" + cfg.Port,
+		HealthURL:    "http://127.0.0.1:" + cfg.Port + "/api/v1/health",
+	}
+	_, _ = bannerui.Print(os.Stdout, info, bannerui.Options{TTY: tty, Width: width, Color: color})
+}
+
+func buildVersion() string {
+	if version != "" && version != "dev" {
+		return version
+	}
+	return "dev"
+}
+
+func buildCommit() string {
+	if commit != "" {
+		return commit
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}
+
+func buildTimestamp() string {
+	if buildDate != "" {
+		return buildDate
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.time" {
+				return s.Value
+			}
+		}
+	}
+	return time.Now().Format("2006-01-02")
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,7 +15,7 @@ import (
 	"github.com/viant/sqlite-vec/vector"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 type Person struct {
 	ID        string
@@ -110,63 +111,82 @@ func (s *Store) migrate() error {
 	if v >= schemaVersion {
 		return nil
 	}
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS persons (
-			id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-			photo TEXT, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE TABLE IF NOT EXISTS vectors (
-			id TEXT PRIMARY KEY,
-			person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
-			embedding BLOB NOT NULL,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE INDEX IF NOT EXISTS vectors_person_id ON vectors(person_id)`,
-		`CREATE TABLE IF NOT EXISTS identify_reviews (
-			id TEXT PRIMARY KEY,
-			person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
-			distance REAL NOT NULL CHECK (distance > 0),
-			photo_path TEXT NOT NULL,
-			box_json TEXT NOT NULL,
-			embedding BLOB NOT NULL,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE INDEX IF NOT EXISTS identify_reviews_created ON identify_reviews(created_at)`,
-		`CREATE TABLE IF NOT EXISTS api_keys (
-			id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL,
-			suffix TEXT NOT NULL DEFAULT '',
-			hash TEXT NOT NULL UNIQUE, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			last_used_at DATETIME, revoked_at DATETIME)`,
-		`CREATE TABLE IF NOT EXISTS identify_log (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			person_id TEXT REFERENCES persons(id) ON DELETE SET NULL,
-			distance REAL NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL,
-			request_id TEXT NOT NULL DEFAULT '',
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE INDEX IF NOT EXISTS identify_log_created_at ON identify_log(created_at)`,
-		`CREATE TABLE IF NOT EXISTS settings (
-			key TEXT PRIMARY KEY, value TEXT NOT NULL,
-			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+	var tables int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='persons'`).Scan(&tables); err != nil {
+		return err
 	}
+	if tables == 0 {
+		return s.createSchema()
+	}
+	return s.migrateLegacy()
+}
+
+const schemaV4 = `
+CREATE TABLE IF NOT EXISTS persons (
+  id VARCHAR(36) PRIMARY KEY,
+  name VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
+  photo VARCHAR(255),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_insert_review_at DATETIME
+);
+CREATE TABLE IF NOT EXISTS vectors (
+  id VARCHAR(36) PRIMARY KEY,
+  person_id VARCHAR(36) NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+  embedding BLOB NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS api_keys (
+  id VARCHAR(36) PRIMARY KEY,
+  name VARCHAR(64) NOT NULL,
+  prefix VARCHAR(8) NOT NULL,
+  suffix VARCHAR(4) NOT NULL DEFAULT '',
+  hash VARCHAR(64) NOT NULL UNIQUE,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at DATETIME,
+  revoked_at DATETIME
+);
+CREATE TABLE IF NOT EXISTS identify_reviews (
+  id VARCHAR(36) PRIMARY KEY,
+  person_id VARCHAR(36) REFERENCES persons(id) ON DELETE CASCADE,
+  distance REAL NOT NULL CHECK (distance > 0),
+  photo_path VARCHAR(255) NOT NULL,
+  box_json VARCHAR(255) NOT NULL,
+  embedding BLOB NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS identify_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id VARCHAR(36) REFERENCES persons(id) ON DELETE SET NULL,
+  api_key_id VARCHAR(36) REFERENCES api_keys(id) ON DELETE SET NULL,
+  review_id VARCHAR(36) REFERENCES identify_reviews(id) ON DELETE SET NULL,
+  distance REAL NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  source VARCHAR(16) NOT NULL,
+  request_id VARCHAR(64) NOT NULL DEFAULT '',
+  request TEXT,
+  response TEXT,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS vectors_person_id ON vectors(person_id);
+CREATE INDEX IF NOT EXISTS identify_reviews_created ON identify_reviews(created_at);
+CREATE INDEX IF NOT EXISTS identify_logs_created ON identify_logs(created_at);
+CREATE INDEX IF NOT EXISTS identify_logs_api_key ON identify_logs(api_key_id);
+CREATE INDEX IF NOT EXISTS identify_logs_review ON identify_logs(review_id);
+`
+
+func (s *Store) createSchema() error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, q := range stmts {
-		if _, err := tx.Exec(q); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-	}
-	// DB lama (v1) belum punya kolom suffix: tambahkan tanpa menyentuh baris lain.
-	var suffixCols int
-	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('api_keys') WHERE name='suffix'`).Scan(&suffixCols); err != nil {
-		return err
-	}
-	if suffixCols == 0 {
-		if _, err := tx.Exec(`ALTER TABLE api_keys ADD COLUMN suffix TEXT NOT NULL DEFAULT ''`); err != nil {
-			return fmt.Errorf("migrate suffix: %w", err)
-		}
-	}
-	if err := dropModelTraces(tx); err != nil {
-		return err
+	if _, err := tx.Exec(schemaV4); err != nil {
+		return fmt.Errorf("migrate: %w", err)
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
@@ -174,42 +194,147 @@ func (s *Store) migrate() error {
 	return tx.Commit()
 }
 
-// dropModelTraces menghapus tabel models dan kolom identify_log.model_id.
-// Idempoten: aman di DB yang belum punya keduanya.
-func dropModelTraces(tx *sql.Tx) error {
-	if _, err := tx.Exec(`DROP INDEX IF EXISTS models_one_active`); err != nil {
-		return fmt.Errorf("migrate: drop index: %w", err)
+func (s *Store) migrateLegacy() error {
+	if _, err := s.db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DROP TABLE IF EXISTS models`); err != nil {
-		return fmt.Errorf("migrate: drop models: %w", err)
+	defer func() { _, _ = s.db.Exec(`PRAGMA foreign_keys=ON`) }()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	var hasCol int
-	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('identify_log') WHERE name='model_id'`).Scan(&hasCol); err != nil {
-		return fmt.Errorf("migrate: cek kolom model_id: %w", err)
+	defer func() { _ = tx.Rollback() }()
+
+	exists := func(name string) (bool, error) {
+		var n int
+		err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
+		return n > 0, err
 	}
-	if hasCol == 0 {
-		return nil
+	hasColumn := func(table, col string) (bool, error) {
+		var n int
+		err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, table, col).Scan(&n)
+		return n > 0, err
 	}
-	if _, err := tx.Exec(`ALTER TABLE identify_log DROP COLUMN model_id`); err == nil {
-		return nil
-	}
-	// fallback SQLite tanpa DROP COLUMN: bangun ulang tabel tanpa kolom itu.
-	for _, q := range []string{
-		`CREATE TABLE identify_log_new (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			person_id TEXT REFERENCES persons(id) ON DELETE SET NULL,
-			distance REAL NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL,
-			request_id TEXT NOT NULL DEFAULT '',
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-		`INSERT INTO identify_log_new (id, person_id, distance, status, source, request_id, created_at)
-			SELECT id, person_id, distance, status, source, request_id, created_at FROM identify_log`,
-		`DROP TABLE identify_log`,
-		`ALTER TABLE identify_log_new RENAME TO identify_log`,
-		`CREATE INDEX IF NOT EXISTS identify_log_created_at ON identify_log(created_at)`,
-	} {
-		if _, err := tx.Exec(q); err != nil {
-			return fmt.Errorf("migrate: rebuild identify_log: %w", err)
+
+	// Bangun semua tabel v4 dengan akhiran sementara agar nama final tidak bentrok.
+	tmp := strings.NewReplacer(
+		"CREATE TABLE IF NOT EXISTS persons", "CREATE TABLE persons__v4",
+		"CREATE TABLE IF NOT EXISTS vectors", "CREATE TABLE vectors__v4",
+		"CREATE TABLE IF NOT EXISTS api_keys", "CREATE TABLE api_keys__v4",
+		"CREATE TABLE IF NOT EXISTS identify_reviews", "CREATE TABLE identify_reviews__v4",
+		"CREATE TABLE IF NOT EXISTS identify_logs", "CREATE TABLE identify_logs__v4",
+		"CREATE TABLE IF NOT EXISTS settings", "CREATE TABLE settings__v4",
+	)
+	var createOnly []string
+	for _, stmt := range strings.Split(schemaV4, ";") {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" || !strings.HasPrefix(stmt, "CREATE TABLE") {
+			continue
 		}
+		createOnly = append(createOnly, tmp.Replace(stmt))
+	}
+	for _, stmt := range createOnly {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate v4: create: %w", err)
+		}
+	}
+
+	// Salin data dari skema lama (v1/v3). Kolom baru diisi NULL/default.
+	if ok, err := exists("persons"); err != nil {
+		return err
+	} else if ok {
+		if _, err := tx.Exec(`INSERT INTO persons__v4(id,name,photo,created_at,last_insert_review_at)
+			SELECT id,name,photo,created_at,NULL FROM persons`); err != nil {
+			return fmt.Errorf("migrate v4: persons: %w", err)
+		}
+	}
+	if ok, err := exists("vectors"); err != nil {
+		return err
+	} else if ok {
+		if _, err := tx.Exec(`INSERT INTO vectors__v4(id,person_id,embedding,created_at)
+			SELECT id,person_id,embedding,created_at FROM vectors`); err != nil {
+			return fmt.Errorf("migrate v4: vectors: %w", err)
+		}
+	}
+	if ok, err := exists("api_keys"); err != nil {
+		return err
+	} else if ok {
+		suffix := `''`
+		if has, err := hasColumn("api_keys", "suffix"); err != nil {
+			return err
+		} else if has {
+			suffix = `COALESCE(suffix,'')`
+		}
+		if _, err := tx.Exec(`INSERT INTO api_keys__v4(id,name,prefix,suffix,hash,created_at,last_used_at,revoked_at)
+			SELECT id,name,prefix,` + suffix + `,hash,created_at,last_used_at,revoked_at FROM api_keys`); err != nil {
+			return fmt.Errorf("migrate v4: api_keys: %w", err)
+		}
+	}
+	if ok, err := exists("identify_reviews"); err != nil {
+		return err
+	} else if ok {
+		if _, err := tx.Exec(`INSERT INTO identify_reviews__v4(id,person_id,distance,photo_path,box_json,embedding,created_at)
+			SELECT id,person_id,distance,photo_path,box_json,embedding,created_at FROM identify_reviews`); err != nil {
+			return fmt.Errorf("migrate v4: reviews: %w", err)
+		}
+	}
+	// Skema lama memakai nama tunggal identify_log.
+	oldLogs := ""
+	if ok, err := exists("identify_log"); err != nil {
+		return err
+	} else if ok {
+		oldLogs = "identify_log"
+	} else if ok, err := exists("identify_logs"); err != nil {
+		return err
+	} else if ok {
+		oldLogs = "identify_logs"
+	}
+	if oldLogs != "" {
+		if _, err := tx.Exec(`INSERT INTO identify_logs__v4(id,person_id,distance,status,source,request_id,created_at)
+			SELECT id,person_id,distance,status,source,request_id,created_at FROM ` + oldLogs); err != nil {
+			return fmt.Errorf("migrate v4: logs: %w", err)
+		}
+	}
+	if ok, err := exists("settings"); err != nil {
+		return err
+	} else if ok {
+		if _, err := tx.Exec(`INSERT INTO settings__v4(key,value,updated_at) SELECT key,value,updated_at FROM settings`); err != nil {
+			return fmt.Errorf("migrate v4: settings: %w", err)
+		}
+	}
+
+	// Hapus tabel lama lalu ganti nama tabel v4 ke nama final.
+	for _, name := range []string{"identify_logs", "identify_reviews", "vectors", "api_keys", "persons", "settings"} {
+		if ok, err := exists(name); err != nil {
+			return err
+		} else if ok {
+			if _, err := tx.Exec(`DROP TABLE ` + name); err != nil {
+				return fmt.Errorf("migrate v4: drop %s: %w", name, err)
+			}
+		}
+	}
+	for _, name := range []string{"persons", "vectors", "api_keys", "identify_reviews", "identify_logs", "settings"} {
+		if _, err := tx.Exec(`ALTER TABLE ` + name + `__v4 RENAME TO ` + name); err != nil {
+			return fmt.Errorf("migrate v4: rename %s: %w", name, err)
+		}
+	}
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS vectors_person_id ON vectors(person_id)`,
+		`CREATE INDEX IF NOT EXISTS identify_reviews_created ON identify_reviews(created_at)`,
+		`CREATE INDEX IF NOT EXISTS identify_logs_created ON identify_logs(created_at)`,
+		`CREATE INDEX IF NOT EXISTS identify_logs_api_key ON identify_logs(api_key_id)`,
+		`CREATE INDEX IF NOT EXISTS identify_logs_review ON identify_logs(review_id)`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate v4: index: %w", err)
+		}
+	}
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -237,6 +362,14 @@ func (s *Store) SetSetting(key, value string) error {
 	_, err := s.db.Exec(`INSERT INTO settings(key, value, updated_at) VALUES(?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`, key, value)
 	return err
+}
+
+func (s *Store) GetSetting(key, def string) string {
+	var v string
+	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v); err != nil || v == "" {
+		return def
+	}
+	return v
 }
 
 // ---------- persons & vectors ----------
@@ -313,7 +446,7 @@ func (s *Store) ListPersons(page, size int, q string) ([]Person, int, error) {
 	//nolint:gosec // where hanya berisi fragmen konstan, nilai lewat placeholder
 	rows, err := s.db.Query(`SELECT p.id, p.name, COALESCE(p.photo,''), p.created_at,
 		(SELECT count(*) FROM vectors v WHERE v.person_id=p.id),
-		(SELECT count(*) FROM identify_log l WHERE l.person_id=p.id AND l.status='MATCH')
+		(SELECT count(*) FROM identify_logs l WHERE l.person_id=p.id AND l.status='MATCH')
 		FROM persons p`+where+` ORDER BY p.name LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -420,18 +553,59 @@ func (s *Store) Nearest(embedding []byte) (Match, error) {
 
 // ---------- reviews (kandidat training) ----------
 
-// CreateReview menyimpan satu kandidat review; distance harus > 0 (dijaga juga oleh CHECK).
-func (s *Store) CreateReview(personID string, distance float64, photoPath, boxJSON string, embedding []byte) (string, error) {
+// ErrInvalidReview menandai keputusan review yang tidak valid (422).
+var ErrInvalidReview = errors.New("invalid review decision")
+
+// TryCreateReview menyimpan kandidat review dengan throttle per person.
+// personID kosong = kandidat UNKNOWN (disimpan NULL); distance harus > 0.
+func (s *Store) TryCreateReview(personID string, distance float64, photoPath, boxJSON string, embedding []byte, gapSeconds int) (string, bool, error) {
 	if distance <= 0 {
-		return "", errors.New("review: distance harus lebih dari nol")
+		return "", false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	gap := fmt.Sprintf("-%d seconds", gapSeconds)
+	var recent int
+	if personID != "" {
+		if err := tx.QueryRow(`SELECT count(*) FROM persons WHERE id=? AND
+			(last_insert_review_at IS NULL OR last_insert_review_at <= datetime('now', ?))`, personID, gap).Scan(&recent); err != nil {
+			return "", false, err
+		}
+	} else {
+		if err := tx.QueryRow(`SELECT count(*) FROM identify_reviews WHERE person_id IS NULL
+			AND created_at > datetime('now', ?)`, gap).Scan(&recent); err != nil {
+			return "", false, err
+		}
+		if recent > 0 {
+			return "", false, nil
+		}
+		recent = 1
+	}
+	if recent == 0 {
+		return "", false, nil
 	}
 	id := uuid.Must(uuid.NewV7()).String()
-	_, err := s.db.Exec(`INSERT INTO identify_reviews(id, person_id, distance, photo_path, box_json, embedding)
-		VALUES(?, ?, ?, ?, ?, ?)`, id, personID, distance, photoPath, boxJSON, embedding)
-	return id, err
+	var pid any
+	if personID != "" {
+		pid = personID
+	}
+	if _, err := tx.Exec(`INSERT INTO identify_reviews(id, person_id, distance, photo_path, box_json, embedding)
+		VALUES(?, ?, ?, ?, ?, ?)`, id, pid, distance, photoPath, boxJSON, embedding); err != nil {
+		return "", false, err
+	}
+	if personID != "" {
+		if _, err := tx.Exec(`UPDATE persons SET last_insert_review_at=CURRENT_TIMESTAMP WHERE id=?`, personID); err != nil {
+			return "", false, err
+		}
+	}
+	return id, true, tx.Commit()
 }
 
-const reviewCols = `SELECT r.id, r.person_id, COALESCE(p.name,''), r.distance, r.photo_path, r.box_json, r.embedding, r.created_at
+const reviewCols = `SELECT r.id, COALESCE(r.person_id,''), COALESCE(p.name,''), r.distance, r.photo_path, r.box_json, r.embedding, r.created_at
 	FROM identify_reviews r LEFT JOIN persons p ON p.id=r.person_id`
 
 func scanReview(scan func(...any) error) (Review, error) {
@@ -459,35 +633,85 @@ func (s *Store) CountReviews() (int, error) {
 	return n, err
 }
 
-// ConsumeReview memutuskan satu review: approve menambah tepat satu vektor ke person tersebut,
-// lalu baris review dihapus. photoPath dikembalikan agar handler menghapus file-nya.
-func (s *Store) ConsumeReview(id string, approve bool) (photoPath string, err error) {
+// DecideReview memproses keputusan review.
+// approve: tambah vektor ke person kandidat; reject: buang; assign: vektor ke person pilihan;
+// promote: buat person baru (foto review dipindah ke newPhotoPath oleh handler).
+func (s *Store) DecideReview(id, decision, personID, name, newPhotoPath string) (oldPhoto string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var personID string
+	var revPerson sql.NullString
 	var embedding []byte
-	err = tx.QueryRow(`SELECT person_id, embedding, photo_path FROM identify_reviews WHERE id=?`, id).
-		Scan(&personID, &embedding, &photoPath)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	if err != nil {
+	if err := tx.QueryRow(`SELECT person_id, embedding, photo_path FROM identify_reviews WHERE id=?`, id).
+		Scan(&revPerson, &embedding, &oldPhoto); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrNotFound
+		}
 		return "", err
 	}
-	if approve {
-		if _, err := tx.Exec(`INSERT INTO vectors(id, person_id, embedding) VALUES(?, ?, ?)`,
-			uuid.Must(uuid.NewV7()).String(), personID, embedding); err != nil {
+
+	switch decision {
+	case "reject":
+	case "approve":
+		if !revPerson.Valid {
+			return "", ErrInvalidReview
+		}
+		if err := addVectorTx(tx, revPerson.String, embedding); err != nil {
 			return "", err
 		}
+	case "assign":
+		if revPerson.Valid || personID == "" {
+			return "", ErrInvalidReview
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM persons WHERE id=?`, personID).Scan(&n); err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return "", ErrInvalidReview
+		}
+		if err := addVectorTx(tx, personID, embedding); err != nil {
+			return "", err
+		}
+	case "promote":
+		if revPerson.Valid || newPhotoPath == "" {
+			return "", ErrInvalidReview
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || len(name) > 64 {
+			return "", ErrInvalidReview
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM persons WHERE name=?`, name).Scan(&n); err != nil {
+			return "", err
+		}
+		if n > 0 {
+			return "", ErrInvalidReview
+		}
+		newID := uuid.Must(uuid.NewV7()).String()
+		if _, err := tx.Exec(`INSERT INTO persons(id, name, photo) VALUES(?, ?, ?)`, newID, name, newPhotoPath); err != nil {
+			return "", err
+		}
+		if err := addVectorTx(tx, newID, embedding); err != nil {
+			return "", err
+		}
+	default:
+		return "", ErrInvalidReview
 	}
+
 	if _, err := tx.Exec(`DELETE FROM identify_reviews WHERE id=?`, id); err != nil {
 		return "", err
 	}
-	return photoPath, tx.Commit()
+	return oldPhoto, tx.Commit()
+}
+
+func addVectorTx(tx *sql.Tx, personID string, embedding []byte) error {
+	_, err := tx.Exec(`INSERT INTO vectors(id, person_id, embedding) VALUES(?, ?, ?)`,
+		uuid.Must(uuid.NewV7()).String(), personID, embedding)
+	return err
 }
 
 // PruneReviews membuang review yang lebih tua dari durasi dan mengembalikan path file-nya.
@@ -604,20 +828,61 @@ func (s *Store) FindAPIKey(hash string) (APIKey, error) {
 	return k, nil
 }
 
+// InsertIdentifyLog kompatibel untuk pemanggil lama (tanpa audit JSON).
+func (s *Store) InsertIdentifyLog(personID, requestID string, distance float64, status, source string) error {
+	return s.InsertIdentifyLogEntry(IdentifyLog{PersonID: personID, RequestID: requestID, Distance: distance, Status: status, Source: source})
+}
+
+// CreateReview kompatibel untuk kandidat MATCH tanpa throttle.
+func (s *Store) CreateReview(personID string, distance float64, photoPath, boxJSON string, embedding []byte) (string, error) {
+	if distance <= 0 {
+		return "", errors.New("review: distance harus lebih dari nol")
+	}
+	id, _, err := s.TryCreateReview(personID, distance, photoPath, boxJSON, embedding, 0)
+	return id, err
+}
+
+// ConsumeReview kompatibel untuk approve/reject lama.
+func (s *Store) ConsumeReview(id string, approve bool) (string, error) {
+	decision := "reject"
+	if approve {
+		decision = "approve"
+	}
+	return s.DecideReview(id, decision, "", "", "")
+}
+
 // ---------- logs & stats ----------
 
-func (s *Store) InsertIdentifyLog(personID, requestID string, distance float64, status, source string) error {
-	var pid any
-	if personID != "" {
-		pid = personID
+type IdentifyLog struct {
+	PersonID  string
+	APIKeyID  string
+	ReviewID  string
+	Distance  float64
+	Status    string
+	Source    string
+	RequestID string
+	Request   string
+	Response  string
+}
+
+func (s *Store) InsertIdentifyLogEntry(e IdentifyLog) error {
+	var pid, key, review any
+	if e.PersonID != "" {
+		pid = e.PersonID
 	}
-	_, err := s.db.Exec(`INSERT INTO identify_log(person_id, distance, status, source, request_id)
-		VALUES(?, ?, ?, ?, ?)`, pid, distance, status, source, requestID)
+	if e.APIKeyID != "" {
+		key = e.APIKeyID
+	}
+	if e.ReviewID != "" {
+		review = e.ReviewID
+	}
+	_, err := s.db.Exec(`INSERT INTO identify_logs(person_id, api_key_id, review_id, distance, status, source, request_id, request, response)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, pid, key, review, e.Distance, e.Status, e.Source, e.RequestID, e.Request, e.Response)
 	return err
 }
 
 func (s *Store) PurgeOldLogs(days int) error {
-	_, err := s.db.Exec(`DELETE FROM identify_log WHERE created_at < datetime('now', ?)`, fmt.Sprintf("-%d days", days))
+	_, err := s.db.Exec(`DELETE FROM identify_logs WHERE created_at < datetime('now', ?)`, fmt.Sprintf("-%d days", days))
 	return err
 }
 
@@ -632,7 +897,7 @@ type RecentIdentify struct {
 // RecentIdentifies mengembalikan log terbaru (terbaru dulu).
 func (s *Store) RecentIdentifies(limit int) ([]RecentIdentify, error) {
 	rows, err := s.db.Query(`SELECT COALESCE(p.name,'-'), l.status, l.source, l.distance, l.created_at
-		FROM identify_log l LEFT JOIN persons p ON p.id = l.person_id
+		FROM identify_logs l LEFT JOIN persons p ON p.id = l.person_id
 		ORDER BY l.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -660,7 +925,7 @@ type Activity struct {
 // RecentActivityLastHour mengelompokkan MATCH per person dalam 1 jam terakhir.
 func (s *Store) RecentActivityLastHour(limit int) ([]Activity, error) {
 	rows, err := s.db.Query(`SELECT p.id, p.name, count(*), CAST(strftime('%s', max(l.created_at)) AS INTEGER)
-		FROM identify_log l JOIN persons p ON p.id = l.person_id
+		FROM identify_logs l JOIN persons p ON p.id = l.person_id
 		WHERE l.status='MATCH' AND l.created_at >= datetime('now','-1 hour')
 		GROUP BY p.id ORDER BY count(*) DESC, max(l.created_at) DESC LIMIT ?`, limit)
 	if err != nil {
@@ -682,7 +947,7 @@ func (s *Store) RecentActivityLastHour(limit int) ([]Activity, error) {
 
 func (s *Store) IdentifyTrend(days int) ([]int, error) {
 	out := make([]int, days)
-	rows, err := s.db.Query(`SELECT date(created_at) d, count(*) FROM identify_log
+	rows, err := s.db.Query(`SELECT date(created_at) d, count(*) FROM identify_logs
 		WHERE created_at >= date('now', ?) GROUP BY d`, fmt.Sprintf("-%d days", days-1))
 	if err != nil {
 		return nil, err
@@ -712,9 +977,9 @@ func (s *Store) Stats() (Stats, error) {
 	}{
 		{`SELECT count(*) FROM persons`, &st.Persons},
 		{`SELECT count(*) FROM vectors`, &st.Vectors},
-		{`SELECT count(*) FROM identify_log`, &st.Identifies},
-		{`SELECT count(*) FROM identify_log WHERE status='MATCH' AND created_at >= datetime('now','-7 days')`, &st.Match7d},
-		{`SELECT count(*) FROM identify_log WHERE status='UNKNOWN' AND created_at >= datetime('now','-7 days')`, &st.Unknown7d},
+		{`SELECT count(*) FROM identify_logs`, &st.Identifies},
+		{`SELECT count(*) FROM identify_logs WHERE status='MATCH' AND created_at >= datetime('now','-7 days')`, &st.Match7d},
+		{`SELECT count(*) FROM identify_logs WHERE status='UNKNOWN' AND created_at >= datetime('now','-7 days')`, &st.Unknown7d},
 	}
 	for _, item := range q {
 		if err := s.db.QueryRow(item.sql).Scan(item.dst); err != nil {

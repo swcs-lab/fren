@@ -9,6 +9,10 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
+      onwarn(warning, warn) {
+        if (warning.code === "EVAL" && String(warning.id || "").includes("htmx")) return;
+        warn(warning);
+      },
       input: "src/main.js",
       output: {
         entryFileNames: "assets/app.js",

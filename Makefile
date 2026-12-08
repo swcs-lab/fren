@@ -33,7 +33,7 @@ lint:
 check: lint test
 
 web:
-	cd web && deno install && deno task vendor && deno task build
+	cd web && deno install && deno task build
 
 e2e:
 	[ -e node_modules ] || ln -s web/node_modules node_modules

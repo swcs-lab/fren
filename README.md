@@ -24,12 +24,12 @@ Buka `http://127.0.0.1:5000` (di macOS, AirPlay sering memakai 5000 — jalankan
 | `./bin/sawangfr learn <dir>` | isi DB dari folder (test mode) |
 | `./bin/sawangfr test <dir>` | regresi folder (test mode) |
 
-Di container (`IS_DOCKER=true` atau build flag `dockerBuild`), mode `vector/learn/test` ditolak.
+Di container (build flag `main.dockerBuild`), mode `vector/learn/test` ditolak; `serve`, tanpa argumen, dan `healthcheck` tetap jalan. Tidak ada env yang bisa menimpanya.
 
 ## Konfigurasi
 
 - `.env` opsional (dotenv). Precedence: **env proses > `.env` > default kode**.
-- Contoh ada di `.env.example`: `PORT`, `IS_DOCKER`, `APP_ENV`, `JWT_SECRET`, `API_KEY`, `CORS_ORIGINS`, `TRUSTED_PROXIES`, `MAX_CONCURRENT_IDENTIFY`.
+- Env proses: `PORT`, `APP_ENV`, `JWT_SECRET`, `API_KEY`, `CORS_ORIGINS`, `TRUSTED_PROXIES`, `MAX_CONCURRENT_IDENTIFY`. `.env` opsional (contoh `.env.example`), precedence: env proses > `.env` > default kode.
 - Konfigurasi runtime lain di tabel `settings` (menu Setting / Origins).
 - State **selalu** di `./storage` (`database/face.db`, `photos/`, `models/`).
 
@@ -88,6 +88,13 @@ sqlite3 storage/database/face.db "VACUUM INTO 'storage/database/backup.db'"
 ```
 
 Sertakan juga `storage/photos/` dan `storage/models/` (satu folder `storage/` = satu volume backup).
+
+## Rilis
+
+Tag `vX.Y.Z` memicu workflow `.github/workflows/release.yml` (satu runner Ubuntu): build
+`sawangfr-linux-amd64` dan `sawangfr-windows-amd64.exe` (cgo + dlib, Windows via mingw),
+`checksums.txt`, plus release notes terkelompok dari Conventional Commit
+(`.github/scripts/release_notes.py`). macOS tidak dirilis; build sendiri dengan dlib.
 
 ## Docker
 

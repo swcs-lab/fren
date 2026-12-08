@@ -1,86 +1,583 @@
 # WALKTHROUGHS
 
-Snapshot **keadaan repo** (bukan log per tanggal), titik 1–7. Direvisi setiap pekerjaan selesai:
-perbarui bagian yang terdampak saja, jangan menambah entri baru dan jangan menyalin `PLAN.md` mentah.
-Riwayat per tanggal ada di git: `git log -p -- WALKTHROUGHS.md`.
-Hanya diverifikasi ulang dari kode; kalau dokumen dan kode berbeda, **kode yang benar**.
+Snapshot **keadaan repo saat ini** (bukan log per tanggal, bukan salinan PLAN). Satu dokumen, titik 1–7.
+Direvisi setiap pekerjaan selesai: perbarui **hanya** bagian yang terdampak. Riwayat per tanggal = git
+(`git log -p -- WALKTHROUGHS.md`). Kalau dokumen dan kode berbeda, **kode yang benar**.
 
 ## 1. Keadaan produk
-- Satu binary `sawangfr`: mode app (`serve`, default) dan mode test CLI (`vector <img>`, `learn <dir>`, `test <dir>`).
-- Login dashboard (password; default `12345678` hanya di dev, production menolak default), sesi JWT cookie HttpOnly.
-- Menu dashboard: Dashboard, Dataset, Training, Playground, API Keys, Origins, Setting. Health `/api/v1/health` (+ `/healthz`), metrics `/metrics` (API key), swagger `/swagger/` (switch di Setting).
-- Judul produk di seluruh app (layout, login, 404, 500, kicker): **Sawang Face Recognition** (`api.AppName`), bukan slug repo.
-- Dataset: tabel person (Name, Vectors, Matches, Created) — nama tidak lagi bisa diklik, satu kolom statistik (Matches), aksi per baris (Lihat vektor, Edit nama, Hapus). Toolbar ikon: tambah person + refresh di kiri search, footer "Tampilkan N dari total M data", fokus search pulih setelah debounce. Tambah person di `/dataset/new`, edit di `/dataset/{id}/edit`, vektor di `/dataset/{id}` dan `/dataset/{id}/new-vector`. Foto via `/media/{id}`.
-- Playground: dua sisi — kiri foto + **kotak wajah digambar** di atas foto (`face-box`), kanan foto person + hasil MATCH/UNKNOWN + distance; tanpa datatable. Foto tidak disimpan permanen (hanya `storage/photos/tmp`, dibersihkan TTL).
-- **Komponen input foto reusable** (`photo-input`) dengan tab **File / Kamera** (default File), tombol Ambil/Ulangi; kamera 1280×720 JPEG 0.92. Dipakai di `/dataset/new`, `/dataset/{id}/new-vector`, `/playground`. Ikon & label tab sejajar horizontal (svg center == tombol center).
-- Training: antrean review berbasis foto, kartu dua sisi (foto + tombol di kiri, person di kanan), pengambilan **random** (bukan FIFO), jumlah antrean di header kartu. Semua wajah ber-`distance > 0` (MATCH & UNKNOWN) masuk `identify_reviews`, throttle per person (`review_min_gap_seconds`, default 60). Keputusan: approve / reject / assign / promote (+ "Person baru"); UNKNOWN → `person_id` NULL, Ya/Tidak disembunyikan.
-- API Keys: buat (prefix 8 + suffix 4, hash disimpan; key penuh hanya tampil sekali), **copy ke clipboard** (label jadi "Tersalin"), switch aktif/nonaktif (`PATCH /api-keys/{id}`, `revoked_at`) dan **delete permanen** berdampingan di kolom Action. Tombol add tidak ada di datatable (form create di atas).
-- Origins: allowlist CORS dari dashboard (menimpa env `CORS_ORIGINS`).
-- Setting: threshold match, rate limit login & identify, `log_retention_days`, switch swagger, ganti password.
-- Retensi otomatis cronjob harian **04:00** waktu lokal server (compose `TZ=Asia/Jakarta`), dijalankan juga saat boot: `identify_logs` > `log_retention_days` (default 30) dan review menggantung > 14 hari (`PruneReviews`).
-- UI global: Vite + Tailwind + Chart.js + GSAP, htmx (diimpor penuh via `web/src/main.js`) untuk navigasi/refresh, **tanpa CDN**. Dialog konfirmasi reusable menggantikan `window.confirm` (semua aksi hapus: person, vektor, origin, API key), toast sukses/error reusable, animasi hover/focus semua button & input, sidebar collapse/expand + ganti tema bertransisi GSAP, `prefers-reduced-motion` dihormati. Chip "model v0", label grup sidebar (MAIN/ACCESS/SYSTEM), stat accuracy/jumlah model: **dihapus**. Tombol ikon topbar persegi & ikon benar-benar di tengah; Logout merah saat hover; semua nav sidebar punya animasi hover.
-- Banner startup: ASCII persis `banner.txt` (di-`go:embed`), polos; `BANNER_COLOR=1` opt-in, `NO_BANNER=1` mematikan, dilewati bila non-TTY atau terminal < 100 kolom. Log request ringkas `req=108.4KB res=10.1KB`.
 
-## 2. Arsitektur & entry point
-- `cmd/sawangfr` = composition root (satu-satunya tempat konstruksi implementasi, guard container dari ldflags `main.dockerBuild`, banner, scheduler retensi).
-- `internal/domain` = entity + port; tidak mengimpor package `internal/` lain.
-- `internal/usecase` = orkestrasi, hanya bergantung port.
-- `internal/api` = adapter HTTP (API `/api/v1/*` + dashboard HTML) — parse, validasi bentuk, DTO; tidak memanggil store langsung.
-- `internal/store` = SQLite (`modernc.org/sqlite` + `viant/sqlite-vec` `vec_l2`), migrasi `schemaVersion = 4`.
-- `internal/face` = adapter `go-face`/dlib (cgo, resnet 128-D + shape predictor + mmod detector).
-- `internal/auth` (JWT, password, API key hash), `internal/config` (env bootstrap), `internal/media` (file foto), `internal/devtrigger` (pemicu restart dev).
-- Frontend: sumber `web/` (`src/`, `public/templates`), build `web/dist` di-`go:embed` lewat `web/embed.go`; aset UI `templates/`, `static/` juga di-embed.
-- `internal/train` + tabel `models` (train head, `head.json`, override head di `matchFace`, `dto.ModelVersion`, chip "model v0") **sudah dihapus**; file dlib di `storage/models/*.dat` tetap (dibutuhkan `go-face`).
-- Aturan: pure Go diutamakan (cgo hanya dlib), vektor immutable, DTO wajib di handler, tanpa CDN.
+### 1.1 Ringkasan
 
-## 3. Skema database (`storage/database/face.db`, schemaVersion 4)
-- `persons(id VARCHAR(36) PK, name VARCHAR(64) UNIQUE COLLATE NOCASE, photo, created_at, last_insert_review_at)`
-- `vectors(id VARCHAR(36) PK, person_id → persons ON DELETE CASCADE, embedding BLOB, created_at)` — immutable.
-- `api_keys(id, name, prefix VARCHAR(8), suffix VARCHAR(4), hash VARCHAR(64) UNIQUE, created_at, last_used_at, revoked_at)`
-- `identify_reviews(id, person_id NULL → persons CASCADE, distance REAL CHECK (> 0), photo_path, box_json, embedding BLOB, created_at)`
-- `identify_logs(id INTEGER PK AUTOINCREMENT, person_id → persons SET NULL, api_key_id → api_keys SET NULL, review_id → identify_reviews SET NULL, distance, status, source, request_id, request TEXT, response TEXT, created_at)`
-- `settings(key TEXT PK, value TEXT, updated_at)`
+| Hal | Kondisi saat ini |
+|---|---|
+| Nama produk | Sawang Face Recognition (`api.AppName`), dipakai di title, login, 404, 500, banner |
+| Binary | `sawangfr` — mode app (`serve`, default), mode test CLI (`vector`, `learn`, `test`), `healthcheck` |
+| Pesan brand sidebar | `sawangfr` (mark + teks), link ke `/dashboard` |
+| Halaman | `/dashboard`, `/dataset`, `/training`, `/playground`, `/api-keys`, `/origins`, `/setting` (+ `/login`) |
+| Bahasa UI | Inggris untuk label & pesan error; footer datatable Indonesia ("Tampilkan 10 dari total 3 data") |
+| Tema | Light + dark, transisi GSAP, `prefers-reduced-motion` dihormati |
+| Stack FE | Vite + Tailwind + Chart.js + htmx (dibundel) + GSAP, semua di-`go:embed` (`web/dist`) |
+| Stack BE | Go 1.25, net/http ServeMux, SQLite pure Go + sqlite-vec, cgo hanya dlib (`go-face`) |
+| Test | Go unit/integration (`httptest`), Vitest, Playwright E2E; regresi `./test.sh` 9/9 |
+
+
+## 2. Arsitektur
+
+### 2.1 Runtime
+
+```mermaid
+flowchart TD
+  CMD["cmd/sawangfr<br/>composition root<br/>serve · healthcheck · vector · learn · test"]
+  API["internal/api<br/>Routes · middleware · handlers · dto<br/>(API + dashboard)"]
+  AUTH["internal/auth<br/>JWT · bcrypt · API key"]
+  CFG["internal/config<br/>env bootstrap"]
+  STORE["internal/store<br/>SQLite + migrasi v4"]
+  FACE["internal/face<br/>go-face (cgo)"]
+  MEDIA["internal/media<br/>path foto"]
+  DEV["internal/devtrigger<br/>pemicu restart"]
+  WEB["web/embed.go<br/>go:embed dist"]
+  MODELS["models/<br/>go:embed *.dat"]
+
+  CMD --> API
+  CMD --> AUTH
+  CMD --> CFG
+  CMD --> STORE
+  CMD --> FACE
+  CMD --> DEV
+  API --> AUTH
+  API --> STORE
+  API --> FACE
+  API --> CFG
+  API --> WEB
+  FACE --> MODELS
+  STORE --> MEDIA
+```
+
+| Aturan | Kondisi saat ini |
+|---|---|
+| Composition root | `cmd/sawangfr` — satu-satunya tempat `store.Open`, `face.New`, `api.New` |
+| `internal/api` | Adapter HTTP tipis: parse, validasi bentuk, DTO (`internal/api/dto`), panggil store; **tidak** ada layer usecase terpisah |
+| `internal/domain` / `internal/usecase` | **Tidak ada** (pernah direncanakan, tidak dibangun); logika bisnis berada di `internal/store` + `internal/api` |
+| DTO wajib | Response selalu `dto.*`; path filesystem tidak pernah keluar (pakai `photo_url` `/media/{id}`) |
+| Cgo | Hanya `internal/face`; package lain pure Go |
+| Path state | `storage/` fix relatif cwd (`database/`, `photos/`, `photos/tmp/`, `models/`) |
+| Embed | `web/dist` → `web/embed.go`; `models/*.dat` → `models/`; `banner.txt` → `banner/` |
+| Guard container | ldflags `-X main.dockerBuild=true`; `vector`/`learn`/`test` ditolak, `healthcheck` diizinkan |
+| Aturan repo | `.golangci.yml` tidak diubah, `.air.toml` hanya bila struktur folder berubah |
+
+### 2.2 Lapisan kode & SOLID
+
+```mermaid
+erDiagram
+    persons ||--o{ vectors : "memiliki"
+    persons ||--o{ identify_reviews : "kandidat review"
+    persons ||--o{ identify_logs : "logged"
+    api_keys ||--o{ identify_logs : "dipakai"
+    identify_reviews ||--o{ identify_logs : "melahirkan"
+
+    persons {
+        VARCHAR36 id PK
+        VARCHAR64 name UK
+        VARCHAR255 photo
+        DATETIME created_at
+        DATETIME last_insert_review_at
+    }
+    vectors {
+        VARCHAR36 id PK
+        VARCHAR36 person_id FK
+        BLOB embedding
+        DATETIME created_at
+    }
+    api_keys {
+        VARCHAR36 id PK
+        VARCHAR64 name
+        VARCHAR8 prefix
+        VARCHAR4 suffix
+        VARCHAR64 hash UK
+        DATETIME created_at
+        DATETIME last_used_at
+        DATETIME revoked_at
+    }
+    identify_reviews {
+        VARCHAR36 id PK
+        VARCHAR36 person_id FK "NULL = UNKNOWN"
+        REAL distance "CHECK > 0"
+        VARCHAR255 photo_path
+        VARCHAR255 box_json
+        BLOB embedding
+        DATETIME created_at
+    }
+    identify_logs {
+        INTEGER id PK
+        VARCHAR36 person_id FK "kandidat terdekat"
+        VARCHAR36 api_key_id FK "NULL = sesi dashboard"
+        VARCHAR36 review_id FK
+        REAL distance
+        VARCHAR16 status "MATCH | UNKNOWN"
+        VARCHAR16 source "api | dashboard | playground"
+        VARCHAR64 request_id
+        TEXT request
+        TEXT response
+        DATETIME created_at
+    }
+    settings {
+        TEXT key PK
+        TEXT value
+        DATETIME updated_at
+    }
+```
+
+- FK: `vectors.person_id` ON DELETE CASCADE; `identify_reviews.person_id` CASCADE (NULL untuk UNKNOWN);
+  `identify_logs.person_id` SET NULL, `api_key_id` SET NULL, `review_id` SET NULL.
 - Index: `vectors_person_id`, `identify_reviews_created`, `identify_logs_created`, `identify_logs_api_key`, `identify_logs_review`.
-- ID baru = UUIDv7; migrasi `migrateLegacy()` menyalin data v1/v3 ke tabel v4 (file foto di disk tidak disentuh). Tabel `models` dihapus pada skema v3.
-- Audit: setiap request API/dashboard menulis satu baris `identify_logs` dengan `request`/`response` JSON apa adanya, `source` (`api`/`dashboard`), `api_key_id` (NULL untuk sesi dashboard), dan `review_id` bila request itu melahirkan review.
+- `PRAGMA user_version = 4`; `foreign_keys=1`, `journal_mode=WAL`, `busy_timeout=5000`; `SetMaxOpenConns(1)`.
+- Tabel `models` **dihapus** (v3) bersama train head; file dlib di `storage/models/*.dat` tetap ada (dipakai `go-face`).
+- Batas yang ditegakkan di kode, bukan SQL: `name` ≤ 64 char, `prefix` 8 char, `suffix` 4 char, `hash` = SHA-256 hex 64 char,
+  `embedding` = 128 float32 (512 byte), `box_json` `{"x","y","w","h"}`.
 
-## 4. Command & verifikasi
-- `make build` (CGO_ENABLED=1), `make dev` (air, foreground — jangan background), `make trigger`, `make lint`, `make test`, `make check`, `make web`, `make e2e` (reset storage, port 5051), `make swagger`, `make verify`.
-- Regresi: `./learn.sh` lalu `./test.sh` → baseline **9/9** pada `uji/` (jangan ubah `dataset/` atau `uji/`).
-- Urutan wajib: unit backend → Vitest → E2E. `time.Sleep` dan test berjaringan tidak dipakai.
-- Test yang wajib tetap ada: `TestAllPagesRenderFullLayout` (semua halaman + 404 memakai layout penuh — menangkap regresi template seperti toast tidak ikut di-parse), handler `httptest` (401/409/422/MATCH/UNKNOWN/JWT kedaluwarsa), migrasi v3→v4, `nextRunAt`, `TestFormatBytesCompact`, banner TTY/non-TTY.
-- Definition of done: build, `make test`, `test.sh`, `make e2e`, swagger, setting di tabel `settings`, UI sesuai `DESIGN.md`, PLAN 100%, commit.
-- Distribusi: `.github/workflows/release.yml` satu runner ubuntu menghasilkan binary linux (native) + windows (mingw + dlib) dan satu release; `release_notes.py` mengelompokkan per Conventional Commit + tanggal + artefak + checksums + kontributor; versi dari tag `vX.Y.Z` (semver ketat, prerelease ditolak).
+Query kunci (semua lewat placeholder, `where` hanya fragmen konstan):
 
-## 5. Konfigurasi runtime
-- Env bootstrap: `PORT` (5000), `JWT_SECRET` (wajib di production), `MAX_CONCURRENT_IDENTIFY` (batas concurrency identify, bukan batas wajah per frame), `CORS_ORIGINS`, `TRUSTED_PROXIES`, `NO_BANNER`, `BANNER_COLOR`; `APP_ENV` & `API_KEY` hanya env proses. `storage/` fix relatif cwd. `IS_DOCKER` sudah dihapus.
-- Tabel `settings`: `match_threshold` (default 0.5), `login_rate_limit_per_min`, `identify_rate_limit_per_min`, `review_min_gap_seconds` (60), `log_retention_days` (30), `swagger_enabled` (true), `allowed_origins` (menimpa env CORS), `dashboard_password_hash`, `auto_activate_training`.
-- `.env` opsional; precedence: env proses > `.env` > default kode. Commit hanya `.env.example`.
+```sql
+-- vektor terdekat (identify): jarak Euclidean di SQL
+SELECT p.id, p.name, vec_l2(v.embedding, ?) AS d
+FROM vectors v JOIN persons p ON p.id = v.person_id
+ORDER BY d LIMIT 1;
 
-## 6. Riwayat perubahan (ringkas, tanpa tanggal)
-- **Fondasi**: CLI `main.go`/`store.go` → app HTTP berlapis (domain/usecase/api/dashboard/store/face), JWT + API key, dashboard glassmorphism, frontend Vite + Tailwind + Chart.js, swagger, E2E Playwright dari DB kosong, mode app vs mode test CLI dengan pipeline yang sama.
-- **Datatable reusable**: toolbar ikon (tambah + refresh) di kiri search, footer Indonesia, `AddURL`/`RefreshURL`, nama person bukan link, kolom statistik disederhanakan (Matches), aksi per baris (vektor, edit nama), tambah person & edit nama dari dashboard, fokus search pulih setelah debounce.
-- **Dialog & animasi**: dialog konfirmasi reusable menggantikan `window.confirm` di semua aksi hapus (dataset, vektor, origin, API key), aksi hapus pindah dari card ke baris datatable, workflow pindah ke `.agents/workflows/development.md` + mermaid.
-- **Refresh & tema**: refresh tabel lewat JSON (`?format=json`, render ulang di klien), sidebar collapse/expand + ganti tema dengan GSAP (reduced-motion aman), dialog di tengah, tombol destructive merah saat hover, route vektor jadi `/dataset/{id}/new-vector`.
-- **Toast**: satu komponen toast untuk semua pesan form; sukses hilang otomatis, error bertahan sampai ditutup, animasi + tombol tutup (reduced-motion aman).
-- **Animasi kontrol**: transisi hover/active semua button (warna, shadow, angkat 1px) dan hover/focus semua input, konsisten light & dark.
-- **API key**: copy ke clipboard (label "Tersalin"), tombol add dihapus dari datatable, switch aktif/nonaktif (`PATCH /api-keys/{id}`, `revoked_at` bisa dinyalakan lagi) berdampingan dengan delete permanen (`DELETE`, hapus baris), prefix 8 + suffix 4 dipotong di backend (kolom DB + migrasi).
-- **Training berbasis review**: menggantikan "train head"/versi model/accuracy — tabel `models`, package `internal/train`, `head.json`, override head di `matchFace`, `dto.ModelVersion`, chip model v0, stat accuracy dihapus; kartu review Ya/Tidak/assign/promote, pengambilan random, review menggantung dipangkas 14 hari, jumlah antrean di header. Playground jadi dua sisi dengan kotak wajah tergambar (datatable dihapus), foto tmp dibersihkan TTL.
-- **Input foto**: komponen reusable tab File/Kamera (1280×720 JPEG 0.92) dipakai di form person, form vektor, dan Playground; ikon & label tab sejajar (diukur pusat svg vs tombol).
-- **Perapian UI global**: chip "model v0" dihapus, tombol ikon topbar persegi & ikon terpusat (light+dark), label grup sidebar MAIN/ACCESS/SYSTEM dihapus, Logout merah saat hover, animasi hover semua nav sidebar.
-- **Skema v4**: rename `identify_log` → `identify_logs`, `id`/FK `VARCHAR(36)` + UUIDv7, `last_insert_review_at`, `person_id` review NULLABLE, `CHECK (distance > 0)`, kolom audit `request`/`response`/`api_key_id`/`review_id`, index baru, migrasi rebuild dari DB v1/v3 + test.
-- **Review semua wajah**: antrean menerima MATCH & UNKNOWN kecuali distance 0, satu endpoint `decision=approve|reject|assign|promote`, throttle per person.
-- **Retensi**: cronjob harian 04:00 (`TZ=Asia/Jakarta`) memangkas `identify_logs` > 30 hari dan review menggantung > 14 hari, juga dijalankan saat boot; `nextRunAt` + test.
-- **Distribusi & branding**: judul produk "Sawang Face Recognition" lewat `AppName` (layout, login, 404, 500, kicker), htmx diimpor penuh via Vite (file vendor + task `vendor` dihapus), banner ASCII dari `banner.txt` (`NO_BANNER`/`BANNER_COLOR`, skip non-TTY/<100 kolom), log request ringkas `108.4KB`.
-- **Container & CI**: `IS_DOCKER` dihapus (guard hanya ldflags `main.dockerBuild`, `healthcheck` tetap diizinkan), compose menyetel `TZ`, `.github/workflows/release.yml` satu runner (linux + windows via mingw/dlib) + `release_notes.py`.
-- **Perbaikan 404**: `notFound()` memuat komponen layout lengkap (confirm-dialog, toast, page-header) dan tidak lagi bergantung urutan slice `files[3:]`; `TestAllPagesRenderFullLayout` menjaga regresi.
+-- kandidat review: throttle per person (UNKNOWN: throttle global per baris)
+SELECT count(*) FROM persons
+WHERE id = ? AND (last_insert_review_at IS NULL
+  OR last_insert_review_at <= datetime('now', '-60 seconds'));
 
-## 7. Batasan & keputusan yang mengikat
-- Vektor **immutable**: tidak ada jalur yang mengubah/menghapus baris `vectors` kecuali hapus person (CASCADE) dan hapus vektor manual dari dashboard.
-- Training hanya menambah vektor lewat keputusan review; tidak ada training head/CNN dari folder foto dan **tidak ada model versioning** (keputusan tetap, bukan pekerjaan tertunda).
-- `storage/` satu-satunya state runtime; konfigurasi runtime di tabel `settings`, bukan env. State UI (mis. antrean review) tidak disimpan di localStorage.
+-- antrean review diambil acak, bukan FIFO
+SELECT r.id, COALESCE(r.person_id,''), COALESCE(p.name,''), r.distance,
+       r.photo_path, r.box_json, r.embedding, r.created_at
+FROM identify_reviews r LEFT JOIN persons p ON p.id = r.person_id
+ORDER BY RANDOM() LIMIT 1;
+
+-- daftar person + statistik turunan
+SELECT p.id, p.name, COALESCE(p.photo,''), p.created_at,
+  (SELECT count(*) FROM vectors v WHERE v.person_id = p.id),
+  (SELECT count(*) FROM identify_logs l WHERE l.person_id = p.id AND l.status = 'MATCH')
+FROM persons p ORDER BY p.name LIMIT ? OFFSET ?;
+
+-- tren 7 hari & agregat dashboard
+SELECT date(created_at) d, count(*) FROM identify_logs
+WHERE created_at >= date('now', '-6 days') GROUP BY d;
+
+-- retensi
+DELETE FROM identify_logs WHERE created_at < datetime('now', '-30 days');
+SELECT id, photo_path FROM identify_reviews WHERE created_at < ?;  -- lalu file dihapus
+```
+
+Migrasi: `migrate()` melihat `PRAGMA user_version`; bila tabel `persons` belum ada → `createSchema()` (v4).
+Bila ada dan versi < 4 → `migrateLegacy()`: bangun tabel `*__v4`, salin dari v1/v3 (kolom baru NULL/default),
+drop tabel lama, rename, buat ulang index — dalam satu transaksi, `foreign_keys=OFF` sementara.
+
+## 3. Data model & query
+
+```mermaid
+flowchart TD
+  A["Request masuk"] --> B{"Path"}
+  B -- "/api/v1/*" --> C["requireAPIKey<br/>X-API-Key → SHA-256 → find non-revoked"]
+  C -- 401 --> C1["dto.Error + request_id"]
+  C -- ok --> D["handler API<br/>validasi upload → face → matchFace"]
+  B -- "dashboard" --> E["requireSession<br/>cookie dash_token → JWT + pv"]
+  E -- "GET tanpa sesi" --> E1["302 /login"]
+  E -- "POST/PATCH beda origin" --> E2["403 invalid origin"]
+  E -- ok --> F["handler HTML<br/>layout penuh atau fragmen htmx"]
+  B -- "/login, /swagger/*, /static/*" --> G["handler publik"]
+  D --> H["auditIdentify → identify_logs"]
+  D --> I["captureReviews → photos/tmp + identify_reviews"]
+  F --> I
+  H --> J["notifyDashboard → WS refresh"]
+  I --> J
+```
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Server
+  participant F as face (dlib)
+  participant DB as SQLite
+
+  B->>S: POST /playground (multipart image)
+  S->>S: MaxBytesReader 10 MiB, ParseMultipartForm
+  S->>S: imageSize (max 40 MP)
+  S->>F: DetectAll(jpeg)
+  F-->>S: []Detection (box + descriptor 128-D)
+  loop per wajah
+    S->>DB: Nearest(embedding) via vec_l2
+    DB-->>S: person + distance
+    S->>S: distance <= threshold(0.45) ? MATCH : UNKNOWN
+  end
+  S->>DB: TryCreateReview (hanya distance > 0, throttle 60s)
+  S->>DB: InsertIdentifyLogEntry (request/response JSON)
+  S-->>B: 303 /playground + boxes (x,y,w,h,status,distance)
+  S->>B: WS {"type":"dashboard:refresh"} (bila halaman /dashboard)
+```
+
+## 4. Alur
+
+```mermaid
+flowchart TD
+  A["wajah terdeteksi<br/>descriptor 128 float32"] --> B["EncodeEmbedding"]
+  B --> C["store.Nearest → vec_l2"]
+  C --> D{"ada vektor?"}
+  D -- tidak --> U["status UNKNOWN<br/>match '' / person_id '' / distance 0"]
+  D -- ya --> E{"distance <= 0.45?"}
+  E -- ya --> M["status MATCH<br/>match = name, person_id = id"]
+  E -- tidak --> U2["status UNKNOWN<br/>distance = jarak terdekat<br/>person_id tetap '' (kandidat dicatat di log)"]
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Fungsi keputusan | `matchFace()` di `internal/api/api.go` |
+| Metrik jarak | `vec_l2` (Euclidean) atas 128 float32 dari resnet dlib |
+| Threshold | `settings.match_threshold`, **fallback kode 0.45**; valid 0.1–1.0; halaman Setting menampilkan nilai efektif |
+| Efek threshold | `distance <= threshold` → MATCH; selebihnya UNKNOWN |
+| `distance 0` | Berarti vektor identik (wajah yang sama dari foto yang sama). **Tidak** masuk antrean review (`distance > 0` wajib, juga `CHECK` di SQL) |
+| Yang dicatat | `identify_logs.person_id` diisi **kandidat terdekat** meski UNKNOWN (untuk statistik validasi), `status` menyimpan hasil keputusan |
+| Single face API | `POST /api/v1/identify` memakai `DetectSingle` → 0 atau >1 wajah = **422** |
+| Multi face API | `POST /api/v1/identify/faces` memakai `DetectAll`; >20 wajah = **422**, respons memuat `width`/`height` asli + box per wajah |
+| Dashboard/Playground | `DetectAll`, tanpa batas 20; respons HTML memuat box + status + distance 3 desimal |
+| Urutan respons | Urutan deteksi dlib (kiri→kanan, atas→bawah sesuai detektor), tidak diurutkan ulang |
+
+## 5. Identity, MATCH / UNKNOWN
+
+Base path `/api/v1`. Auth API: header `X-API-Key` (SHA-256 dari key dibanding `api_keys.hash`, hanya baris `revoked_at IS NULL`).
+Error API selalu `{"error":"...","request_id":"..."}`.
+
+| Method | Path | Auth | Request | Sukses | Error |
+|---|---|---|---|---|---|
+| GET | `/api/v1/health` (alias `/healthz`) | — | — | 200 `{"status":"ok"}` | — |
+| GET | `/api/v1/auth/password-status` | — | — | 200 `{"default_password":bool}` | — |
+| GET | `/metrics` | API key | — | 200 text Prometheus | 401 |
+| POST | `/api/v1/persons` | API key | multipart: `name` (1–64), `image` 1..n (1 wajah/foto) | 201 `dto.Person` | 400, 409 (nama duplikat), 422 (bukan gambar/terlalu besar/bukan tepat 1 wajah) |
+| GET | `/api/v1/persons` | API key | query `page`, `per_page` (≤100), `q` | 200 `dto.PersonPage{data,page,per_page,total}` | 401, 500 |
+| DELETE | `/api/v1/person/{id}` | API key | — | 204 (foto ikut dihapus) | 401, 404 |
+| POST | `/api/v1/person/{id}/images` | API key | multipart `image` 1..n | 200 `dto.Person` | 401, 404, 422 |
+| POST | `/api/v1/identify` | API key | multipart `image` (tepat 1 wajah) | 200 `dto.Identify{match,person_id,distance,status,request_id}` | 400, 422, 429 (`Retry-After: 60`) |
+| POST | `/api/v1/identify/faces` | API key | multipart `image` | 200 `dto.FacesResponse{width,height,faces[{box,match,person_id,distance,status}],request_id}` | 400, 401, 422 (max 20 wajah), 429 |
+| GET | `/login` | — | — | 200 HTML | — |
+| POST | `/login` | — | form `password` | 303 `/dashboard` + cookie `dash_token` | 200 HTML error (wrong password / too many attempts) |
+| POST | `/logout` | session | — | 303 `/login`, cookie dihapus | 302 `/login` bila tanpa sesi |
+| GET | `/dashboard` | session | — | 200 HTML (stats, chart, activity) | 302 |
+| GET | `/dataset` | session | query `q`, `page`, `format=json` | 200 HTML / JSON datatable | 302 |
+| GET/POST | `/dataset/new` | session | form `name` + `image` (+ `camera`) | 303 `/dataset` | 302, toast error |
+| GET | `/dataset/{id}` | session | `q`, `page`, `format=json` | 200 HTML/JSON (daftar vektor) | 302, 404 |
+| GET/POST | `/dataset/{id}/edit` | session | form `name` | 303 `/dataset` | 302, 404, 409 |
+| POST | `/dataset/{id}/delete` | session | — | 303 `/dataset` | 302, 404 |
+| POST | `/dataset/{id}/vectors/{vectorID}/delete` | session | — | 303 kembali | 302, 404 |
+| GET/POST | `/dataset/{id}/new-vector` | session | form `image` 1..n | 303 kembali | 302, 404, 422 |
+| GET | `/training` | session | `format=json` | 200 HTML kartu review / JSON `{pending,review}` | 302 |
+| GET | `/training/photo/{id}` | session | — | 200 JPEG | 302, 404 |
+| POST | `/training/review/{id}` | session | form `decision` (`approve\|reject\|assign\|promote`), `person_id`, `name` | 303 `/training` | 302, 404, 422 |
+| GET/POST | `/playground` | session | form `image` | 200 HTML (box + hasil) / 303 dengan toast | 302 |
+| GET | `/playground/photo/{name}` | session | — | 200 JPEG (foto tmp) | 302, 404 |
+| GET | `/api-keys` | session | `format=json` | 200 HTML/JSON | 302 |
+| POST | `/api-keys` | session | form `name` | 303 (key penuh tampil sekali) | 302 |
+| PATCH | `/api-keys/{id}` | session | form `active=on\|off` | 200/303 (toggle `revoked_at`) | 302, 403, 404 |
+| POST | `/api-keys/{id}/delete` | session | — | 303 (hapus baris permanen) | 302, 404 |
+| GET | `/origins` | session | `format=json` | 200 HTML/JSON | 302 |
+| POST | `/origins` | session | form `origin` | 303 | 302 |
+| POST | `/origins/delete` | session | form `origin` | 303 | 302 |
+| GET | `/setting` | session | — | 200 HTML | 302 |
+| POST | `/setting` | session | `threshold` 0.1–1.0, `login_limit` 1–100, `identify_limit` 1–1000, `log_retention_days` 1–365, `swagger`, `auto_activate` | 303 `/setting?saved=1` | 302 `?error=threshold\|limit` |
+| POST | `/setting/password` | session | `new` (≥8), `confirm` | 303 `/login` (cookie dihapus) | 302 `?error=password` |
+| GET | `/media/{id}` | session | — | 200 JPEG person | 302, 404 |
+| GET | `/ws/dashboard` | session | WebSocket (`same host` origin) | pesan `{"type":"dashboard:refresh"}` | upgrade gagal |
+| GET | `/static/*` | — | — | aset `web/dist` | 404 |
+| GET | `/swagger/`, `/swagger/doc.json` | — | — | Swagger UI / spec | 404 bila `swagger_enabled=false` |
+
+Validasi & batas (kode): upload max **10 MiB** (`MaxBytesReader` + `ParseMultipartForm`), gambar max **40 MP**,
+`name` 1–64 char, `per_page` ≤ 100 (default 20 dari `settings.page_size`), rate limit identify
+**30/menit per IP** (`identify_rate_limit_per_min`, key `id:<ip>`) dan login **5/menit per IP**
+(`login_rate_limit_per_min`, key `login:<ip>`), keduanya → **429** (login menampilkan pesan di halaman login).
+
+### 5.1 API
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant S as Server
+  participant DB as settings
+
+  U->>S: GET /login
+  S-->>U: login.html (+ DefaultPassword bila hash kosong)
+  U->>S: POST /login {password}
+  S->>S: rate limit login:<ip> 5/menit
+  S->>DB: dashboard_password_hash
+  alt hash kosong
+    S->>S: bandingkan constant-time dengan "12345678"
+  else hash ada
+    S->>S: bcrypt.CompareHashAndPassword
+  end
+  alt gagal
+    S-->>U: 200 login.html "wrong password"
+  else sukses
+    S->>S: IssueJWT(HS256, ttl 24j, claims sub/iat/exp/pv)
+    S-->>U: 303 /dashboard + Set-Cookie dash_token
+  end
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Cookie | nama `dash_token`, `Path=/`, `HttpOnly`, `SameSite=Lax`, `MaxAge=86400` (24 jam), `Secure` hanya bila request HTTPS / `X-Forwarded-Proto: https` dari proxy tepercaya |
+| JWT | HS256, secret `JWT_SECRET` (production wajib env; dev pakai konstanta), claims `sub=dashboard`, `iat`, `exp` (+24 jam), `pv` |
+| `pv` | 8 char HMAC-SHA256(secret, hash password). Password berubah → `pv` berubah → **semua token lama mati** |
+| Password default | `12345678` bila `dashboard_password_hash` kosong; halaman login menandai "DefaultPassword" |
+| Ganti password | `POST /setting/password`; butuh sesi + same-origin; `new` ≥ 8 char dan `new == confirm`; disimpan bcrypt (`DefaultCost`); cookie langsung dihapus → 303 `/login` |
+| CSRF | Tidak ada token CSRF; proteksi = `SameSite=Lax` + cek `sameOrigin()` untuk POST/PATCH dashboard (403 `invalid origin`) |
+| Rate limit login | 5/menit per IP, dihitung termasuk percobaan gagal; pesan "too many attempts, try again later" |
+
+## 6. Alur fitur
+
+### 6.1 Login & ganti password
+
+```mermaid
+flowchart LR
+  A["Klik nav sidebar"] --> B["hx-get ke route<br/>hx-target=#page<br/>hx-swap=innerHTML<br/>hx-push-url=true"]
+  B --> C["Server: HX-Request=true<br/>render fragmen 'content' saja"]
+  C --> D["htmx menukar isi #page"]
+  D --> E["htmx:afterSwap → syncSocket<br/>GSAP transisi + active state"]
+  E --> F{"Ada flash/toast?"}
+  F -- ya --> G["toast dikirim lewat OOB swap"]
+  F -- tidak --> H["selesai"]
+  I["Buka URL langsung / refresh"] --> J["Tanpa HX-Request<br/>render layout penuh (sidebar, topbar, toast, dialog)"]
+  K["Route tidak ada"] --> L["notFound(): layout penuh<br/>+ komponen confirm/toast/page-header"]
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Mekanisme | htmx: `hx-get` + `hx-target="#page"` + `hx-swap="innerHTML"` + `hx-push-url="true"` di setiap nav |
+| Server | `render()`: bila `HX-Request: true` → parse fragmen (`datatable`, `page-header`, `photo-input`, `toast`, view) dan render `content`; selain itu render `layout` penuh |
+| Active state | Template membandingkan `.Menu` (`dashboard`, `dataset`, `training`, `playground`, `api-keys`, `origins`, `setting`) |
+| Breadcrumb | `base()` menambahkan `Dashboard` untuk semua menu kecuali dashboard; halaman detail menambah crumb kedua |
+| Sidebar | Brand `sawangfr` → Dashboard · Dataset · Training · Playground · API Keys · Origins · Settings · Logout; label grup (`MAIN/ACCESS/SYSTEM`) dihapus, jarak grup via `nav-group-start` |
+| Topbar | Hanya tombol tema (light/dark); chip model v0 sudah dihapus |
+| Toast | Dikirim out-of-band (`hx-swap-oob`) karena berada di luar `#page`; sukses auto-dismiss, error bertahan |
+| Refresh tabel | Tombol refresh → `fetch(url + '?format=json')` → `renderDatatable()`; gagal → fallback `htmx.ajax` fragmen |
+| 404 dalam app | `notFound()` merender layout penuh; `TestAllPagesRenderFullLayout` menjaga regresi template |
+| WebSocket | Hanya pada `/dashboard`; pesan `{"type":"dashboard:refresh"}` → debounce 250ms lalu `htmx.ajax("GET","/dashboard")` |
+
+### 6.2 Navigasi dashboard
+
+```mermaid
+flowchart TD
+  A["Identify / Playground wajah terdeteksi"] --> B{"distance > 0?"}
+  B -- tidak --> Z["tidak masuk antrean"]
+  B -- ya --> C{"lolos throttle?"}
+  C -- "person: last_insert_review_at < 60s" --> Z
+  C -- "UNKNOWN: ada review NULL < 60s" --> Z
+  C -- lolos --> D["simpan JPEG ke storage/photos/tmp/<uuid>.jpg<br/>+ INSERT identify_reviews (embedding, box_json)"]
+  D --> E["/training: satu review acak<br/>kartu kiri foto, kanan person"]
+  E --> F{"Keputusan"}
+  F -- approve --> G["INSERT vectors ke person kandidat<br/>DELETE review + hapus file"]
+  F -- reject --> H["DELETE review + hapus file"]
+  F -- assign --> I["INSERT vectors ke person pilihan (UNKNOWN)<br/>DELETE review + hapus file"]
+  F -- promote --> J["pindah foto ke storage/photos/<uuid>.jpg<br/>INSERT persons baru + vector<br/>DELETE review"]
+  G --> K["notifyDashboard + 303 /training"]
+  H --> K
+  I --> K
+  J --> K
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Kandidat | `captureReviews()`: semua wajah `distance > 0` (MATCH & UNKNOWN), 1 review per wajah per request |
+| Lokasi foto | `storage/photos/tmp/<uuidv7>.jpg` (0o600) |
+| Throttle | `settings.review_min_gap_seconds` (default **60**); MATCH per person via `persons.last_insert_review_at`, UNKNOWN via baris `person_id IS NULL` terakhir |
+| Pemilihan antrean | `ORDER BY RANDOM() LIMIT 1` (`RandomPendingReview`) |
+| Queue count | `CountReviews()` → `Pending` di header kartu + stat "Menunggu training" di dashboard |
+| Keputusan | `POST /training/review/{id}` `decision=approve\|reject\|assign\|promote` (+ `person_id` untuk assign, `name` untuk promote) |
+| Efek DB | approve/assign/promote → `vectors` baru; semua keputusan menghapus baris `identify_reviews`; `promote` membuat `persons` baru + memindahkan file |
+| Vektor immutable | Training hanya **menambah** baris `vectors`; tidak pernah mengubah/menghapus vektor lama |
+| Retensi | `PruneReviews(14×24h)` saat boot + tiap 04:00; file review > 14 hari dihapus |
+| UNKNOWN di UI | Ya/Tidak disembunyikan; tersedia dropdown person + input nama baru untuk assign/promote |
+
+### 6.3 Mulai training (review)
+
+```mermaid
+flowchart LR
+  A["GET /swagger/ atau /swagger/doc.json"] --> B{"settings.swagger_enabled"}
+  B -- "false" --> C["404 Not Found"]
+  B -- "true / belum di-set" --> D["Swagger UI (DocExpansion=list)<br/>spec dari swag.ReadDoc()"]
+  E["POST /setting: checkbox swagger=on"] --> F["settings.swagger_enabled = true|false<br/>(cache di-update, tanpa restart)"]
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Key | `settings.swagger_enabled` |
+| Default | **nyala** (`"" != "false"` → true) |
+| Titik baca | `swaggerUI()` dan `swaggerDoc()` di `internal/api/api.go` |
+| Saat mati | Kedua route mengembalikan **404** (bukan redirect) |
+| Generator | `make swagger` → `swag init -g cmd/sawangfr/main.go -o docs --parseInternal` |
+| Anotasi | `@BasePath /api/v1`, security `ApiKeyAuth` header `X-API-Key`; endpoint dashboard tidak didokumentasikan |
+
+### 6.4 Switch swagger
+
+```mermaid
+flowchart TD
+  A["POST /api/v1/identify/faces"] --> B["rate limit 30/menit per IP"]
+  B -- lewat --> C["readUpload (max 10 MiB)"]
+  C --> D["imageSize (max 40 MP)"]
+  D --> E["DetectAll"]
+  E --> F{"jumlah wajah"}
+  F -- "0" --> G["200: faces=[] (bukan error)"]
+  F -- "1..20" --> H["matchFace per wajah"]
+  F -- "> 20" --> I["422 too many faces (max 20)"]
+  H --> J["captureReviews + auditIdentify per wajah"]
+  J --> K["200 FacesResponse{width,height,faces[],request_id}"]
+  L["POST /api/v1/identify (single)"] --> M["DetectSingle"]
+  M --> N{"tepat 1 wajah?"}
+  N -- tidak --> O["422 exactly one face is required"]
+  N -- ya --> P["200 dto.Identify"]
+```
+
+| Hal | Nilai saat ini |
+|---|---|
+| Endpoint multi | `POST /api/v1/identify/faces` |
+| Batas wajah | 20 (lebih → 422 `too many faces (max 20)`); 0 wajah → 200 dengan `faces: []` |
+| Koordinat box | Piksel gambar asli (`width`/`height` di respons), bukan persen |
+| Review per request | Satu kandidat review per wajah, dengan throttle masing-masing |
+| Audit | Satu baris `identify_logs` **per wajah** (`source='api'`, `request_id` sama) |
+| Dashboard/Playground | Tidak memakai batas 20; memakai `DetectAll` yang sama |
+
+### 6.5 Identify banyak wajah
+
+| Env (bootstrap) | Default | Fungsi |
+|---|---|---|
+| `PORT` | `5000` | Port HTTP app |
+| `APP_ENV` | `development` | `production` mewajibkan `JWT_SECRET` dan menolak password default |
+| `JWT_SECRET` | konstanta dev | Signing key JWT; wajib env proses di production |
+| `API_KEY` | — | Bootstrap API key (hanya bila tabel kosong); tidak disetup di `.env` |
+| `MAX_CONCURRENT_IDENTIFY` | `0` | Batas concurrency identify (bukan batas wajah per frame) |
+| `CORS_ORIGINS` | — | Fallback allowlist origin bila `settings.allowed_origins` kosong |
+| `TRUSTED_PROXIES` | — | CIDR/IP proxy; hanya dari sini `X-Forwarded-Proto` dipercaya |
+| `NO_BANNER` | — | `1` = tanpa banner |
+| `BANNER_COLOR` | — | `1` = warna cyan (dibatalkan `NO_COLOR`) |
+| `COLUMNS` | — | Fallback lebar terminal bila `GetSize` gagal |
+
+| Key `settings` | Default | Validasi / efek |
+|---|---|---|
+| `match_threshold` | `0.45` | 0.1–1.0; batas MATCH |
+| `login_rate_limit_per_min` | `5` | 1–100 |
+| `identify_rate_limit_per_min` | `30` | 1–1000; juga dipakai `/identify/faces` |
+| `log_retention_days` | `30` | 1–365; dipakai scheduler |
+| `review_min_gap_seconds` | `60` | throttle antrean review |
+| `swagger_enabled` | nyala | `false` → 404 |
+| `page_size` | `20` | 10–100 (di luar itu → 20) |
+| `allowed_origins` | kosong | menimpa `CORS_ORIGINS` |
+| `dashboard_password_hash` | kosong | kosong = password default `12345678` |
+| `auto_activate_training` | `false` | disimpan & ditampilkan; tanpa trainer, tidak berefek |
+
+`.env` opsional; precedence: env proses > `.env` > default kode. Yang di-commit hanya `.env.example`.
+
+### 6.6 Konfigurasi
+
+| Perintah | Mode |
+|---|---|
+| `./sawangfr` / `./sawangfr serve` | App HTTP |
+| `./sawangfr healthcheck` | Cek `http://127.0.0.1:$PORT/api/v1/health` (3s timeout) |
+| `./sawangfr vector <img>` / `learn <dir>` / `test <dir>` | CLI mode test (pipeline sama dengan app) |
+| build `-X main.dockerBuild=true` + `vector`/`learn`/`test` | Ditolak (exit 1); `healthcheck` tetap boleh |
+
+- Banner dicetak hanya untuk mode app, hanya bila stdout TTY **dan** lebar ≥ 100 kolom; isi: art `banner.txt` apa adanya,
+  `Sawang Face Recognition <version>`, `commit · built · go · os/arch`, URL dashboard & health, path storage.
+- Versi/commit/tanggal dari ldflags (`version`, `commit`, `buildDate`), fallback `debug.ReadBuildInfo()` (`vcs.revision`, `vcs.time`).
+- Docker: `-ldflags "-X main.dockerBuild=true"`, entrypoint tanpa argumen, healthcheck `sawangfr healthcheck`,
+  volume `./storage:/app/storage`, `TZ=Asia/Jakarta` untuk scheduler 04:00.
+
+### 6.7 Banner & mode aplikasi
+
+```mermaid
+flowchart LR
+  subgraph Client
+    BR["Browser<br/>htmx + Chart.js + GSAP"]
+    SW["Swagger UI<br/>/swagger/"]
+    CLI["CLI test mode<br/>vector · learn · test"]
+    API["API client<br/>X-API-Key"]
+  end
+
+  subgraph Server["sawangfr (Go; cgo hanya dlib)"]
+    MW["middleware:<br/>recoverer → requestID → cors → logging"]
+    MUX["http.ServeMux"]
+    DASH["dashboard handlers<br/>HTML + htmx fragment"]
+    JSONAPI["/api/v1 handlers<br/>JSON + DTO"]
+    WS["/ws/dashboard<br/>WebSocket hub"]
+    SC["scheduler 04:00<br/>PurgeOldLogs + PruneReviews"]
+    FACE["internal/face<br/>go-face/dlib 128-D"]
+    STORE["internal/store<br/>SQLite + vec_l2"]
+    AUTH["internal/auth<br/>JWT · bcrypt · API key hash"]
+  end
+
+  FS[("storage/<br/>database/face.db<br/>photos/ · photos/tmp<br/>models/")]
+  EMB[["web/dist<br/>go:embed"]]
+
+  BR --> MW
+  SW --> MW
+  API --> MW
+  CLI --> FACE
+  CLI --> STORE
+  MW --> MUX
+  MUX --> DASH
+  MUX --> JSONAPI
+  MUX --> WS
+  DASH --> EMB
+  DASH --> STORE
+  JSONAPI --> STORE
+  JSONAPI --> FACE
+  DASH --> AUTH
+  JSONAPI --> AUTH
+  WS -.broadcast refresh.-> BR
+  STORE --> FS
+  FACE --> FS
+  SC --> STORE
+  SC --> FS
+```
+
+| Komponen | Perilaku saat ini |
+|---|---|
+| Middleware chain | `recoverer(requestID(cors(logging(mux))))` — urutan eksekusi dari luar: recoverer → requestID → cors → logging → handler |
+| requestID | UUIDv7 per request, header `X-Request-ID`, disimpan di context, dipakai semua error DTO |
+| cors | Hanya origin di `settings.allowed_origins` (fallback env `CORS_ORIGINS`); `OPTIONS` → 204 |
+| logging | Skip `/static/`; format `\| 200 GET /path 12ms \| req=1.2KB res=3.4KB` (basis 1024, tanpa spasi) |
+| recoverer | Panic → 500 tanpa mematikan server |
+| HTTP server | ReadHeader 5s, Read 30s, Write 60s, Idle 60s; shutdown 10s pada SIGINT/SIGTERM |
+| Scheduler | Goroutine saat `serve`: retention sekali saat boot, lalu tiap **04:00 lokal** |
+| WebSocket | Hub broadcast `{"type":"dashboard:refresh"}`; klien hanya connect saat path `/dashboard`; reconnect 2s; refresh di-debounce 250ms via `htmx.ajax("GET","/dashboard")` |
+| Settings cache | `map[string]string` in-memory, diisi saat start, di-update saat `SetSetting` (tanpa restart) |
+| Metrics | Counter in-memory + histogram `identify_duration_seconds`, disajikan Prometheus text di `/metrics` |
+
+
+## 7. Riwayat pekerjaan & batasan
+
+### 7.1 Riwayat (ringkas, tanpa tanggal)
+
+| Area | Yang dikerjakan |
+|---|---|
+| Fondasi | CLI → app HTTP berlapis, JWT + API key, dashboard glassmorphism, Vite/Tailwind/Chart.js, swagger, E2E Playwright dari DB kosong, mode app vs CLI |
+| Datatable | toolbar ikon (tambah + refresh) kiri search, footer Indonesia, `AddURL`/`RefreshURL`, nama bukan link, satu kolom statistik, aksi per baris (vektor, edit nama), tambah person & edit nama dari dashboard, fokus search pulih |
+| Dialog & animasi | dialog konfirmasi reusable menggantikan `window.confirm` di semua aksi hapus, aksi hapus pindah dari card ke baris tabel, workflow pindah ke `.agents/workflows/development.md` + mermaid |
+| Refresh & tema | refresh tabel via JSON (`?format=json`) + render klien, sidebar/tema dengan GSAP (reduced-motion aman), dialog center, tombol destructive merah saat hover, route `/dataset/{id}/new-vector` |
+| Toast | satu komponen untuk semua pesan form; sukses auto-dismiss, error bertahan sampai ditutup, animasi + tombol tutup |
+| Animasi kontrol | transisi hover/active semua button (warna, shadow, angkat 1px) dan hover/focus semua input, konsisten light & dark |
+| API key | copy ke clipboard ("Tersalin"), tombol add dihapus dari datatable, switch aktif/nonaktif via `PATCH` berdampingan dengan delete permanen, prefix 8 + suffix 4 dipotong di backend |
+| Training review | train head/versi model/accuracy dihapus (tabel `models`, `internal/train`, `head.json`, `dto.ModelVersion`, chip model v0); kartu review Ya/Tidak/assign/promote, pengambilan acak, UNKNOWN ikut antre, prune 14 hari, jumlah antrean di header |
+| Playground | dua sisi: foto + box tergambar di kiri, foto person di kanan, datatable dihapus, foto tmp dibersihkan TTL |
+| Input foto | komponen reusable tab File/Kamera (1280×720 JPEG 0.92) di form person, form vektor, playground; ikon & label sejajar (diukur pusat svg vs tombol) |
+| Perapian UI | chip model v0 & label grup sidebar dihapus, tombol ikon topbar persegi & ikon terpusat, Logout merah saat hover, animasi hover semua nav sidebar |
+| Skema v4 | `identify_log` → `identify_logs`, `VARCHAR(36)` + UUIDv7, `last_insert_review_at`, review `person_id` nullable, `CHECK (distance > 0)`, kolom audit `request`/`response`/`api_key_id`/`review_id`, index, migrasi rebuild + test |
+| Retensi | cronjob 04:00 (`TZ=Asia/Jakarta`): log > 30 hari, review > 14 hari; juga saat boot; `nextRunAt` + test |
+| Branding & distribusi | judul produk "Sawang Face Recognition" lewat `AppName`, htmx penuh via Vite (vendor + task `vendor` dihapus), banner dari `banner.txt`, log `req=108.4KB`, `IS_DOCKER` dihapus (guard ldflags), release workflow satu runner + `release_notes.py` |
+| Perbaikan 404 | `notFound()` memuat komponen layout lengkap, tidak lagi bergantung urutan slice `files[3:]`, `TestAllPagesRenderFullLayout` menjaga regresi |
+
+### 7.2 Batasan & keputusan yang mengikat
+
+- Vektor **immutable**: hanya hapus person (CASCADE) atau hapus vektor manual dari dashboard yang mengurangi `vectors`.
+- Training hanya menambah vektor lewat keputusan review; **tidak ada** training head/CNN dari folder foto dan tidak ada model versioning.
+- `storage/` satu-satunya state runtime; konfigurasi runtime di tabel `settings`, bukan env. State UI tidak disimpan di localStorage.
 - Tanpa CDN, tanpa font eksternal, tanpa emoji sebagai ikon, tanpa gradient text/hero marketing; token warna/radius/blur dari `DESIGN.md`.
-- Security default aman: cookie HttpOnly, CSP ketat, rate limit, pagination wajib; pelonggaran harus opt-in. `JWT_SECRET` wajib env proses di production (production juga menolak password default `12345678`).
-- Non-goal yang tetap di luar cakupan: multi-tenant, liveness/anti-spoof, deteksi banyak wajah per request API, mobile SDK.
-- Jangan commit `storage/`, `.env`, `dataset/`, `uji/`, model besar, atau secret.
-- Commit setiap pekerjaan selesai (`type(scope): ringkasan`), stage eksplisit, tanpa push/amend tanpa diminta.
+- Security default aman: cookie HttpOnly, CSP ketat, rate limit, pagination wajib; longgar harus opt-in. `JWT_SECRET` wajib di production (yang juga menolak password default).
+- Non-goal: multi-tenant, liveness/anti-spoof, mobile SDK. Deteksi banyak wajah **sudah** ada di API (`/identify/faces`, max 20) dan dashboard.
+- Jangan commit `storage/`, `.env`, `dataset/`, `uji/`, model besar, atau secret. Commit per pekerjaan selesai, stage eksplisit, tanpa push/amend tanpa diminta.

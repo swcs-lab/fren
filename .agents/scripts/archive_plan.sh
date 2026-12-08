@@ -4,7 +4,7 @@
 # lalu reset PLAN.md ke template kosong.
 #
 # WALKTHROUGHS.md HANYA boleh ditulis lewat script ini (CRITICAL, append-only).
-# Koreksi entri lama WAJIB dideklarasikan di `## 8. Perubahan WALKTHROUGHS`.
+# Koreksi entri lama WAJIB dideklarasikan di `## 7. Perubahan WALKTHROUGHS`.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -26,15 +26,15 @@ if grep -qE '^[[:space:]]*- \[ \]' "$plan"; then
 	exit 1
 fi
 
-# --- Bagian 8 wajib ada dan sudah diisi -------------------------------------
-section8=$(awk '/^## 8\. Perubahan WALKTHROUGHS/{flag=1; next} /^## /{flag=0} flag' "$plan")
+# --- Bagian 7 wajib ada dan sudah diisi -------------------------------------
+section8=$(awk '/^## 7\. Perubahan WALKTHROUGHS/{flag=1; next} /^## /{flag=0} flag' "$plan")
 if [ -z "${section8//[$' \t\n']/}" ]; then
-	echo "PLAN.md belum punya '## 8. Perubahan WALKTHROUGHS' atau isinya kosong." >&2
+	echo "PLAN.md belum punya '## 7. Perubahan WALKTHROUGHS' atau isinya kosong." >&2
 	echo "Isi minimal satu baris koreksi, atau tulis '- Tidak ada perubahan.'" >&2
 	exit 1
 fi
 if printf '%s\n' "$section8" | grep -qE '^[[:space:]]*- \.\.\.'; then
-	echo "'## 8. Perubahan WALKTHROUGHS' masih template ('- ...'); isi dulu." >&2
+	echo "'## 7. Perubahan WALKTHROUGHS' masih template ('- ...'); isi dulu." >&2
 	exit 1
 fi
 
@@ -50,7 +50,7 @@ if [ ! -f "$log" ]; then
 	} >"$log"
 fi
 
-# --- Selaraskan entri lama sesuai bagian 8 (minimal, tidak menghapus entri) --
+# --- Selaraskan entri lama sesuai bagian 7 (minimal, tidak menghapus entri) --
 plan="$plan" log="$log" stamp="$stamp" python3 - <<'PY'
 import os, re, sys
 
@@ -59,9 +59,9 @@ log_path = os.environ["log"]
 stamp = os.environ["stamp"]
 
 plan = open(plan_path, encoding="utf-8").read()
-m = re.search(r"^## 8\. Perubahan WALKTHROUGHS\s*$(.*?)(?=^## |\Z)", plan, re.M | re.S)
+m = re.search(r"^## 7\. Perubahan WALKTHROUGHS\s*$(.*?)(?=^## |\Z)", plan, re.M | re.S)
 if not m:
-    sys.exit("bagian 8 tidak ditemukan")
+    sys.exit("bagian 7 tidak ditemukan")
 body = m.group(1)
 
 corrections = []
@@ -81,7 +81,7 @@ for line in body.splitlines():
     corrections.append((mm.group("entry").strip(), mm.group("rest").strip()))
 
 if not corrections:
-    print("Tidak ada koreksi entri lama (bagian 8 menyatakan tidak ada perubahan).")
+    print("Tidak ada koreksi entri lama (bagian 7 menyatakan tidak ada perubahan).")
     sys.exit(0)
 
 log = open(log_path, encoding="utf-8").read()
@@ -179,7 +179,7 @@ Dokumen kerja (draft diskusi). Riwayat pekerjaan sebelumnya ada di `WALKTHROUGHS
 ## 6. Pertanyaan terbuka
 - Tidak ada.
 
-## 8. Perubahan WALKTHROUGHS
+## 7. Perubahan WALKTHROUGHS
 - ...
 TPL
 

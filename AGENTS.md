@@ -35,35 +35,24 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
   - `DESIGN.md`, `README.md`, dan `WALKTHROUGHS.md` **bukan** tempat menyimpan permintaan baru: permintaan masuk ke `PLAN.md`.
 - `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
-- Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka, Perubahan WALKTHROUGHS). Menolak kalau PLAN masih berisi rencana aktif.
-- Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering), arsipkan dengan:
-  `.agents/scripts/archive_plan.sh`
-  Script meng-append `PLAN.md` ke `WALKTHROUGHS.md`, lalu me-reset `PLAN.md` ke template terformat.
-- `WALKTHROUGHS.md` = riwayat permanen, **append-only**:
-  - **DILARANG** diedit manual, dirapikan, dihapus, atau ditulis ulang oleh AI. Ini CRITICAL.
-  - Hanya `archive_plan.sh` yang boleh menulis file itu.
+- Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka). Menolak kalau PLAN masih berisi rencana aktif.
+- Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering):
+  1. **Revisi `WALKTHROUGHS.md`** — perbarui **hanya** bagian 1–7 yang terdampak pekerjaan ini (tanpa menambah entri, tanpa menyalin PLAN mentah, tanpa tanggal).
+  2. Jalankan `.agents/scripts/archive_plan.sh` — script memvalidasi lalu me-reset `PLAN.md` ke 3 baris (script **tidak** menulis snapshot).
+- `WALKTHROUGHS.md` = **snapshot keadaan repo**, bukan log per tanggal:
+  - Struktur tetap **point 1–7**: (1) keadaan produk, (2) arsitektur & entry point, (3) skema DB, (4) command & verifikasi, (5) konfigurasi runtime, (6) riwayat perubahan ringkas per topik **tanpa tanggal**, (7) batasan & keputusan desain.
+  - Satu file, satu dokumen keadaan. **Tidak** ada entri bertanggal dan **tidak** menyalin `PLAN.md` mentah — riwayat per tanggal ada di git (`git log -p -- WALKTHROUGHS.md`).
+  - Diedit hanya untuk memperbarui fakta yang berubah (**bukan** ditulis ulang dari nol, **bukan** diganti snapshot baru).
   - Baca `WALKTHROUGHS.md` sebelum menyusun PLAN baru, supaya pekerjaan lama tidak terlupa/terulang.
-- Script menolak arsip kalau masih ada `- [ ]` (belum selesai) atau PLAN masih template kosong.
+- Script menolak arsip kalau masih ada `- [ ]` (belum selesai), PLAN masih template kosong, atau `WALKTHROUGHS.md` masih berformat entri bertanggal.
 
-### PLAN dianggap BENAR; WALKTHROUGHS ikut direvisi saat join (CRITICAL)
+### Snapshot WALKTHROUGHS adalah sumber keadaan, bukan arsip (CRITICAL)
 
-- Saat arsip, **`PLAN.md` adalah sumber kebenaran**. Jangan menyalin apa adanya lalu membiarkan riwayat lama bertentangan dengannya.
-- `archive_plan.sh` **wajib** menulis entri baru (append) **dan** menyelaraskan entri lama yang kini salah, dalam satu kali jalan:
-  1. **Tambahkan** bagian `## 7. Perubahan WALKTHROUGHS` pada salinan PLAN yang di-append (lihat format di bawah). Script menolak arsip kalau bagian ini belum diisi (bukan `- ...`).
-  2. **Terapkan** butir-butir di bagian itu ke entri lama `WALKTHROUGHS.md` — mis. mengganti "chip model v0" menjadi "chip dihapus", menandai tabel `models` sebagai dihapus, memperbaiki path/route/port yang sudah berubah.
-  3. **Jangan pernah** menghapus, memendekkan, atau menulis ulang entri lama secara keseluruhan; koreksi bersifat **minimal dan bersifat penyesuaian** (ganti frasa usang/tambahkan catatan `> Diperbarui: …`).
-  4. Setiap koreksi harus tercatat pada entri baru (bagian 7), sehingga jejak "apa yang dianggap benar sekarang" jelas dan tidak hilang.
-- Script menolak arsip bila bagian 7 kosong/template, atau bila daftar koreksinya menunjuk entri yang tidak ada. Pelanggaran aturan ini = CRITICAL, sama beratnya dengan menulis `WALKTHROUGHS.md` manual.
+- `WALKTHROUGHS.md` menjawab "kondisi repo sekarang", bukan "apa yang terjadi kapan". Jangan menambahkan entri bertanggal, jangan menyimpan salinan `PLAN.md`, jangan menulis `> Diperbarui: …`.
+- Saat merevisi: ubah bagian yang faktanya berubah saja (§1–§5 dari kode/Makefile/skema, §6 satu baris per topik, §7 keputusan yang masih berlaku). Bagian yang masih akurat dibiarkan.
+- Kalau kode dan snapshot berbeda, **kode yang benar** — perbarui snapshot pada pekerjaan yang sama, bukan di pekerjaan terpisah.
+- Menulis ulang seluruh file (mis. mengganti dengan snapshot baru yang hanya memuat PLAN terakhir) = kehilangan keadaan → sama beratnya dengan menghapus riwayat.
 - Setelah reset, `PLAN.md` **wajib kosong** (lihat bagian "`PLAN.md` WAJIB kosong setelah selesai" di bawah).
-
-Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
-
-```markdown
-## 7. Perubahan WALKTHROUGHS
-- [<judul entri lama / kata kunci>] ganti "<frasa lama>" → "<frasa baru>"
-- [<judul entri lama>] tandai <tabel/fitur> sebagai dihapus
-- Tidak ada perubahan bila semua entri lama masih akurat.
-```
 
 ### `PLAN.md` WAJIB kosong setelah selesai (CRITICAL ISSUE)
 
@@ -73,13 +62,13 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
   ```markdown
   # PLAN
 
-  Tidak ada rencana aktif. Riwayat pekerjaan ada di `WALKTHROUGHS.md` (append-only).
+  Tidak ada rencana aktif. Keadaan repo ada di `WALKTHROUGHS.md` (snapshot point 1-7); riwayat per tanggal di `git log`.
   ```
 
 - Alasannya: PLAN yang masih berisi kerangka `- ...` mudah disalahartikan sebagai pekerjaan yang belum dikerjakan (sudah pernah terjadi).
 - `archive_plan.sh` yang melakukan reset ini; kalau script tidak menghasilkan bentuk di atas, itu **bug script** dan wajib diperbaiki, bukan diperbaiki manual di PLAN.
-- Siklus lengkap: `new_plan.sh "<topik>"` → kerja → `archive_plan.sh` → PLAN kosong → ulangi.
-- `WALKTHROUGHS.md` tetap tidak boleh disentuh manual — hanya script.
+- Siklus lengkap: `new_plan.sh "<topik>"` → kerja → revisi snapshot `WALKTHROUGHS.md` → `archive_plan.sh` → PLAN kosong → ulangi.
+- `archive_plan.sh` **tidak menulis** `WALKTHROUGHS.md`; snapshot hanya direvisi oleh pelaku pekerjaan.
 
 ### Bagian "Pertanyaan terbuka" di PLAN
 
@@ -162,7 +151,7 @@ make web          # deno install && deno task build -> web/dist (di-embed)
 make e2e          # Playwright (reset storage, port 5051)
 make swagger      # swag init -> docs/ (/swagger/)
 make verify       # make test && make e2e
-.agents/scripts/archive_plan.sh   # arsip PLAN yang sudah 100% ke WALKTHROUGHS
+.agents/scripts/archive_plan.sh   # validasi PLAN selesai + reset PLAN (snapshot direvisi manual)
 docker compose up --build   # app di :5000, volume ./storage
 ./learn.sh        # rebuild storage/ dari dataset/ (mode test)
 ./test.sh         # regresi uji/ (target 9/9)
@@ -202,6 +191,7 @@ docker compose up --build   # app di :5000, volume ./storage
 - [ ] Setting tersimpan di tabel `settings`, bukan `.env`
 - [ ] UI sesuai `DESIGN.md`, tanpa pelanggaran daftar anti-slop
 - [ ] Loop Engineering: checklist `PLAN.md` + `DESIGN.md` 100%, tanpa deviasi
-- [ ] PLAN yang sudah selesai diarsipkan via `archive_plan.sh` (`WALKTHROUGHS.md` tidak diedit manual)
+- [ ] Snapshot `WALKTHROUGHS.md` diperbarui pada bagian 1–7 yang terdampak (tanpa entri bertanggal)
+- [ ] PLAN yang sudah selesai diarsipkan via `archive_plan.sh` (PLAN ter-reset, snapshot sudah direvisi)
 - [ ] Semua perubahan sudah di-commit dengan pesan jelas (working tree bersih), sesuai `.agents/workflows/development.md`
 - [ ] Tidak ada secret/data baru yang ter-commit (`storage/` tidak ikut)

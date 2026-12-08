@@ -29,8 +29,9 @@ flowchart TD
     N -- tidak --> P{PLAN.md<br/>100%?}
     O --> P
     P -- tidak --> H
-    P -- ya --> Q[archive_plan.sh]
-    Q --> R[Commit eksplisit:<br/>stage grup file + pesan]
+    P -- ya --> Q[Revisi WALKTHROUGHS.md<br/>bagian 1-7 yang terdampak]
+    Q --> Q2[archive_plan.sh<br/>reset PLAN.md]
+    Q2 --> R[Commit eksplisit:<br/>stage grup file + pesan]
     R --> S([Selesai<br/>working tree bersih])
 ```
 
@@ -55,7 +56,7 @@ flowchart LR
    Kalau ragu → anggap revisi rencana, lalu tanya sekali. Tidak ada pengecualian "perubahannya kecil".
    Detail: `AGENTS.md` bagian "Aturan gerbang".
 1. Baca `AGENTS.md` (aturan), `DESIGN.md` (kalau menyentuh UI).
-2. Baca `WALKTHROUGHS.md` — jangan mengulang pekerjaan yang sudah pernah selesai.
+2. Baca `WALKTHROUGHS.md` (snapshot keadaan repo) — jangan mengulang kerja yang sudah ada dan jangan menyimpang dari keputusan di bagian 7.
 3. Kalau pekerjaannya lebih dari satu baris: tulis `PLAN.md` (konteks, tujuan, perubahan,
    fase berupa checklist `- [ ]`, risiko, pertanyaan terbuka).
 4. Petakan dampak: `rg` semua pemanggil fungsi/tipe yang akan diubah, termasuk test,
@@ -84,7 +85,7 @@ make e2e          # Playwright, storage kosong, port 5051
 make swagger      # kalau endpoint /api/v1 berubah
 ```
 
-- Angka regresi dibandingkan dengan hasil terakhir di `WALKTHROUGHS.md`, bukan ditebak.
+- Angka regresi dibandingkan dengan angka di `WALKTHROUGHS.md` bagian 4, bukan ditebak.
 - Yang tidak bisa dijalankan (mis. dlib tidak terpasang) dilaporkan apa adanya di jawaban;
   jangan mengaku hijau.
 - Checklist `PLAN.md` dan `DESIGN.md` harus 100% sebelum lanjut ke langkah 3.
@@ -95,8 +96,12 @@ make swagger      # kalau endpoint /api/v1 berubah
 .agents/scripts/archive_plan.sh
 ```
 
-Hanya kalau semua fase selesai. Script menolak kalau masih ada `- [ ]`.
-**`WALKTHROUGHS.md` tidak pernah diedit manual** — hanya script ini yang menulisnya.
+Hanya kalau semua fase selesai. Script menolak kalau masih ada `- [ ]` atau `WALKTHROUGHS.md`
+masih berformat entri bertanggal.
+
+**Sebelum/sesudah arsip:** revisi `WALKTHROUGHS.md` — perbarui **hanya bagian 1–7 yang terdampak**
+(fakta dari kode, bukan salinan PLAN). Jangan menambah entri bertanggal; riwayat per tanggal ada di
+git (`git log -p -- WALKTHROUGHS.md`). Script hanya memvalidasi + me-reset `PLAN.md`.
 
 ## 4. Commit (wajib, setiap pekerjaan selesai)
 
@@ -152,6 +157,8 @@ Aturan:
 - `git status` bersih; laporkan hash commit + apa yang berubah di jawaban.
 - Kalau pekerjaan besar: perbarui `README.md` bagian yang terdampak.
 - Kalau ada utang teknis yang sengaja ditunda: catat di jawaban, bukan di `WALKTHROUGHS.md`.
+- Kalau keadaan repo berubah (menu, skema, config, keputusan): perbarui bagian snapshot yang
+  terdampak di `WALKTHROUGHS.md` pada commit yang sama.
 
 ## Perintah cepat
 
@@ -160,5 +167,6 @@ Aturan:
 | Cek cepat sebelum commit | `make test` |
 | Verifikasi penuh | `make verify` |
 | Restart backend dev | `make trigger` |
-| Lihat riwayat | `git log --oneline -10`, `WALKTHROUGHS.md` |
-| Arsip rencana selesai | `.agents/scripts/archive_plan.sh` |
+| Lihat riwayat | `git log --oneline -10`, `git log -p -- WALKTHROUGHS.md` |
+| Keadaan repo sekarang | `WALKTHROUGHS.md` (snapshot point 1–7) |
+| Arsip rencana selesai | `.agents/scripts/archive_plan.sh` (revisi snapshot dulu) |

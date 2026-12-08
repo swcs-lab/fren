@@ -20,6 +20,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 ## Siklus PLAN → WALKTHROUGHS (CRITICAL)
 
 - `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
+- Mulai diskusi baru: `.agents/scripts/new_plan.sh "<topik>"` — script mengisi kerangka wajib (Konteks, Tujuan, Perubahan, Fase + Mermaid, Risiko, Pertanyaan terbuka, Perubahan WALKTHROUGHS). Menolak kalau PLAN masih berisi rencana aktif.
 - Setelah **semua** fase dieksekusi dan verifikasi 100% (Loop Engineering), arsipkan dengan:
   `.agents/scripts/archive_plan.sh`
   Script meng-append `PLAN.md` ke `WALKTHROUGHS.md`, lalu me-reset `PLAN.md` ke template terformat.
@@ -62,6 +63,7 @@ Format wajib bagian baru di `PLAN.md` (diisi sebelum arsip):
 
 - Alasannya: PLAN yang masih berisi kerangka `- ...` mudah disalahartikan sebagai pekerjaan yang belum dikerjakan (sudah pernah terjadi).
 - `archive_plan.sh` yang melakukan reset ini; kalau script tidak menghasilkan bentuk di atas, itu **bug script** dan wajib diperbaiki, bukan diperbaiki manual di PLAN.
+- Siklus lengkap: `new_plan.sh "<topik>"` → kerja → `archive_plan.sh` → PLAN kosong → ulangi.
 - `WALKTHROUGHS.md` tetap tidak boleh disentuh manual — hanya script.
 
 ### Bagian "Pertanyaan terbuka" di PLAN

@@ -268,10 +268,10 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 .review-badge{position:absolute;left:12px;top:12px;padding:4px 10px;border-radius:999px;background:rgba(11,21,32,.72);color:#fff;font-size:11px;font-weight:600}
 .face-box{position:absolute;border:2px solid var(--accent);border-radius:8px;box-shadow:0 0 0 1px rgba(255,255,255,.5)}
 .face-box[data-status="UNKNOWN"]{border-color:var(--warn)}
-.review-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.review-side{display:flex;flex-direction:column;gap:8px;min-width:0;align-items:stretch}
 .review-side h3{font-size:19px;margin:0}
 .review-side .avatar{width:110px;height:110px}
-.review-actions{display:flex;gap:12px;margin-top:18px;flex-wrap:wrap}
+.review-actions{display:flex;flex-direction:column;gap:12px;margin-top:4px;min-width:0}
 .review-actions form{flex:1 1 200px;display:flex}
 .review-btn{flex:1;height:48px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px}
 .review-btn svg{width:18px;height:18px}

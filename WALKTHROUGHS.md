@@ -460,7 +460,7 @@ flowchart TD
 | Efek DB | approve/assign/promote → `vectors` baru; semua keputusan menghapus baris `identify_reviews`; `promote` membuat `persons` baru + memindahkan file |
 | Vektor immutable | Training hanya **menambah** baris `vectors`; tidak pernah mengubah/menghapus vektor lama |
 | Retensi | `PruneReviews(14×24h)` saat boot + tiap 04:00; file review > 14 hari dihapus |
-| UNKNOWN di UI | Tab **Assign** (default) dan **New**: Assign menampilkan dropdown person, New menampilkan input nama; satu baris tombol **Save** + **Decline**. Panel MATCH memakai `Yes, add vector` + `Decline`. `decision` hanya dikirim lewat tombol (bukan hidden+tombol, yang membuat `FormValue` salah); Decline memakai `formnovalidate`; atribut `hidden` dipasang JS (`web/src/training.js`) agar tanpa JS kedua field tetap bisa dipakai |
+| UNKNOWN di UI | Tab **Assign** (default) dan **New** berada di kolom kanan (`aside.review-side`) tepat di bawah baris `distance …`: Assign menampilkan dropdown person, New menampilkan input nama; di bawahnya tombol **Save** + **Decline**. `.review-actions` adalah stack vertikal, bukan baris selebar kartu. Panel MATCH memakai `Yes, add vector` + `Decline`. `decision` hanya dikirim lewat tombol (bukan hidden+tombol, yang membuat `FormValue` salah); Decline memakai `formnovalidate`; atribut `hidden` dipasang JS (`web/src/training.js`) agar tanpa JS kedua field tetap bisa dipakai |
 
 ### 6.4 Switch swagger
 ```mermaid

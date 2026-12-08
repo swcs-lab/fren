@@ -17,56 +17,60 @@
       <h3>{{if .Review.Unknown}}Not determined{{else}}{{.Review.Name}}{{end}}</h3>
       <p class="muted">distance {{.Review.Distance}} · added {{.Review.Created}}</p>
       {{if not .Review.Unknown}}<a class="btn-ghost" href="{{.Review.PersonURL}}" hx-get="{{.Review.PersonURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Open person</a>{{end}}
+
+      <div class="review-actions">
+        {{if .Review.Unknown}}
+        <div class="review-tabs" role="tablist" aria-label="Assign method">
+          <button class="review-tab is-active" type="button" role="tab" id="tab-assign"
+                  aria-selected="true" aria-controls="review-assign" data-review-tab="assign">Assign</button>
+          <button class="review-tab" type="button" role="tab" id="tab-new"
+                  aria-selected="false" aria-controls="review-new" data-review-tab="new">New</button>
+        </div>
+        <form method="post" action="/training/review/{{.Review.ID}}" id="review-assign"
+              class="review-panel" data-review-panel="assign" role="tabpanel" aria-labelledby="tab-assign">
+          <label class="review-field">
+            <span class="muted">Person</span>
+            <select name="person_id" required{{if not .Persons}} disabled{{end}}>
+              {{if .Persons}}<option value="">Choose person…</option>{{end}}
+              {{range .Persons}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+            </select>
+          </label>
+          {{if not .Persons}}<p class="muted small">No people yet. Create a person in Dataset first.</p>{{end}}
+          <div class="review-buttons">
+            <button class="primary review-btn" type="submit" name="decision" value="assign">Save</button>
+            <button class="danger review-btn" type="submit" name="decision" value="reject" formnovalidate>Decline</button>
+          </div>
+        </form>
+        <form method="post" action="/training/review/{{.Review.ID}}" id="review-new"
+              class="review-panel" data-review-panel="new" role="tabpanel" aria-labelledby="tab-new">
+          <label class="review-field">
+            <span class="muted">New person name</span>
+            <input name="name" placeholder="New person name" maxlength="64" required>
+          </label>
+          <div class="review-buttons">
+            <button class="primary review-btn" type="submit" name="decision" value="promote">Save</button>
+            <button class="danger review-btn" type="submit" name="decision" value="reject" formnovalidate>Decline</button>
+          </div>
+        </form>
+        {{else}}
+        <div class="review-buttons">
+        <form method="post" action="/training/review/{{.Review.ID}}" class="review-form">
+          <button class="primary review-btn" type="submit" name="decision" value="approve">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+            Yes, add vector
+          </button>
+        </form>
+        <form method="post" action="/training/review/{{.Review.ID}}" class="review-form">
+          <button class="danger review-btn" type="submit" name="decision" value="reject">
+            <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>
+            Decline
+          </button>
+        </form>
+        </div>
+        {{end}}
+      </div>
     </aside>
   </div>
-  <div class="review-actions">
-    {{if .Review.Unknown}}
-    <div class="review-tabs" role="tablist" aria-label="Assign method">
-      <button class="review-tab is-active" type="button" role="tab" id="tab-assign"
-              aria-selected="true" aria-controls="review-assign" data-review-tab="assign">Assign</button>
-      <button class="review-tab" type="button" role="tab" id="tab-new"
-              aria-selected="false" aria-controls="review-new" data-review-tab="new">New</button>
-    </div>
-    <form method="post" action="/training/review/{{.Review.ID}}" id="review-assign"
-          class="review-panel" data-review-panel="assign" role="tabpanel" aria-labelledby="tab-assign">
-      <label class="review-field">
-        <span class="muted">Person</span>
-        <select name="person_id" required{{if not .Persons}} disabled{{end}}>
-          {{if .Persons}}<option value="">Choose person…</option>{{end}}
-          {{range .Persons}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-        </select>
-      </label>
-      {{if not .Persons}}<p class="muted small">No people yet. Create a person in Dataset first.</p>{{end}}
-      <div class="review-buttons">
-        <button class="primary review-btn" type="submit" name="decision" value="assign">Save</button>
-        <button class="danger review-btn" type="submit" name="decision" value="reject" formnovalidate>Decline</button>
-      </div>
-    </form>
-    <form method="post" action="/training/review/{{.Review.ID}}" id="review-new"
-          class="review-panel" data-review-panel="new" role="tabpanel" aria-labelledby="tab-new">
-      <label class="review-field">
-        <span class="muted">New person name</span>
-        <input name="name" placeholder="New person name" maxlength="64" required>
-      </label>
-      <div class="review-buttons">
-        <button class="primary review-btn" type="submit" name="decision" value="promote">Save</button>
-        <button class="danger review-btn" type="submit" name="decision" value="reject" formnovalidate>Decline</button>
-      </div>
-    </form>
-    {{else}}
-    <form method="post" action="/training/review/{{.Review.ID}}" class="review-form">
-      <button class="primary review-btn" type="submit" name="decision" value="approve">
-        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
-        Yes, add vector
-      </button>
-    </form>
-    <form method="post" action="/training/review/{{.Review.ID}}" class="review-form">
-      <button class="danger review-btn" type="submit" name="decision" value="reject">
-        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>
-        Decline
-      </button>
-    </form>
-    {{end}}
   </div>
 </section>
 {{else}}

@@ -94,9 +94,9 @@
     var title = dlg.querySelector("[data-dlg-title]");
     var text = dlg.querySelector("[data-dlg-text]");
     var ok = dlg.querySelector("[data-dlg-ok]");
-    if (title) title.textContent = form.getAttribute("data-confirm-title") || "Konfirmasi";
+    if (title) title.textContent = form.getAttribute("data-confirm-title") || "Confirm";
     if (text) text.textContent = form.getAttribute("data-confirm-text") || "Lanjutkan?";
-    if (ok) ok.textContent = form.getAttribute("data-confirm-ok") || "Hapus";
+    if (ok) ok.textContent = form.getAttribute("data-confirm-ok") || "Delete";
     dlg.showModal();
     return true;
   }
@@ -228,7 +228,7 @@ function renderDatatable(dt, data) {
   var html = "";
   if (!data.rows || data.rows.length === 0) {
     var colspan = (data.headers ? data.headers.length : 0) + 1;
-    html = '<tr><td colspan="' + colspan + '" class="muted">Belum ada data.</td></tr>';
+    html = '<tr><td colspan="' + colspan + '" class="muted">No data yet.</td></tr>';
   } else {
     data.rows.forEach(function (row) {
       html += "<tr><td class=\"col-action\">" + (row.action || "") + "</td>";
@@ -244,7 +244,7 @@ function renderDatatable(dt, data) {
   if (window.htmx) window.htmx.process(dt);
 
   var left = dt.querySelector(".dt-left > span:last-child");
-  if (left) left.textContent = "dari total " + data.total + " data";
+  if (left) left.textContent = "of total " + data.total + " rows";
 
   var pager = dt.querySelector(".dt-pager");
   if (pager) {
@@ -278,10 +278,10 @@ document.addEventListener("click", function (event) {
     // Key tetap terlihat; hanya label status di sampingnya yang berubah.
     btn.classList.add("is-copied");
     var label = btn.querySelector(".key-copy-state");
-    if (label) label.textContent = "Tersalin";
+    if (label) label.textContent = "Copied";
     setTimeout(function () {
       btn.classList.remove("is-copied");
-      if (label) label.textContent = "Salin";
+      if (label) label.textContent = "Copy";
     }, 1600);
   };
   if (navigator.clipboard && window.isSecureContext) {

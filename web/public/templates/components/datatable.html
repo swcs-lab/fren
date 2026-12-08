@@ -35,11 +35,11 @@
   </div>
   <div class="dt-foot">
     <div class="dt-left">
-      <span>Tampilkan</span>
-      <select class="dt-size" data-base="{{.BaseURL}}" data-q="{{.Query}}" aria-label="Jumlah baris per halaman">
+      <span>Show</span>
+      <select class="dt-size" data-base="{{.BaseURL}}" data-q="{{.Query}}" aria-label="Rows per page">
         {{range .SizeOptions}}<option value="{{.Value}}" data-url="{{.URL}}" {{if .Selected}}selected{{end}}>{{.Value}}</option>{{end}}
       </select>
-      <span>dari total {{.Total}} data</span>
+      <span>of total {{.Total}} rows</span>
     </div>
     <nav class="dt-pager" aria-label="Pagination">
       {{if .PrevURL}}<a class="dt-page" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">&lt;</a>{{else}}<span class="dt-page disabled">&lt;</span>{{end}}

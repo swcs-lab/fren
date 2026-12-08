@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,11 @@ import (
 
 // streamIdleTimeout menutup sesi stream yang tidak mengirim apa pun lagi.
 const streamIdleTimeout = 30 * time.Second
+
+// streamDataChannel adalah nama data channel hasil deteksi. Klien yang membuat
+// channel (m-line aplikasi hanya bisa dinegosiasikan dari offer); server
+// menerimanya lewat OnDataChannel dan memakai label ini untuk verifikasi.
+const streamDataChannel = "results"
 
 // streamSessions memastikan satu identitas hanya punya satu sesi stream aktif.
 type streamSessions struct {
@@ -128,6 +134,14 @@ func (s *Server) wsStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := s.streamSettings()
+	sessionID := uuid.Must(uuid.NewV7()).String()
+	authKind := "session"
+	if strings.HasPrefix(identity, "key:") {
+		authKind = "key"
+	}
+	log.Printf("stream: session start id=%s auth=%s fps=%d res=%dx%d max_faces=%d",
+		sessionID, authKind, cfg.FPS, cfg.Width, cfg.Height, cfg.MaxFaces)
+
 	peer, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		send(streamMessage{Type: "error", Message: "failed to create peer connection"})
@@ -143,57 +157,79 @@ func (s *Server) wsStream(w http.ResponseWriter, r *http.Request) {
 		send(streamMessage{Type: "ice", Candidate: &init})
 	})
 
-	dc, err := peer.CreateDataChannel("results", nil)
-	if err != nil {
-		send(streamMessage{Type: "error", Message: "failed to create data channel"})
-		return
-	}
+	// Channel dibuat oleh KLIEN: m-line aplikasi hanya bisa dinegosiasikan dari
+	// offer. Kalau server yang membuatnya, SCTP tidak pernah terbentuk dan tidak
+	// ada pesan yang sampai. Server menerima channel lewat OnDataChannel.
+	var dc *webrtc.DataChannel
+	dcReady := make(chan *webrtc.DataChannel, 1)
+	peer.OnDataChannel(func(ch *webrtc.DataChannel) {
+		if ch.Label() != streamDataChannel {
+			return
+		}
+		dc = ch
+		dcReady <- ch
+	})
 
-	pipe := newStreamPipeline(s, cfg, ffmpegPath, uuid.Must(uuid.NewV7()).String())
+	pipe := newStreamPipeline(s, cfg, ffmpegPath, sessionID)
 	defer pipe.close()
+	defer func() {
+		log.Printf("stream: session end id=%s duration=%s packets=%d frames=%d faces=%d logged=%t",
+			sessionID, time.Since(pipe.started).Round(time.Second),
+			pipe.packets, pipe.rgbFrames, pipe.faceTotal, pipe.logged)
+	}()
 
-	// Hasil deteksi dikirim lewat data channel "results". Selama dc belum
-	// terbuka, hasil terbaru disimpan supaya frame pertama tidak hilang.
-	var pending *streamResult
+	// Hasil deteksi dikirim lewat data channel "results" milik klien. Selama
+	// channel belum terbuka, hanya hasil terbaru yang disimpan agar frame
+	// pertama tidak hilang dan memori tidak tumbuh.
 	var pendingMu sync.Mutex
+	var pending *streamResult
 	dcOpen := false
+
 	go func() {
 		for {
 			select {
 			case <-pipe.done:
 				return
+			case ch := <-dcReady:
+				ch.OnOpen(func() {
+					log.Printf("stream: data channel open id=%s", sessionID)
+					pendingMu.Lock()
+					dcOpen = true
+					first := pending
+					pending = nil
+					pendingMu.Unlock()
+					if first != nil {
+						if payload, err := json.Marshal(*first); err == nil {
+							_ = ch.SendText(string(payload))
+						}
+					}
+				})
+				ch.OnClose(func() {
+					log.Printf("stream: data channel closed id=%s", sessionID)
+					pendingMu.Lock()
+					dcOpen = false
+					pendingMu.Unlock()
+				})
 			case res := <-pipe.results:
 				pendingMu.Lock()
-				if !dcOpen {
+				if !dcOpen || dc == nil {
 					r := res
 					pending = &r
 					pendingMu.Unlock()
 					continue
 				}
+				ch := dc
 				pendingMu.Unlock()
 				payload, err := json.Marshal(res)
 				if err != nil {
 					continue
 				}
-				if err := dc.SendText(string(payload)); err != nil {
+				if err := ch.SendText(string(payload)); err != nil {
 					return
 				}
 			}
 		}
 	}()
-	dc.OnOpen(func() {
-		pendingMu.Lock()
-		dcOpen = true
-		first := pending
-		pending = nil
-		pendingMu.Unlock()
-		if first == nil {
-			return
-		}
-		if payload, err := json.Marshal(*first); err == nil {
-			_ = dc.SendText(string(payload))
-		}
-	})
 
 	var started sync.Once
 	peer.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
@@ -216,6 +252,7 @@ func (s *Server) wsStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+			pipe.packets++
 			sb.Push(pkt)
 			for {
 				sample := sb.Pop()
@@ -286,9 +323,14 @@ type streamPipeline struct {
 	done     chan struct{}
 	closeOne sync.Once
 
-	mu     sync.Mutex
-	logged bool
-	cmd    *exec.Cmd
+	mu        sync.Mutex
+	logged    bool
+	cmd       *exec.Cmd
+	started   time.Time
+	packets   int
+	rgbFrames int
+	faceTotal int
+	lastLog   time.Time
 }
 
 func newStreamPipeline(s *Server, cfg StreamConfig, ffmpegPath, requestID string) *streamPipeline {
@@ -297,6 +339,7 @@ func newStreamPipeline(s *Server, cfg StreamConfig, ffmpegPath, requestID string
 		frames:  make(chan []byte, 32),
 		results: make(chan streamResult, 2),
 		done:    make(chan struct{}),
+		started: time.Now(),
 	}
 }
 
@@ -315,7 +358,9 @@ func (p *streamPipeline) close() {
 // memproses hasil deteksi. `scale` memaksa ukuran keluaran sama dengan
 // konfigurasi supaya pembacaan rawvideo punya frame size yang pasti.
 func (p *streamPipeline) run(mimeType string) {
-	args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "nobuffer"}
+	// Tanpa -fflags nobuffer: flag itu membuang paket sebelum frame lengkap
+	// dan membuat VP8 gagal didekode ("Invalid data found...").
+	args := []string{"-hide_banner", "-loglevel", "error"}
 	switch mimeType {
 	case webrtc.MimeTypeH264:
 		args = append(args, "-f", "h264")
@@ -350,6 +395,7 @@ func (p *streamPipeline) run(mimeType string) {
 	p.cmd = cmd
 	p.mu.Unlock()
 
+	log.Printf("stream: ffmpeg ready codec=%s id=%s", mimeType, p.request)
 	go func() {
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
@@ -426,8 +472,18 @@ func (p *streamPipeline) consume(stdout io.Reader) {
 		if err != nil {
 			continue
 		}
+		p.rgbFrames++
 		dets, err := p.srv.face.DetectAll(jpg)
-		if err != nil || len(dets) == 0 {
+		if err != nil {
+			log.Printf("stream: detect error: %v", err)
+			continue
+		}
+		if len(dets) == 0 {
+			// Ringkasan saja supaya kamera sepi tidak membanjiri log.
+			if time.Since(p.lastLog) > 5*time.Second {
+				p.lastLog = time.Now()
+				log.Printf("stream: no face yet frames=%d packets=%d", p.rgbFrames, p.packets)
+			}
 			continue
 		}
 		if len(dets) > p.cfg.MaxFaces {
@@ -445,10 +501,17 @@ func (p *streamPipeline) consume(stdout io.Reader) {
 				Status:   res.Status,
 			})
 		}
+		sent := "yes"
 		select {
 		case p.results <- streamResult{Width: p.cfg.Width, Height: p.cfg.Height, Faces: faces}:
 		default:
+			sent = "no (busy)"
 		}
+		p.faceTotal += len(faces)
+		p.lastLog = time.Now()
+		first := faces[0]
+		log.Printf("stream: frame #%d faces=%d sent=%s -> %s d=%.3f",
+			p.rgbFrames, len(faces), sent, first.Status, first.Distance)
 
 		// Review memakai jalur yang sama → throttle per person berlaku.
 		jpgs := make([][]byte, len(dets))
@@ -456,6 +519,13 @@ func (p *streamPipeline) consume(stdout io.Reader) {
 			jpgs[i] = jpg
 		}
 		reviews := p.srv.captureReviews(dets, results, jpgs)
+		if reviews[0] != "" {
+			name := results[0].Match
+			if name == "" {
+				name = "UNKNOWN"
+			}
+			log.Printf("stream: review created person=%s distance=%.3f", name, results[0].Distance)
+		}
 		p.logOnce(results[0], reviews[0])
 	}
 }

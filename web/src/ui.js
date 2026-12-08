@@ -172,7 +172,7 @@ export function toast(message, kind = "ok") {
   const close = document.createElement("button");
   close.type = "button";
   close.className = "toast-close";
-  close.setAttribute("aria-label", "Tutup notifikasi");
+  close.setAttribute("aria-label", "Close notification");
   close.dataset.toastClose = "";
   close.textContent = "×";
   el.append(text, close);

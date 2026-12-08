@@ -9,14 +9,14 @@
     </button>
     <button class="photo-tab" type="button" role="tab" id="{{.ID}}-tab-camera" aria-selected="false" aria-controls="{{.ID}}-panel-camera" data-tab="camera">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
-      <span>Kamera</span>
+      <span>Camera</span>
     </button>
   </div>
 
   <div class="photo-panel" id="{{.ID}}-panel-file" role="tabpanel" aria-labelledby="{{.ID}}-tab-file" data-panel="file">
     <label class="photo-drop" for="{{.ID}}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
-      <span>Pilih foto PNG atau JPEG</span>
+      <span>Choose a PNG or JPEG photo</span>
     </label>
     <input class="photo-file" id="{{.ID}}" type="file" name="{{.Name}}" accept="image/png,image/jpeg"{{if .Multiple}} multiple{{end}} required>
     <div class="photo-thumbs" data-thumbs></div>
@@ -30,11 +30,11 @@
     <div class="photo-actions">
       <button class="primary" type="button" data-camera-shot>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
-        <span>Ambil</span>
+        <span>Capture</span>
       </button>
       <button class="btn-ghost" type="button" data-camera-retake hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
-        <span>Ulangi</span>
+        <span>Retake</span>
       </button>
     </div>
     <div class="photo-thumbs" data-thumbs></div>

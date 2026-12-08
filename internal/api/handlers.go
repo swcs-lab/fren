@@ -200,7 +200,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
-		s.notFound(w, r, "Halaman yang dituju tidak ada.", "/dashboard", "Kembali ke dashboard")
+		s.notFound(w, r, "The page you are looking for does not exist.", "/dashboard", "Back to dashboard")
 		return
 	}
 	target := "/login"
@@ -567,10 +567,10 @@ func (s *Server) pageDataset(w http.ResponseWriter, r *http.Request) {
 	for _, p := range items {
 		id := url.PathEscape(p.ID)
 		action := actionRow(
-			actionLink("/dataset/"+id, "Lihat vektor", iconVectors, ""),
-			actionLink("/dataset/"+id+"/edit", "Edit nama", iconPencil, ""),
-			string(confirmForm("/dataset/"+id+"/delete", "Hapus person?",
-				"\""+p.Name+"\" beserta "+strconv.Itoa(p.Vectors)+" vektor dan fotonya akan dihapus permanen.", "Hapus person")),
+			actionLink("/dataset/"+id, "View vectors", iconVectors, ""),
+			actionLink("/dataset/"+id+"/edit", "Edit name", iconPencil, ""),
+			string(confirmForm("/dataset/"+id+"/delete", "Delete person?",
+				"\""+p.Name+"\" with "+strconv.Itoa(p.Vectors)+" vectors and the photo will be permanently deleted.", "Delete person")),
 		)
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(p.Name)),            //nolint:gosec // escaped
@@ -581,9 +581,9 @@ func (s *Server) pageDataset(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.base("Dataset", "dataset")
 	dt := buildDT("dt-dataset", "/dataset", "Search name", q, "/dataset", []string{"Name", "Vectors", "Matches", "Created"}, rows, page, size, total)
-	dt.AddURL, dt.AddLabel = "/dataset/new", "Tambah person"
+	dt.AddURL, dt.AddLabel = "/dataset/new", "Add person"
 	dt.RefreshURL = "/dataset"
-	dt.EmptyText = "Belum ada person. Tambah lewat tombol + di atas."
+	dt.EmptyText = "No people yet. Add one with the + button above."
 	if wantsDTJSON(r) {
 		writeDTJSON(w, dt)
 		return
@@ -611,8 +611,8 @@ func (s *Server) deleteVectorDash(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pageDatasetNew(w http.ResponseWriter, r *http.Request) {
-	data := s.base("Tambah person", "dataset")
-	data["PageDescription"] = "Tambahkan person baru beserta vektor referensi dari foto."
+	data := s.base("Add person", "dataset")
+	data["PageDescription"] = "Add a new person together with reference vectors from photos."
 	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}}
 	data["Action"] = "/dataset/new"
 	data["Error"] = r.URL.Query().Get("error")
@@ -681,7 +681,7 @@ func redirectDatasetError(w http.ResponseWriter, r *http.Request, msg string) {
 func (s *Server) pageDatasetEdit(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.notFound(w, r, "Person yang mau diedit tidak ada. Mungkin sudah dihapus.", "/dataset", "Kembali ke dataset")
+		s.notFound(w, r, "The person you want to edit no longer exists.", "/dataset", "Back to dataset")
 		return
 	}
 	if err != nil {
@@ -705,7 +705,7 @@ func (s *Server) renderDatasetEdit(w http.ResponseWriter, r *http.Request, p sto
 func (s *Server) renamePersonDash(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.notFound(w, r, "Person tidak ditemukan.", "/dataset", "Kembali ke dataset")
+		s.notFound(w, r, "Person not found.", "/dataset", "Back to dataset")
 		return
 	}
 	if err != nil {
@@ -714,16 +714,16 @@ func (s *Server) renamePersonDash(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" || len(name) > 64 {
-		s.renderDatasetEdit(w, r, p, "Nama wajib diisi, 1 sampai 64 karakter.")
+		s.renderDatasetEdit(w, r, p, "Name is required, 1 to 64 characters.")
 		return
 	}
 	if name != p.Name {
 		if other, err := s.st.PersonByName(name); err == nil && other.ID != p.ID {
-			s.renderDatasetEdit(w, r, p, "Nama \""+name+"\" sudah dipakai person lain.")
+			s.renderDatasetEdit(w, r, p, "The name \""+name+"\" is already used by another person.")
 			return
 		}
 		if err := s.st.RenamePerson(p.ID, name); err != nil {
-			s.renderDatasetEdit(w, r, p, "Gagal menyimpan nama.")
+			s.renderDatasetEdit(w, r, p, "Failed to save the name.")
 			return
 		}
 	}
@@ -734,7 +734,7 @@ func (s *Server) renamePersonDash(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.notFound(w, r, "Person tidak ditemukan. Mungkin sudah dihapus dari dataset.", "/dataset", "Kembali ke dataset")
+		s.notFound(w, r, "Person not found. It may have been removed from the dataset.", "/dataset", "Back to dataset")
 		return
 	}
 	if err != nil {
@@ -760,7 +760,7 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		all = append(all, dtRow{Action: actionRow(string(confirmForm("/dataset/"+url.PathEscape(p.ID)+"/vectors/"+url.PathEscape(v.ID)+"/delete",
-			"Hapus vektor?", "Satu vektor referensi akan dihapus permanen. Person dan vektor lain tidak berubah.", "Hapus vektor"))),
+			"Delete vector?", "One reference vector will be permanently deleted. The person and other vectors stay unchanged.", "Delete vector"))),
 			Cells: []template.HTML{
 				safeHTML(stdhtml.EscapeString(v.ID)),   //nolint:gosec // escaped
 				safeHTML(stdhtml.EscapeString(values)), //nolint:gosec // escaped
@@ -777,9 +777,9 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 	data["Person"] = p
 	data["PhotoURL"] = photo
 	dt := buildDT("dt-vectors", "/dataset/"+url.PathEscape(p.ID), "Search vector", q, "/dataset/"+url.PathEscape(p.ID), []string{"Vector ID", "Values (128)"}, items, page, size, total)
-	dt.AddURL, dt.AddLabel = "/dataset/"+url.PathEscape(p.ID)+"/new-vector", "Tambah vektor"
+	dt.AddURL, dt.AddLabel = "/dataset/"+url.PathEscape(p.ID)+"/new-vector", "Add vector"
 	dt.RefreshURL = "/dataset/" + url.PathEscape(p.ID)
-	dt.EmptyText = "Belum ada vektor. Tambah lewat tombol + di atas."
+	dt.EmptyText = "No vectors yet. Add one with the + button above."
 	if wantsDTJSON(r) {
 		writeDTJSON(w, dt)
 		return
@@ -791,7 +791,7 @@ func (s *Server) pagePerson(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pageVectorNew(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.notFound(w, r, "Person tidak ditemukan, vektor tidak bisa ditambah.", "/dataset", "Kembali ke dataset")
+		s.notFound(w, r, "Person not found, cannot add vectors.", "/dataset", "Back to dataset")
 		return
 	}
 	if err != nil {
@@ -799,8 +799,8 @@ func (s *Server) pageVectorNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := "/dataset/" + url.PathEscape(p.ID)
-	data := s.base("Tambah vektor", "dataset")
-	data["PageDescription"] = "Tambah vektor referensi untuk " + p.Name + "."
+	data := s.base("Add vector", "dataset")
+	data["PageDescription"] = "Add reference vectors for " + p.Name + "."
 	data["Breadcrumbs"] = []crumb{{"Dashboard", "/dashboard"}, {"Dataset", "/dataset"}, {p.Name, back}}
 	data["Action"] = back + "/new-vector"
 	data["BackURL"] = back
@@ -811,7 +811,7 @@ func (s *Server) pageVectorNew(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createVectorDash(w http.ResponseWriter, r *http.Request) {
 	p, err := s.st.GetPerson(r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.notFound(w, r, "Person tidak ditemukan.", "/dataset", "Kembali ke dataset")
+		s.notFound(w, r, "Person not found.", "/dataset", "Back to dataset")
 		return
 	}
 	if err != nil {
@@ -820,12 +820,12 @@ func (s *Server) createVectorDash(w http.ResponseWriter, r *http.Request) {
 	}
 	back := "/dataset/" + url.PathEscape(p.ID)
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil { //nolint:gosec // body dibatasi
-		http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape("Upload tidak valid."), http.StatusSeeOther)
+		http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape("Invalid upload."), http.StatusSeeOther)
 		return
 	}
 	files := r.MultipartForm.File["image"]
 	if len(files) == 0 {
-		http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape("Pilih minimal satu foto."), http.StatusSeeOther)
+		http.Redirect(w, r, back+"/new-vector?error="+url.QueryEscape("Choose at least one photo."), http.StatusSeeOther)
 		return
 	}
 	var embeddings [][]byte
@@ -838,7 +838,7 @@ func (s *Server) createVectorDash(w http.ResponseWriter, r *http.Request) {
 		embeddings = append(embeddings, emb)
 	}
 	if err := s.st.AddVectors(p.ID, embeddings); err != nil {
-		redirectDatasetError(w, r, "Gagal menyimpan vektor.")
+		redirectDatasetError(w, r, "Failed to save vectors.")
 		return
 	}
 	s.notifyDashboard()
@@ -917,7 +917,7 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 			last = k.LastUsedAt.Time.Format("02 Jan 2006 15:04")
 		}
 		action := actionRow(apiKeySwitch(k.ID, active), string(confirmForm("/api-keys/"+stdhtml.EscapeString(k.ID)+"/delete",
-			"Hapus API key?", "Key \""+k.Name+"\" dihapus permanen dan tidak bisa diaktifkan lagi. Integrasi yang memakainya akan 401.", "Hapus API key")))
+			"Delete API key?", "Key \""+k.Name+"\" dihapus permanen dan tidak bisa diaktifkan lagi. Integrasi yang memakainya akan 401.", "Delete API key")))
 		rows = append(rows, dtRow{Action: action, Cells: []template.HTML{
 			safeHTML(stdhtml.EscapeString(k.Name)),
 			safeHTML(stdhtml.EscapeString(k.Prefix)),
@@ -931,7 +931,7 @@ func (s *Server) renderAPIKeys(w http.ResponseWriter, r *http.Request, newKey st
 	data["NewKey"] = newKey
 	dt := buildDT("dt-keys", "/api-keys", "Search key name", q, "/api-keys", []string{"Name", "Prefix", "Suffix", "Created", "Last used", "Status"}, rows, page, size, total)
 	dt.RefreshURL = "/api-keys"
-	dt.EmptyText = "Belum ada API key. Buat lewat form di atas."
+	dt.EmptyText = "No API keys yet. Create one with the form above."
 	if wantsDTJSON(r) {
 		writeDTJSON(w, dt)
 		return
@@ -953,16 +953,16 @@ func (s *Server) pageOrigins(w http.ResponseWriter, r *http.Request) {
 		if q != "" && !strings.Contains(o, q) {
 			continue
 		}
-		all = append(all, dtRow{Action: actionRow(string(confirmForm("/origins/delete", "Hapus origin?",
-			"Origin "+o+" tidak lagi diizinkan memanggil API.", "Hapus origin", "origin", o))),
+		all = append(all, dtRow{Action: actionRow(string(confirmForm("/origins/delete", "Delete origin?",
+			"Origin "+o+" tidak lagi diizinkan memanggil API.", "Delete origin", "origin", o))),
 			Cells: []template.HTML{safeHTML(stdhtml.EscapeString(o))}})
 	}
 	items, total := paginate(all, page, size)
 	data := s.base("Origins", "origins")
 	dt := buildDT("dt-origins", "/origins", "Search origin", q, "/origins", []string{"Origin"}, items, page, size, total)
-	dt.AddURL, dt.AddLabel = "/origins", "Tambah origin"
+	dt.AddURL, dt.AddLabel = "/origins", "Add origin"
 	dt.RefreshURL = "/origins"
-	dt.EmptyText = "Belum ada origin tambahan. Same-origin selalu diizinkan."
+	dt.EmptyText = "No extra origins yet. Same-origin is always allowed."
 	if wantsDTJSON(r) {
 		writeDTJSON(w, dt)
 		return

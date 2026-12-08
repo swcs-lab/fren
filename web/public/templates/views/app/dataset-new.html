@@ -2,13 +2,13 @@
 {{template "pageheader" .}}
 <section class="card">
   <form method="post" action="{{.Action}}" enctype="multipart/form-data" class="stack">
-    <label for="name">Nama person
+    <label for="name">Person name
       <input id="name" name="name" required maxlength="64" placeholder="misal maudy-ayunda">
     </label>
-    {{template "photo-input" (dict "Name" "image" "ID" "new-person-photo" "Multiple" true "Label" "Foto referensi (boleh lebih dari satu, tepat satu wajah per foto)")}}
+    {{template "photo-input" (dict "Name" "image" "ID" "new-person-photo" "Multiple" true "Label" "Reference photos (one face per photo, multiple allowed)")}}
     <div class="row">
-      <button class="primary">Simpan</button>
-      <a class="btn-ghost" href="/dataset" hx-get="/dataset" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Batal</a>
+      <button class="primary">Save</button>
+      <a class="btn-ghost" href="/dataset" hx-get="/dataset" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Cancel</a>
     </div>
   </form>
 </section>

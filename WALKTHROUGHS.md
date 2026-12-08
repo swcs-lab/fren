@@ -15,7 +15,7 @@ Direvisi setiap pekerjaan selesai: perbarui **hanya** bagian yang terdampak. Riw
 | Pesan brand sidebar | `sawangfr` (mark + teks), link ke `/dashboard` |
 | Halaman | `/dashboard`, `/dataset`, `/training`, `/playground` (+ tab **Identify/Stream**), `/evaluate`, `/api-keys`, `/origins`, `/setting` (+ `/login`) |
 | Versi di UI | Halaman Setting masih menampilkan versi hardcoded `dev` (`data["Version"]`), sementara banner memakai `buildVersion()` — belum disatukan |
-| Bahasa UI | Campur dan belum konsisten: mayoritas halaman berbahasa Indonesia ("Simpan", "Batal", "Hapus", "Uji foto", "Hasil", "Kandidat UNKNOWN", "Menunggu training", "Latih dari hasil identifikasi"), sisa Inggris di dashboard ("Recognition analytics", "Recent activity", "Match rate", "Total stored vectors"), Setting ("General", tombol "Save"), dan pesan error API/login |
+| Bahasa UI | **Seluruh teks UI bahasa Inggris** (tombol, label, empty state, toast, pesan error, 404). Dulu campur: mayoritas Indonesia ("Simpan", "Batal", "Hapus", "Uji foto", "Hasil", "Kandidat UNKNOWN", "Menunggu training", "Latih dari hasil identifikasi"), sisa Inggris di dashboard ("Recognition analytics", "Recent activity", "Match rate", "Total stored vectors"), Setting ("General", tombol "Save"), dan pesan error API/login |
 | Tema | Light + dark, transisi GSAP, `prefers-reduced-motion` dihormati |
 | Stack FE | Vite + Tailwind + Chart.js + htmx (dibundel) + GSAP, semua di-`go:embed` (`web/dist`) |
 | Stack BE | Go 1.25, net/http ServeMux, SQLite pure Go + sqlite-vec, cgo hanya dlib (`go-face`) |
@@ -527,6 +527,10 @@ flowchart TD
 | Hal | Nilai saat ini |
 |---|---|
 | Lingkungan | `GET /ws/stream` (WebSocket, grup `/ws/` seperti `/ws/dashboard`), bukan HTTP POST |
+| Data channel | **Dibuat klien** (`pc.createDataChannel("results")`); server menerima lewat `OnDataChannel` (m-label aplikasi hanya bisa dinegosiasikan dari offer). Hasil dikirim server di channel itu |
+| Tombol | Start tampil saat idle; Stop tersembunyi sampai `starting`/`live` (atribut `hidden`, bukan hanya `disabled`) |
+| Status teks | `Requesting camera permission…`, `Stream active`, `Stream stopped`, `Camera unavailable`, `Stream connection lost` |
+| Canvas | Ukuran disamakan dengan video sejak metadata siap; overlay digambar walau belum ada payload, dibersihkan saat stop |
 | Auth | sesi dashboard (cookie) **atau** `X-API-Key` saat handshake; bukan query string |
 | Sesi | maksimum **1** per identitas (sesi/key); permintaan kedua → **409** `stream session already active` |
 | Codec | VP8 (dibungkus **IVF** sendiri karena ffmpeg tanpa demuxer raw VP8) dan H264 (annex-B); codec lain → pesan `error` |
@@ -536,6 +540,7 @@ flowchart TD
 | Log | 1 baris `identify_logs` per sesi, `status` = wajah pertama, `source='stream'`, `request_id` per sesi |
 | Review | lewat `captureReviews` → throttle **per person** `review_min_gap_seconds` (60 dtk), bukan per sesi |
 | Idle | 30 detik tanpa pesan → koneksi ditutup |
+| Log sesi | `stream: session start id=… auth=… fps=… res=… max_faces=…`, `ffmpeg ready codec=…`, `data channel open`, `frame #N faces=K sent=yes -> STATUS d=…`, `review created person=… distance=…`, `no face yet frames=… packets=…` (maks tiap 5 detik), `session end id=… duration=… packets=… frames=… faces=…` |
 | Tanpa kamera / tanpa ffmpeg | pesan `camera unavailable` di UI, `error: ffmpeg not installed on server` di WS |
 | Overlay | `<canvas>` 2D di atas `<video>`: hijau MATCH, kuning UNKNOWN; tanpa ringkasan sesi |
 
@@ -674,6 +679,7 @@ flowchart TD
 | Retensi | cronjob 04:00 (`TZ=Asia/Jakarta`): log > 30 hari, review > 14 hari; juga saat boot; `nextRunAt` + test |
 | Branding & distribusi | judul produk "Sawang Face Recognition" lewat `AppName`, htmx penuh via Vite (vendor + task `vendor` dihapus), banner dari `banner.txt`, log `req=108.4KB`, `IS_DOCKER` dihapus (guard ldflags), release workflow satu runner + `release_notes.py` |
 | Playground Stream | tab Identify/Stream, signaling WebSocket `/ws/stream` (pion offer/answer/ICE), decode `SampleBuilder` → ffmpeg (`VP8` via IVF writer, `H264` annex-B) → `rawvideo rgb24`, data channel `results`, sesi unik per identitas, log 1 baris/sesi `source='stream'`, review ikut throttle per person |
+| Perbaikan Stream | data channel dibuat klien (server `OnDataChannel`) — sebelumnya dua sisi sama-sama `createDataChannel` sehingga hasil tidak pernah sampai; hapus `-fflags nobuffer` yang membuat VP8 gagal didekode; teruskan semua frame (jangan dibuang per fps); header IVF: rate numerator/denominator + timestamp nomor frame; tombol Start/Stop tidak tampil bersamaan; canvas disamakan ukurannya dengan video; log sesi stream lengkap |
 | Settings stream & Evaluate | settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config`; menu **Evaluate** (`/evaluate`) + `GET /api/v1/person/{id}/distances` (intra-person, jarak 0 dibuang), kartu foto + line chart threshold |
 | Audit & Setting | `requireAPIKey` menyimpan ID key ke context sehingga `identify_logs.api_key_id` terisi; pesan `?error=` di Setting per kode (`password`/`threshold`/`limit`/`stream`); style `select`/`textarea`/`input[type=number]` |
 | Perbaikan 404 | `notFound()` memuat komponen layout lengkap, tidak lagi bergantung urutan slice `files[3:]`, `TestAllPagesRenderFullLayout` menjaga regresi |

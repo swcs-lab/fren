@@ -5,10 +5,10 @@ import gsap from "gsap";
 const CAMERA_W = 1280;
 const CAMERA_H = 720;
 const HINTS = {
-  insecure: "Kamera butuh https atau localhost.",
-  denied: "Izin kamera ditolak. Ubah izin di browser lalu coba lagi.",
-  nodevice: "Tidak ada kamera terdeteksi.",
-  error: "Kamera gagal dibuka. Coba lagi.",
+  insecure: "Camera requires https or localhost.",
+  denied: "Camera permission denied. Change it in the browser and try again.",
+  nodevice: "No camera detected.",
+  error: "Camera failed to open. Try again.",
   ok: "",
 };
 
@@ -76,7 +76,7 @@ function renderThumbs(root) {
       remove.type = "button";
       remove.className = "photo-thumb-remove";
       remove.dataset.thumbRemove = String(index);
-      remove.setAttribute("aria-label", "Hapus " + file.name);
+      remove.setAttribute("aria-label", "Remove " + file.name);
       remove.textContent = "\u00d7";
       item.append(remove);
 

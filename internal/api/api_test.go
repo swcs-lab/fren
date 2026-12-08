@@ -640,9 +640,9 @@ func TestDatasetRowColumns(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	text := string(body)
-	for _, want := range []string{"Lihat vektor", "Edit nama", "Hapus person", "dari total 1 data", "Tampilkan", "dt-action"} {
+	for _, want := range []string{"View vectors", "Edit name", "Delete person", "of total 1 rows", "Show", "dt-action"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("dataset tidak memuat %q", want)
+			t.Fatalf("dataset missing %q", want)
 		}
 	}
 	// semua aksi satu baris: satu span dt-action per baris, dan form delete ada DI DALAMnya
@@ -971,9 +971,9 @@ func TestTrainingReviewApproveAddsVector(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	text := string(body)
-	for _, want := range []string{"Latih dari hasil identifikasi", "Ya, tambah vektor", "Tidak", "/training/review/" + rid} {
+	for _, want := range []string{"Train from identification results", "Yes, add vector", "No", "/training/review/" + rid} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("halaman training tidak memuat %q", want)
+			t.Fatalf("training page missing %q", want)
 		}
 	}
 	if strings.Contains(text, "Model versions") || strings.Contains(text, "Train new head") {

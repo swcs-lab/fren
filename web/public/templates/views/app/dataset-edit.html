@@ -2,12 +2,12 @@
 {{template "pageheader" .}}
 <section class="card">
   <form method="post" action="{{.Action}}" class="stack">
-    <label for="name">Nama person
+    <label for="name">Person name
       <input id="name" name="name" value="{{.Name}}" required maxlength="64" autofocus>
     </label>
     <div class="row">
-      <button class="primary">Simpan</button>
-      <a class="btn-ghost" href="/dataset" hx-get="/dataset" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Batal</a>
+      <button class="primary">Save</button>
+      <a class="btn-ghost" href="/dataset" hx-get="/dataset" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Cancel</a>
     </div>
   </form>
 </section>

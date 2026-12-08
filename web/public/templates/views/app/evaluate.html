@@ -4,7 +4,7 @@
   {{if len .Persons}}
   <div class="row" data-evaluate-add>
     <label class="grow">
-      <span class="muted">Tambah person</span>
+      <span class="muted">Add person</span>
       <select data-evaluate-select>
         {{range .Persons}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
@@ -12,10 +12,10 @@
     <button class="primary" type="button" data-evaluate-add-btn>Add person</button>
   </div>
   {{else}}
-  <p class="muted">Belum ada person. Tambahkan dulu di <a class="link" href="/dataset/new" hx-get="/dataset/new" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Dataset</a>.</p>
+  <p class="muted">No people yet. Add one in <a class="link" href="/dataset/new" hx-get="/dataset/new" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Dataset</a>.</p>
   {{end}}
-  <p class="muted">Membandingkan vektor milik orang yang sama (intra-person). Pasangan dengan jarak 0 diabaikan.
-    Garis putus-putus merah = match threshold {{.Threshold}}. Data hanya ada di halaman ini (hilang saat pindah halaman).</p>
+  <p class="muted">Compares vectors that belong to the same person (intra-person). Pairs with distance 0 are skipped.
+    Red dashed line = match threshold {{.Threshold}}. Data lives only on this page (lost when you navigate away).</p>
 </section>
 <div class="evaluate-list" data-evaluate-list></div>
 {{end}}

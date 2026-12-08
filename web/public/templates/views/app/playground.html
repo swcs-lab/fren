@@ -8,8 +8,8 @@
 
   <div id="panel-identify" role="tabpanel" aria-labelledby="tab-identify">
     <form method="post" action="/playground" enctype="multipart/form-data" class="row">
-      {{template "photo-input" (dict "Name" "image" "ID" "playground-photo" "Multiple" false "Label" "Foto yang akan diuji")}}
-      <button class="primary">Uji foto</button>
+      {{template "photo-input" (dict "Name" "image" "ID" "playground-photo" "Multiple" false "Label" "Photo to test")}}
+      <button class="primary">Test photo</button>
     </form>
   </div>
 
@@ -17,15 +17,15 @@
        data-stream
        data-width="{{.StreamConfig.Width}}" data-height="{{.StreamConfig.Height}}"
        data-fps="{{.StreamConfig.FPS}}" data-max-faces="{{.StreamConfig.MaxFaces}}">
-    <p class="muted">Stream memakai kamera perangkat dan diproses realtime di server. Tanpa ringkasan sesi; hanya kotak dan nama.</p>
+    <p class="muted">Stream uses your device camera and is processed in real time on the server. No session summary, only boxes and names.</p>
     <div class="stream-actions">
       <button class="primary" type="button" data-stream-start>Start camera</button>
-      <button class="btn-ghost" type="button" data-stream-stop disabled>Stop</button>
+      <button class="btn-ghost" type="button" data-stream-stop hidden>Stop</button>
       <span class="muted" data-stream-status role="status" aria-live="polite"></span>
     </div>
     <div class="stream-stage">
       <video data-stream-video playsinline muted autoplay hidden></video>
-      <canvas data-stream-canvas aria-label="Hasil deteksi stream"></canvas>
+      <canvas data-stream-canvas aria-label="Stream detection result"></canvas>
     </div>
   </div>
 </section>
@@ -33,16 +33,16 @@
 <section class="card review-card">
   <div class="review-grid">
     <figure class="review-photo" style="--ar: {{.Result.Width}} / {{.Result.Height}}">
-      {{if .Result.UploadURL}}<img src="{{.Result.UploadURL}}" alt="Foto yang diuji" width="{{.Result.Width}}" height="{{.Result.Height}}">{{end}}
+      {{if .Result.UploadURL}}<img src="{{.Result.UploadURL}}" alt="Photo yang diuji" width="{{.Result.Width}}" height="{{.Result.Height}}">{{end}}
       {{range .Result.Boxes}}
       <span class="face-box" style="left: calc({{.x}} / {{$.Result.Width}} * 100%); top: calc({{.y}} / {{$.Result.Height}} * 100%); width: calc({{.w}} / {{$.Result.Width}} * 100%); height: calc({{.h}} / {{$.Result.Height}} * 100%)" data-status="{{.status}}"></span>
       {{end}}
     </figure>
     <aside class="review-side">
-      <p class="muted">Hasil</p>
+      <p class="muted">Result</p>
       <p><b>{{.Result.Status}}</b> · distance {{.Result.Distance}} · {{.Result.Count}} wajah</p>
-      {{if .Result.PhotoURL}}<img class="avatar" src="{{.Result.PhotoURL}}" alt="Foto {{.Result.Match}}">{{end}}
-      {{if .Result.Match}}<h3>{{.Result.Match}}</h3>{{else}}<h3 class="muted">Tidak dikenali</h3>{{end}}
+      {{if .Result.PhotoURL}}<img class="avatar" src="{{.Result.PhotoURL}}" alt="Photo {{.Result.Match}}">{{end}}
+      {{if .Result.Match}}<h3>{{.Result.Match}}</h3>{{else}}<h3 class="muted">Not recognized</h3>{{end}}
       {{if .Result.PersonURL}}<a class="btn-ghost" href="{{.Result.PersonURL}}" hx-get="{{.Result.PersonURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Buka person</a>{{end}}
     </aside>
   </div>

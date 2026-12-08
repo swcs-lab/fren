@@ -836,7 +836,7 @@ func (s *Store) InsertIdentifyLog(personID, requestID string, distance float64, 
 // CreateReview kompatibel untuk kandidat MATCH tanpa throttle.
 func (s *Store) CreateReview(personID string, distance float64, photoPath, boxJSON string, embedding []byte) (string, error) {
 	if distance <= 0 {
-		return "", errors.New("review: distance harus lebih dari nol")
+		return "", errors.New("review: distance must be greater than zero")
 	}
 	id, _, err := s.TryCreateReview(personID, distance, photoPath, boxJSON, embedding, 0)
 	return id, err

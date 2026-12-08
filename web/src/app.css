@@ -439,3 +439,6 @@ html.dark select, html.dark textarea { background: #0d1a26; border-color: #22384
 [data-evaluate-add] { align-items: end; }
 [data-evaluate-add] label { display: flex; flex-direction: column; gap: 6px; }
 [data-evaluate-add] select { min-width: 240px; max-width: 420px; height: 40px; }
+
+/* Stream action buttons: hidden must win over flex display. */
+.stream-actions [hidden] { display: none !important; }

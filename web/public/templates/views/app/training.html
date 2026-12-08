@@ -3,18 +3,18 @@
 {{if .Review}}
 <section class="card review-card">
   <header class="review-head">
-    <h2>Latih dari hasil identifikasi</h2>
+    <h2>Train from identification results</h2>
     <span class="pill amber">{{.Pending}} menunggu</span>
   </header>
   <div class="review-grid">
     <figure class="review-photo">
-      <img src="{{.Review.PhotoURL}}" alt="Foto yang diidentifikasi" width="640" height="480">
+      <img src="{{.Review.PhotoURL}}" alt="Photo yang diidentifikasi" width="640" height="480">
       <span class="review-badge">{{.Review.Distance}}</span>
     </figure>
     <aside class="review-side">
-      {{if .Review.Unknown}}<p class="muted">Kandidat UNKNOWN</p>{{else}}<p class="muted">Cocok dengan</p>{{end}}
-      {{if not .Review.Unknown}}<img class="avatar" src="{{.Review.PersonPhoto}}" alt="Foto {{.Review.Name}}">{{end}}
-      <h3>{{if .Review.Unknown}}Belum ditentukan{{else}}{{.Review.Name}}{{end}}</h3>
+      {{if .Review.Unknown}}<p class="muted">UNKNOWN candidate</p>{{else}}<p class="muted">Matches</p>{{end}}
+      {{if not .Review.Unknown}}<img class="avatar" src="{{.Review.PersonPhoto}}" alt="Photo {{.Review.Name}}">{{end}}
+      <h3>{{if .Review.Unknown}}Not determined{{else}}{{.Review.Name}}{{end}}</h3>
       <p class="muted">distance {{.Review.Distance}} · masuk {{.Review.Created}}</p>
       {{if not .Review.Unknown}}<a class="btn-ghost" href="{{.Review.PersonURL}}" hx-get="{{.Review.PersonURL}}" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Buka person</a>{{end}}
     </aside>
@@ -24,29 +24,29 @@
     <form method="post" action="/training/review/{{.Review.ID}}" class="review-form">
       <input type="hidden" name="decision" value="assign">
       <select name="person_id" required>
-        <option value="">Pilih person…</option>
+        <option value="">Choose person…</option>
         {{range .Persons}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
-      <button class="primary review-btn" type="submit">Assign ke person</button>
+      <button class="primary review-btn" type="submit">Assign to person</button>
     </form>
     <form method="post" action="/training/review/{{.Review.ID}}" class="review-form">
       <input type="hidden" name="decision" value="promote">
-      <input name="name" placeholder="Nama person baru" maxlength="64" required>
-      <button class="primary review-btn" type="submit">+ Person baru</button>
+      <input name="name" placeholder="New person name" maxlength="64" required>
+      <button class="primary review-btn" type="submit">+ New person</button>
     </form>
     {{else}}
     <form method="post" action="/training/review/{{.Review.ID}}">
       <input type="hidden" name="decision" value="approve">
       <button class="primary review-btn" type="submit">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
-        Ya, tambah vektor
+        Yes, add vector
       </button>
     </form>
     <form method="post" action="/training/review/{{.Review.ID}}">
       <input type="hidden" name="decision" value="reject">
       <button class="danger review-btn" type="submit">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>
-        Tidak
+        No
       </button>
     </form>
     {{end}}
@@ -54,9 +54,9 @@
 </section>
 {{else}}
 <section class="card">
-  <h2>Belum ada kandidat</h2>
-  <p class="muted">Tidak ada hasil identifikasi MATCH yang menunggu. Jalankan identifikasi dari Playground atau API; hasil dengan distance di atas nol akan muncul di sini.</p>
-  <a class="btn-ghost" href="/playground" hx-get="/playground" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Buka Playground</a>
+  <h2>No candidates yet</h2>
+  <p class="muted">No MATCH candidates are waiting. Run an identification from Playground or the API; results with a distance above zero show up here.</p>
+  <a class="btn-ghost" href="/playground" hx-get="/playground" hx-target="#page" hx-swap="innerHTML" hx-push-url="true">Open Playground</a>
 </section>
 {{end}}
 {{end}}

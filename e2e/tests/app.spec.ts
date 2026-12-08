@@ -132,23 +132,23 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator("table")).not.toContainText("Validations");
     // nama bukan link lagi; navigasi lewat tombol ikon Vectors (aria-label)
     await expect(page.locator('table a.person-link')).toHaveCount(0);
-    await page.click('tr:has-text("raffi-ahmad") a[aria-label="Lihat vektor"]');
+    await page.click('tr:has-text("raffi-ahmad") a[aria-label="View vectors"]');
     await expect(page).toHaveURL(/dataset\/.+/);
     await expect(page.locator("h2").filter({ hasText: "raffi-ahmad" })).toBeVisible();
     await expect(page.locator("body")).toContainText("Embedding");
 
     // footer bahasa Indonesia + tombol ikon toolbar
     await page.goto("/dataset");
-    await expect(page.locator(".dt-left")).toContainText("Tampilkan");
-    await expect(page.locator(".dt-left")).toContainText("dari total 2 data");
+    await expect(page.locator(".dt-left")).toContainText("Show");
+    await expect(page.locator(".dt-left")).toContainText("of total 2 rows");
     await expect(page.locator(".dt-tools a")).toHaveAttribute("href", "/dataset/new");
     await expect(page.locator(".dt-tools button[data-dt-refresh]")).toHaveCount(1);
 
     // rename person lewat aksi Edit (ikon)
-    await page.click('tr:has-text("raffi-ahmad") a[aria-label="Edit nama"]');
+    await page.click('tr:has-text("raffi-ahmad") a[aria-label="Edit name"]');
     await expect(page.locator('input[name="name"]')).toHaveValue("raffi-ahmad");
     await page.fill('input[name="name"]', "raffi-baru");
-    await page.click('button:has-text("Simpan")');
+    await page.click('button:has-text("Save")');
     await page.goto("/dataset");
     await expect(page.locator("table")).toContainText("raffi-baru");
 
@@ -171,19 +171,19 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     // hapus vektor: dialog konfirmasi reusable (bukan window.confirm) wajib muncul.
     // Ditaruh setelah training agar jumlah vektor masih memenuhi syarat minimum.
     await page.goto("/dataset");
-    await page.click('tr:has-text("raffi-baru") a[aria-label="Lihat vektor"]');
+    await page.click('tr:has-text("raffi-baru") a[aria-label="View vectors"]');
     await expect(page.locator("h2").filter({ hasText: "raffi-baru" })).toBeVisible();
-    await expect(page.locator("section.card").first().locator("button[aria-label='Hapus vektor']")).toHaveCount(0);
+    await expect(page.locator("section.card").first().locator("button[aria-label='Delete vector']")).toHaveCount(0);
     const vectorRows = page.locator(".dt-table tbody tr");
     const beforeVectors = await vectorRows.count();
-    await vectorRows.first().locator("button[aria-label='Hapus vektor']").click();
+    await vectorRows.first().locator("button[aria-label='Delete vector']").click();
     const dialog = page.locator("dialog#dlg-confirm");
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator("[data-dlg-title]")).toHaveText("Hapus vektor?");
+    await expect(dialog.locator("[data-dlg-title]")).toHaveText("Delete vector?");
     await dialog.locator("[data-dlg-cancel]").click();
     await expect(dialog).not.toBeVisible();
     await expect(vectorRows).toHaveCount(beforeVectors);
-    await vectorRows.first().locator("button[aria-label='Hapus vektor']").click();
+    await vectorRows.first().locator("button[aria-label='Delete vector']").click();
     await dialog.locator("[data-dlg-ok]").click();
     await expect(page).toHaveURL(/\/dataset\/.+/);
     await expect(vectorRows).toHaveCount(beforeVectors - 1);
@@ -191,13 +191,13 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     // route tambah vektor: /dataset/{id}/new-vector (bukan /vectors/new)
     await page.click(".dt-tools a");
     await expect(page).toHaveURL(/\/new-vector$/);
-    await expect(page.locator("h1")).toHaveText("Tambah vektor");
+    await expect(page.locator("h1")).toHaveText("Add vector");
     await page.goto("/dataset");
 
     // playground: hasil 2 sisi + kotak wajah, tanpa datatable
     await page.goto("/playground");
     await page.setInputFiles('input[type="file"]', path.join(root, "uji", "raffi-ahmad-3.jpg"));
-    await page.click('button:has-text("Uji foto")');
+    await page.click('button:has-text("Test photo")');
     await expect(page.locator(".review-photo img")).toBeVisible();
     await expect(page.locator(".face-box").first()).toBeVisible();
     await expect(page.locator(".dt-table")).toHaveCount(0);
@@ -205,13 +205,13 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
 
     // kandidat review muncul di /training, lalu diputuskan Ya/Tidak
     await page.goto("/training");
-    const decideVisible = await page.locator('button:has-text("Ya, tambah vektor")').count();
+    const decideVisible = await page.locator('button:has-text("Yes, add vector")').count();
     if (decideVisible > 0) {
       const before = await request.get(`${baseURL}/api/v1/persons`, { headers: { "X-API-Key": apiKey } });
       const beforeBody = await before.json();
       const target = (beforeBody.data as Array<{ id: string; name: string; vectors: number }>)
         .find((p) => p.name === "raffi-baru")!;
-      await page.click('button:has-text("Ya, tambah vektor")');
+      await page.click('button:has-text("Yes, add vector")');
       await expect(page).toHaveURL(/training/);
       const after = await request.get(`${baseURL}/api/v1/persons`, { headers: { "X-API-Key": apiKey } });
       const afterBody = await after.json();
@@ -230,10 +230,14 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     // atau pesan "camera unavailable" muncul setelah diklik.
     if (await startBtn.isEnabled()) {
       await startBtn.click();
-      await expect(page.locator("[data-stream-status]")).toContainText("camera unavailable", { timeout: 5000 });
+      await expect(page.locator("[data-stream-status]")).toContainText("Camera unavailable", { timeout: 5000 });
     } else {
-      await expect(page.locator("[data-stream-status]")).toContainText("camera unavailable");
+      await expect(page.locator("[data-stream-status]")).toContainText("Camera unavailable");
     }
+
+    // Tombol Start/Stop tidak tampil bersamaan: Stop tersembunyi saat idle.
+    expect(await page.locator("[data-stream-stop]").isHidden()).toBe(true);
+    expect(await page.locator("[data-stream-start]").isVisible()).toBe(true);
 
     // endpoint signaling menolak tanpa sesi/key
     const noAuth = await request.get(`${baseURL}/ws/stream`);

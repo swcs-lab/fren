@@ -1,7 +1,12 @@
-// Playground Stream: kamera -> WebRTC -> server (ffmpeg + face) -> data channel.
-// Overlay box/nama digambar di canvas 2D di atas elemen <video>.
+// Playground Stream: camera -> WebRTC -> server (ffmpeg + face) -> data channel.
+// Faces are drawn as boxes on a 2D canvas layered over the <video> element.
 
 const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+
+// The CLIENT creates the data channel: an SCTP application m-line can only be
+// negotiated from the offer. The server picks the channel up via OnDataChannel
+// and sends detection results through it.
+const DATA_CHANNEL_LABEL = "results";
 
 function root() {
   return document.querySelector("[data-stream]");
@@ -10,6 +15,22 @@ function root() {
 function setStatus(text) {
   const el = root()?.querySelector("[data-stream-status]");
   if (el) el.textContent = text;
+}
+
+// idle: only Start · starting: only Stop (cancel pending permission) · live: only Stop
+function setButtons(mode) {
+  const panel = root();
+  if (!panel) return;
+  const start = panel.querySelector("[data-stream-start]");
+  const stop = panel.querySelector("[data-stream-stop]");
+  if (start) {
+    start.hidden = mode !== "idle";
+    start.disabled = mode !== "idle";
+  }
+  if (stop) {
+    stop.hidden = mode === "idle";
+    stop.disabled = mode === "idle";
+  }
 }
 
 function showPanel(tab) {
@@ -27,39 +48,64 @@ function showPanel(tab) {
   if (isStream) initStreamPanel();
 }
 
-let active = null; // { pc, ws, stream, canvas, ctx, raf }
+let active = null; // { pc, ws, stream, canvas, video, raf, payload }
 
-function stopStream() {
-  if (!active) return;
-  const { pc, ws, stream, raf } = active;
-  cancelAnimationFrame(raf);
-  try { ws.close(); } catch (_) { /* sudah tertutup */ }
-  try { pc.close(); } catch (_) { /* sudah tertutup */ }
-  stream.getTracks().forEach((t) => t.stop());
-  const video = root()?.querySelector("[data-stream-video]");
+function stopStream(reason) {
+  const panel = root();
+  const video = panel?.querySelector("[data-stream-video]");
+  const canvas = panel?.querySelector("[data-stream-canvas]");
+
+  if (active) {
+    const { pc, ws, stream, raf } = active;
+    cancelAnimationFrame(raf);
+    try { ws.close(); } catch (_) { /* already closed */ }
+    try { pc.close(); } catch (_) { /* already closed */ }
+    stream.getTracks().forEach((track) => track.stop());
+    active = null;
+  }
+
   if (video) {
     video.srcObject = null;
     video.hidden = true;
   }
-  active = null;
-  const start = root()?.querySelector("[data-stream-start]");
-  const stop = root()?.querySelector("[data-stream-stop]");
-  if (start) start.disabled = false;
-  if (stop) stop.disabled = true;
-  setStatus("");
+  clearOverlay(canvas, video);
+  setButtons("idle");
+  setStatus(reason || "Stream stopped");
 }
 
-function drawOverlay(canvas, video, payload) {
+function clearOverlay(canvas, video) {
+  if (!canvas) return;
   const ctx = canvas.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (video) {
+    canvas.style.width = "0px";
+    canvas.style.height = "0px";
+  }
+}
+
+// Keep the canvas the same size as the video so the overlay is visible even
+// before the first detection payload arrives.
+function syncCanvasSize(canvas, video) {
+  if (!canvas || !video) return;
   const rect = video.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) return;
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(rect.width * dpr);
   canvas.height = Math.round(rect.height * dpr);
   canvas.style.width = `${rect.width}px`;
   canvas.style.height = `${rect.height}px`;
+}
+
+function drawOverlay(canvas, video, payload) {
+  syncCanvasSize(canvas, video);
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const rect = video.getBoundingClientRect();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
-  if (!payload || !payload.faces) return;
+  if (!payload || !Array.isArray(payload.faces) || payload.faces.length === 0) return;
+  if (!payload.w || !payload.h) return;
 
   const sx = rect.width / payload.w;
   const sy = rect.height / payload.h;
@@ -87,8 +133,6 @@ function drawOverlay(canvas, video, payload) {
 async function startStream() {
   const panel = root();
   if (!panel || active) return;
-  const start = panel.querySelector("[data-stream-start]");
-  const stop = panel.querySelector("[data-stream-stop]");
   const video = panel.querySelector("[data-stream-video]");
   const canvas = panel.querySelector("[data-stream-canvas]");
 
@@ -96,13 +140,13 @@ async function startStream() {
   const height = Number(panel.dataset.height) || 480;
 
   if (!navigator.mediaDevices?.getUserMedia) {
-    setStatus("camera unavailable");
-    if (start) start.disabled = true;
+    setButtons("idle");
+    setStatus("Camera unavailable");
     return;
   }
 
-  if (start) start.disabled = true;
-  setStatus("meminta izin kamera…");
+  setButtons("starting");
+  setStatus("Requesting camera permission…");
 
   let media;
   try {
@@ -111,24 +155,33 @@ async function startStream() {
       audio: false,
     });
   } catch (_) {
-    setStatus("camera unavailable");
-    if (start) start.disabled = false;
+    setButtons("idle");
+    setStatus("Camera unavailable");
     return;
   }
 
   video.srcObject = media;
   video.hidden = false;
   await video.play().catch(() => {});
+  syncCanvasSize(canvas, video);
 
   const wsProto = window.location.protocol === "https:" ? "wss://" : "ws://";
   const ws = new WebSocket(`${wsProto}${window.location.host}/ws/stream`);
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-  active = { pc, ws, stream: media, canvas, raf: 0 };
+  active = { pc, ws, stream: media, canvas, video, raf: 0, payload: null };
 
   let lastPayload = null;
-  const dc = pc.createDataChannel("results");
-  dc.onmessage = (ev) => {
-    try { lastPayload = JSON.parse(ev.data); } catch (_) { lastPayload = null; }
+
+  // Client creates the channel; the server attaches to it.
+  const dc = pc.createDataChannel(DATA_CHANNEL_LABEL);
+  dc.onopen = () => setStatus("Stream active");
+  dc.onmessage = (msg) => {
+    try {
+      lastPayload = JSON.parse(msg.data);
+      if (active) active.payload = lastPayload;
+    } catch (_) {
+      lastPayload = null;
+    }
   };
 
   media.getVideoTracks().forEach((track) => pc.addTrack(track, media));
@@ -154,26 +207,31 @@ async function startStream() {
 
   ws.onmessage = async (ev) => {
     let msg;
-    try { msg = JSON.parse(ev.data); } catch (_) { return; }
+    try {
+      msg = JSON.parse(ev.data);
+    } catch (_) {
+      return;
+    }
     if (msg.type === "answer" && msg.sdp) {
       await pc.setRemoteDescription(msg.sdp);
-      setStatus("stream aktif");
-      if (stop) stop.disabled = false;
+      setStatus("Stream active");
     } else if (msg.type === "ice" && msg.candidate) {
       await pc.addIceCandidate(msg.candidate).catch(() => {});
     } else if (msg.type === "ready") {
-      setStatus("stream aktif");
+      setButtons("live");
+      setStatus("Stream active");
     } else if (msg.type === "error") {
-      setStatus(msg.message || "stream error");
-      stopStream();
+      setStatus(msg.message || "Stream error");
+      stopStream(msg.message || "Stream error");
     }
   };
 
   ws.onclose = () => {
-    if (active) setStatus("koneksi stream berakhir");
-    stopStream();
+    if (active) stopStream("Stream connection lost");
   };
-  ws.onerror = () => setStatus("koneksi stream gagal");
+  ws.onerror = () => {
+    if (active) stopStream("Stream connection failed");
+  };
 }
 
 let initialized = false;
@@ -186,12 +244,19 @@ export function initStreamPanel() {
     document.querySelectorAll(".tabs .tab").forEach((btn) => {
       btn.addEventListener("click", () => showPanel(btn.dataset.tab));
     });
-    panel.querySelector("[data-stream-start]")?.addEventListener("click", startStream);
-    panel.querySelector("[data-stream-stop]")?.addEventListener("click", stopStream);
+    panel.querySelector("[data-stream-start]")?.addEventListener("click", () => startStream());
+    panel.querySelector("[data-stream-stop]")?.addEventListener("click", () => stopStream());
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    setStatus("camera unavailable");
+    setStatus("Camera unavailable");
+    setButtons("idle");
     const start = panel.querySelector("[data-stream-start]");
     if (start) start.disabled = true;
+    return;
+  }
+  if (!active) {
+    setButtons("idle");
+    let status = panel.querySelector("[data-stream-status]")?.textContent || "";
+    if (!status) setStatus("");
   }
 }

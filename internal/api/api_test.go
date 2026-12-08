@@ -971,7 +971,7 @@ func TestTrainingReviewApproveAddsVector(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	text := string(body)
-	for _, want := range []string{"Train from identification results", "Yes, add vector", "No", "/training/review/" + rid} {
+	for _, want := range []string{"Train from identification results", "Yes, add vector", "Decline", "/training/review/" + rid} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("training page missing %q", want)
 		}

@@ -203,8 +203,28 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator(".dt-table")).toHaveCount(0);
     await expect(page.locator(".review-side")).toContainText("MATCH");
 
-    // kandidat review muncul di /training, lalu diputuskan Ya/Tidak
+    // kandidat review: tab Assign/New hanya menampilkan satu field, Decline tersedia
     await page.goto("/training");
+    const assignTab = page.locator('[data-review-tab="assign"]');
+    if (await assignTab.count()) {
+      await expect(assignTab).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator('[data-review-panel="assign"]')).toBeVisible();
+      await expect(page.locator('[data-review-panel="new"]')).toBeHidden();
+      await expect(page.locator("#review-assign select")).toBeVisible();
+      await expect(page.locator("#review-assign button:has-text(\'Decline\')")).toBeVisible();
+      await expect(page.locator("#review-assign button:has-text(\'Save\')")).toBeVisible();
+
+      // pindah ke tab New: hanya input nama yang tampil
+      await page.click('[data-review-tab="new"]');
+      await expect(page.locator('[data-review-panel="new"]')).toBeVisible();
+      await expect(page.locator('[data-review-panel="assign"]')).toBeHidden();
+      await expect(page.locator("#review-new input[name=\'name\']")).toBeVisible();
+
+      // kembali ke Assign
+      await page.click('[data-review-tab="assign"]');
+      await expect(page.locator("#review-assign select")).toBeVisible();
+    }
+
     const decideVisible = await page.locator('button:has-text("Yes, add vector")').count();
     if (decideVisible > 0) {
       const before = await request.get(`${baseURL}/api/v1/persons`, { headers: { "X-API-Key": apiKey } });
@@ -260,6 +280,53 @@ test("alur penuh: login, enroll, training, playground, setting, swagger", async 
     await expect(page.locator(".evaluate-card")).toHaveCount(1);
     await page.click(".evaluate-card [data-remove]");
     await expect(page.locator(".evaluate-card")).toHaveCount(0);
+
+    // REGRESI: panah select datatable hanya satu (dulu berulang karena aturan
+    // dark memakai shorthand `background` yang mereset background-repeat/size).
+    for (const theme of ["light", "dark"]) {
+      await page.goto("/dataset");
+      await page.evaluate((t) => {
+        document.documentElement.classList.toggle("dark", t === "dark");
+        localStorage.setItem("theme", t);
+      }, theme);
+      const sizing = await page.evaluate(() => {
+        const el = document.querySelector("select.dt-size") as HTMLSelectElement | null;
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return {
+          repeat: cs.backgroundRepeat,
+          size: cs.backgroundSize,
+          width: Math.round(el.getBoundingClientRect().width),
+        };
+      });
+      expect(sizing, `dt-size ${theme}`).not.toBeNull();
+      expect(sizing!.repeat).toBe("no-repeat");
+      expect(sizing!.size).toContain("12px");
+      expect(sizing!.width).toBeLessThan(120);
+    }
+
+    // REGRESI: field stream di Setting harus sewarna dengan field lain (dark).
+    await page.goto("/setting");
+    await page.evaluate(() => {
+      document.documentElement.classList.add("dark");
+      localStorage.setItem("theme", "dark");
+    });
+    const colors = await page.evaluate(() => {
+      const read = (sel: string) => {
+        const el = document.querySelector(sel) as HTMLElement | null;
+        return el ? getComputedStyle(el).backgroundColor : null;
+      };
+      return {
+        threshold: read('input[name="threshold"]'),
+        fps: read('input[name="stream_fps"]'),
+        maxFaces: read('input[name="stream_max_faces"]'),
+        resolution: read('select[name="stream_resolution"]'),
+      };
+    });
+    expect(colors.fps).toBe(colors.threshold);
+    expect(colors.maxFaces).toBe(colors.threshold);
+    expect(colors.resolution).toBe(colors.threshold);
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
 
     // setting: threshold
     await page.goto("/setting");

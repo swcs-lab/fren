@@ -34,10 +34,10 @@ describe("addFilesToInput", () => {
 });
 
 describe("cameraHintFor", () => {
-  it("memetakan keadaan kamera ke pesan Indonesia", () => {
+  it("maps camera states to English hints", () => {
     expect(cameraHintFor("insecure")).toContain("https");
-    expect(cameraHintFor("denied")).toContain("Izin kamera ditolak");
-    expect(cameraHintFor("nodevice")).toBe("Tidak ada kamera terdeteksi.");
+    expect(cameraHintFor("denied")).toContain("Camera permission denied");
+    expect(cameraHintFor("nodevice")).toBe("No camera detected.");
     expect(cameraHintFor("ok")).toBe("");
   });
 

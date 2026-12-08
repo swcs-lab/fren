@@ -9,6 +9,7 @@ import { initSidebar, initTheme, initToasts, toast } from "./ui.js";
 import { initPhotoInputs } from "./photo-input.js";
 import { initStreamPanel } from "./stream.js";
 import { initEvaluate } from "./evaluate.js";
+import { initReviewTabs } from "./training.js";
 
 let charts = [];
 
@@ -60,6 +61,7 @@ initToasts();
 initPhotoInputs();
 initStreamPanel();
 initEvaluate();
+initReviewTabs();
 window.__toast = toast;
 initCharts();
 animatePage();
@@ -69,6 +71,7 @@ document.body.addEventListener("htmx:afterSwap", () => {
   initPhotoInputs();
   initStreamPanel();
   initEvaluate();
+  initReviewTabs();
   animatePage();
 });
 window.addEventListener("themechange", initCharts);

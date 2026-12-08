@@ -421,7 +421,9 @@ flowchart LR
 | Breadcrumb | `base()` menambahkan `Dashboard` untuk semua menu kecuali dashboard; halaman detail menambah crumb kedua |
 | Sidebar | Brand `sawangfr` → Dashboard · Dataset · Training · Playground · **Evaluate** · API Keys · Origins · Settings · Logout; label grup (`MAIN/ACCESS/SYSTEM`) dihapus, jarak grup via `nav-group-start` |
 | Topbar | Hanya tombol tema (light/dark); chip model v0 sudah dihapus |
-| Toast | Dikirim out-of-band (`hx-swap-oob`) karena berada di luar `#page`; sukses auto-dismiss, error bertahan |
+| Kontrol form | Satu set aturan kanonik untuk `input[text|password|search|number|file]`, `input:not([type])`, `select`, `textarea` — base/hover/focus/dark, **wajib longhand** (`background-color` dll). Shorthand `background` pada aturan tema mereset `background-repeat/size` dan membuat panah `select` berulang (bug yang pernah terjadi di `.dt-size`) |
+| Select datatable | `select.dt-size`: `width:auto`, `min-width:64px`, panah SVG `no-repeat` + `12px 12px` di base **dan** dark |
+| Toast | Dikirim out-of-band (`hx-swap-oob` karena berada di luar `#page`; sukses auto-dismiss, error bertahan |
 | Refresh tabel | Tombol refresh → `fetch(url + '?format=json')` → `renderDatatable()`; gagal → fallback `htmx.ajax` fragmen. `dtJSON.page` selalu `0` (field tak diisi) — klien mengabaikannya |
 | 404 dalam app | `notFound()` merender layout penuh; `TestAllPagesRenderFullLayout` menjaga regresi template |
 | WebSocket | Hanya pada `/dashboard`; pesan `{"type":"dashboard:refresh"}` → debounce 250ms lalu `htmx.ajax("GET","/dashboard")`; reconnect 2s; write deadline 2s per klien; server tidak mengirim data selain broadcast |
@@ -458,7 +460,7 @@ flowchart TD
 | Efek DB | approve/assign/promote → `vectors` baru; semua keputusan menghapus baris `identify_reviews`; `promote` membuat `persons` baru + memindahkan file |
 | Vektor immutable | Training hanya **menambah** baris `vectors`; tidak pernah mengubah/menghapus vektor lama |
 | Retensi | `PruneReviews(14×24h)` saat boot + tiap 04:00; file review > 14 hari dihapus |
-| UNKNOWN di UI | Ya/Tidak disembunyikan; tersedia dropdown person + input nama baru untuk assign/promote |
+| UNKNOWN di UI | Tab **Assign** (default) dan **New**: Assign menampilkan dropdown person, New menampilkan input nama; satu baris tombol **Save** + **Decline**. Panel MATCH memakai `Yes, add vector` + `Decline`. `decision` hanya dikirim lewat tombol (bukan hidden+tombol, yang membuat `FormValue` salah); Decline memakai `formnovalidate`; atribut `hidden` dipasang JS (`web/src/training.js`) agar tanpa JS kedua field tetap bisa dipakai |
 
 ### 6.4 Switch swagger
 ```mermaid
@@ -679,6 +681,8 @@ flowchart TD
 | Retensi | cronjob 04:00 (`TZ=Asia/Jakarta`): log > 30 hari, review > 14 hari; juga saat boot; `nextRunAt` + test |
 | Branding & distribusi | judul produk "Sawang Face Recognition" lewat `AppName`, htmx penuh via Vite (vendor + task `vendor` dihapus), banner dari `banner.txt`, log `req=108.4KB`, `IS_DOCKER` dihapus (guard ldflags), release workflow satu runner + `release_notes.py` |
 | Playground Stream | tab Identify/Stream, signaling WebSocket `/ws/stream` (pion offer/answer/ICE), decode `SampleBuilder` → ffmpeg (`VP8` via IVF writer, `H264` annex-B) → `rawvideo rgb24`, data channel `results`, sesi unik per identitas, log 1 baris/sesi `source='stream'`, review ikut throttle per person |
+| Perbaikan UI form | satu blok CSS kanonik untuk semua kontrol form + larangan shorthand `background` (memperbaiki panah `select.dt-size` berulang di dark dan field stream Setting yang tampil putih); `.dt-size` lebar mengikuti isi |
+| Kartu review Training | tab Assign | New + Save/Decline untuk kandidat UNKNOWN (menggantikan dua form berdampingan), panel MATCH `No` → `Decline`, teks kartu ke Inggris |
 | Perbaikan Stream | data channel dibuat klien (server `OnDataChannel`) — sebelumnya dua sisi sama-sama `createDataChannel` sehingga hasil tidak pernah sampai; hapus `-fflags nobuffer` yang membuat VP8 gagal didekode; teruskan semua frame (jangan dibuang per fps); header IVF: rate numerator/denominator + timestamp nomor frame; tombol Start/Stop tidak tampil bersamaan; canvas disamakan ukurannya dengan video; log sesi stream lengkap |
 | Settings stream & Evaluate | settings `stream_resolution`/`stream_fps`/`stream_max_faces` + `GET /api/v1/stream/config`; menu **Evaluate** (`/evaluate`) + `GET /api/v1/person/{id}/distances` (intra-person, jarak 0 dibuang), kartu foto + line chart threshold |
 | Audit & Setting | `requireAPIKey` menyimpan ID key ke context sehingga `identify_logs.api_key_id` terisi; pesan `?error=` di Setting per kode (`password`/`threshold`/`limit`/`stream`); style `select`/`textarea`/`input[type=number]` |

@@ -150,12 +150,12 @@ tr:hover td{background:#fafdff}
 td.mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 .small{font-size:11px;color:var(--muted);max-width:640px;overflow-wrap:anywhere}
 input[type=text],input[type=password],input[type=file],input[type=search],input[type=number],select,textarea,input:not([type]){
-  height:40px;border-radius:10px;border:1px solid #d5e6f4;background:#fff;color:var(--text);padding:0 12px;min-width:180px;font:500 13px Poppins,system-ui,sans-serif;
+  height:40px;border-radius:10px;border:1px solid #d5e6f4;background-color:#fff;color:var(--text);padding:0 12px;min-width:180px;font:500 13px Poppins,system-ui,sans-serif;
   transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease
 }
-input[type=text]:not(:focus-visible):hover,input[type=password]:not(:focus-visible):hover,input[type=search]:not(:focus-visible):hover,input[type=number]:not(:focus-visible):hover,select:not(:focus-visible):hover,textarea:not(:focus-visible):hover,input:not([type]):not(:focus-visible):hover{border-color:#c3dcf1}
+input[type=text]:not(:focus-visible):hover,input[type=password]:not(:focus-visible):hover,input[type=search]:not(:focus-visible):hover,input[type=number]:not(:focus-visible):hover,input[type=file]:not(:focus-visible):hover,select:not(:focus-visible):hover,textarea:not(:focus-visible):hover,input:not([type]):not(:focus-visible):hover{border-color:#c3dcf1}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(47,107,255,.25)}
-input[type=text]:focus-visible,input[type=password]:focus-visible,input[type=search]:focus-visible,input[type=number]:focus-visible,select:focus-visible,textarea:focus-visible,input:not([type]):focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,107,255,.18)}
+input[type=text]:focus-visible,input[type=password]:focus-visible,input[type=search]:focus-visible,input[type=number]:focus-visible,input[type=file]:focus-visible,select:focus-visible,textarea:focus-visible,input:not([type]):focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,107,255,.18)}
 button{height:38px;border-radius:10px;border:1px solid #d5e6f4;background:#fff;color:#264763;padding:0 14px;cursor:pointer;font-weight:600;font-family:inherit;
   transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease
 }
@@ -226,7 +226,7 @@ label.row{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-s
 .dt-icon.danger:focus-visible{box-shadow:0 0 0 3px rgba(224,82,82,.3)}
 .dt-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
 .dt-left{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-.dt-size{transition:border-color .16s ease,box-shadow .16s ease;height:34px;border:1px solid #dbeaf6;border-radius:9px;background-color:#fff;color:var(--text);font:500 12px Poppins,system-ui,sans-serif;padding:0 30px 0 10px;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%236f8ca4'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,48,88H208a8,8,0,0,1,5.66,13.66Z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:12px 12px;cursor:pointer}
+.dt-size{transition:border-color .16s ease,box-shadow .16s ease;width:auto;min-width:64px;height:34px;border:1px solid #dbeaf6;border-radius:9px;background-color:#fff;color:var(--text);font:500 12px Poppins,system-ui,sans-serif;padding:0 30px 0 10px;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%236f8ca4'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,48,88H208a8,8,0,0,1,5.66,13.66Z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:12px 12px;cursor:pointer}
 .dt-pager{display:flex;align-items:center;gap:6px}
 .dt-page{min-width:32px;height:32px;padding:0 8px;border:1px solid #dbeaf6;border-radius:9px;background:#fff;color:#3c5f7d;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;text-decoration:none}
 .dt-page{transition:background-color .16s ease,color .16s ease,border-color .16s ease,transform .16s ease}
@@ -365,8 +365,8 @@ html.dark .dt-table tbody tr:hover td{background:#173048}
 html.dark .dt-scroll,html.dark table{border-color:#1c2f40}
 html.dark .dt-search{background:#0e1c29;border-color:#22384a}
 html.dark .dt-search input{color:var(--text)}
-html.dark input[type=text],html.dark input[type=password],html.dark input[type=file],html.dark input[type=search],html.dark input:not([type]){background:#0d1a26;border-color:#22384a;color:var(--text)}
-html.dark input[type=text]:focus-visible,html.dark input[type=password]:focus-visible,html.dark input[type=search]:focus-visible,html.dark input:not([type]):focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,140,255,.28)}
+html.dark input[type=text],html.dark input[type=password],html.dark input[type=file],html.dark input[type=search],html.dark input[type=number],html.dark select,html.dark textarea,html.dark input:not([type]){background-color:#0d1a26;border-color:#22384a;color:var(--text)}
+html.dark input[type=text]:focus-visible,html.dark input[type=password]:focus-visible,html.dark input[type=search]:focus-visible,html.dark input[type=number]:focus-visible,html.dark input[type=file]:focus-visible,html.dark select:focus-visible,html.dark textarea:focus-visible,html.dark input:not([type]):focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,140,255,.28)}
 html.dark button{background:#132434;border-color:#22384a;color:#c5d9ea}
 html.dark button.primary{background:var(--accent);border-color:var(--accent);color:#07131f}
 html.dark button.ghost{background:#12202e}
@@ -382,7 +382,7 @@ html.dark .error{background:#341818;border-color:#5a2a2a;color:#ffb4b4}
 html.dark .btn-ghost{background:#132434;border-color:#22384a;color:#c5d9ea}
 html.dark .dlg{background:#101d2a;border-color:#1f3243}
 html.dark .dlg::backdrop{background:rgba(4,10,17,.6)}
-html.dark .dt-size{background-color:#0e1c29;border-color:#22384a;color:var(--text);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%2393a8bb'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,48,88H208a8,8,0,0,1,5.66,13.66Z'/%3E%3C/svg%3E")}
+html.dark .dt-size{background-color:#0e1c29;border-color:#22384a;color:var(--text);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%2393a8bb'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,48,88H208a8,8,0,0,1,5.66,13.66Z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:12px 12px}
 html.dark .dt-icon-btn{background:#132434;border-color:#22384a;color:#b9cfe2}
 html.dark .dt-icon-btn:hover{background:#173048;color:var(--accent)}
 html.dark .dt-icon{background:#132434;border-color:#22384a;color:#b9cfe2}
@@ -427,13 +427,14 @@ html.dark .list td,html.dark .table td{border-color:#16283a}
   .evaluate-grid { grid-template-columns: 1fr; }
 }
 
-/* select: sama dengan input lain + panah bawaan tetap terlihat */
-select { cursor: pointer; appearance: auto; padding-right: 8px; color: var(--text); }
-select option { color: var(--text); background: #fff; }
-html.dark select option { background: #0d1a26; color: var(--text); }
+/* select & textarea memakai aturan kontrol form kanonik di atas; di sini hanya
+   perilaku khas per kontrol. Shorthand `background` DILARANG di sini karena
+   mereset background-repeat/size (itu yang membuat panah .dt-size berulang). */
+select { cursor: pointer; padding-right: 30px; }
 select:disabled { opacity: .6; cursor: not-allowed; }
 textarea { min-height: 88px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
-html.dark select, html.dark textarea { background: #0d1a26; border-color: #22384a; color: var(--text); }
+select option { color: var(--text); background-color: #fff; }
+html.dark select option { color: var(--text); background-color: #0d1a26; }
 
 /* Evaluate: field tambah person */
 [data-evaluate-add] { align-items: end; }
@@ -442,3 +443,40 @@ html.dark select, html.dark textarea { background: #0d1a26; border-color: #22384
 
 /* Stream action buttons: hidden must win over flex display. */
 .stream-actions [hidden] { display: none !important; }
+
+/* ---------- Training review: tab Assign | New ---------- */
+.review-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 10px;
+  border-bottom: 1px solid rgba(127, 127, 127, .22);
+}
+.review-tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 8px 14px;
+  transition: color .16s ease, border-color .16s ease;
+}
+.review-tab:hover { border-bottom-color: rgba(127, 127, 127, .45); }
+.review-tab.is-active { border-bottom-color: var(--accent); color: var(--accent); }
+.review-tab:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(47, 107, 255, .25); }
+
+.review-panel { display: flex; flex-direction: column; gap: 12px; }
+.review-panel[hidden] { display: none !important; }
+.review-field { display: flex; flex-direction: column; gap: 6px; }
+.review-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.review-buttons .review-btn { flex: 0 0 auto; min-width: 120px; }
+
+@media (max-width: 640px) {
+  .review-buttons .review-btn { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-tab { transition: none; }
+}

@@ -14,7 +14,7 @@ Direvisi setiap pekerjaan selesai: perbarui **hanya** bagian yang terdampak. Riw
 | Binary | `sawangfr` — mode app (`serve`, default), mode test CLI (`vector`, `learn`, `test`), `healthcheck` |
 | Pesan brand sidebar | `sawangfr` (mark + teks), link ke `/dashboard` |
 | Halaman | `/dashboard`, `/dataset`, `/training`, `/playground`, `/api-keys`, `/origins`, `/setting` (+ `/login`) |
-| Bahasa UI | Inggris untuk label & pesan error; footer datatable Indonesia ("Tampilkan 10 dari total 3 data") |
+| Bahasa UI | Campur dan belum konsisten: mayoritas halaman berbahasa Indonesia ("Simpan", "Batal", "Hapus", "Uji foto", "Hasil", "Kandidat UNKNOWN", "Menunggu training", "Latih dari hasil identifikasi"), sisa Inggris di dashboard ("Recognition analytics", "Recent activity", "Match rate", "Total stored vectors"), Setting ("General", tombol "Save"), dan pesan error API/login |
 | Tema | Light + dark, transisi GSAP, `prefers-reduced-motion` dihormati |
 | Stack FE | Vite + Tailwind + Chart.js + htmx (dibundel) + GSAP, semua di-`go:embed` (`web/dist`) |
 | Stack BE | Go 1.25, net/http ServeMux, SQLite pure Go + sqlite-vec, cgo hanya dlib (`go-face`) |
@@ -276,7 +276,7 @@ Error API selalu `{"error":"...","request_id":"..."}`.
 | GET | `/playground/photo/{name}` | session | — | 200 JPEG (foto tmp) | 302, 404 |
 | GET | `/api-keys` | session | `format=json` | 200 HTML/JSON | 302 |
 | POST | `/api-keys` | session | form `name` | 303 (key penuh tampil sekali) | 302 |
-| PATCH | `/api-keys/{id}` | session | form `active=on\|off` | 200/303 (toggle `revoked_at`) | 302, 403, 404 |
+| PATCH | `/api-keys/{id}` | session | form `active=true\|false` | 200 JSON `{id,active,status}` (toggle `revoked_at`) | 401, 403, 404 |
 | POST | `/api-keys/{id}/delete` | session | — | 303 (hapus baris permanen) | 302, 404 |
 | GET | `/origins` | session | `format=json` | 200 HTML/JSON | 302 |
 | POST | `/origins` | session | form `origin` | 303 | 302 |
@@ -288,6 +288,10 @@ Error API selalu `{"error":"...","request_id":"..."}`.
 | GET | `/ws/dashboard` | session | WebSocket (`same host` origin) | pesan `{"type":"dashboard:refresh"}` | upgrade gagal |
 | GET | `/static/*` | — | — | aset `web/dist` | 404 |
 | GET | `/swagger/`, `/swagger/doc.json` | — | — | Swagger UI / spec | 404 bila `swagger_enabled=false` |
+
+Catatan route: `GET /` → 303 `/dashboard` bila ada sesi, selain itu `/login`; path tak dikenal → halaman 404 layout penuh
+(pesan Indonesia). Error API memakai `request_id` yang sama dengan header `X-Request-ID`. `POST /logout` (bukan GET).
+Switch API key dikirim klien sebagai `PATCH` dengan body form `active=<bool>`; respons JSON memperbarui tombol tanpa reload.
 
 Validasi & batas (kode): upload max **10 MiB** (`MaxBytesReader` + `ParseMultipartForm`), gambar max **40 MP**,
 `name` 1–64 char, `per_page` ≤ 100 (default 20 dari `settings.page_size`), rate limit identify
@@ -466,7 +470,7 @@ flowchart TD
 | `log_retention_days` | `30` | 1–365; dipakai scheduler |
 | `review_min_gap_seconds` | `60` | throttle antrean review |
 | `swagger_enabled` | nyala | `false` → 404 |
-| `page_size` | `20` | 10–100 (di luar itu → 20) |
+| `page_size` | `20` | 10–100 (di luar itu → 20); **tidak ada form di Setting**, hanya bisa lewat DB |
 | `allowed_origins` | kosong | menimpa `CORS_ORIGINS` |
 | `dashboard_password_hash` | kosong | kosong = password default `12345678` |
 | `auto_activate_training` | `false` | disimpan & ditampilkan; tanpa trainer, tidak berefek |

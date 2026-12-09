@@ -231,7 +231,8 @@ Catatan migrasi:
 
 ```mermaid
 flowchart TD
-    F1["F1 — Skema v5: cctv_servers + cameras, migrasi aditif, test"] --> F2["F2 — auth: AES-GCM Encrypt/DecryptSecret + test"]
+    F0["F0 — Pisahkan migrasi ke migration.go"] --> F1["F1 — Skema v5: cctv_servers + cameras, migrasi aditif, test"]
+    F1 --> F2["F2 — auth: AES-GCM Encrypt/DecryptSecret + test"]
     F2 --> F3["F3 — Store CRUD server & kamera (cascade) + test"]
     F3 --> F4["F4 — Handler/route /cctv + URL builder + validasi"]
     F4 --> F5["F5 — Callback dispatcher (POST array, HMAC, timeout 5s) + test"]
@@ -241,10 +242,23 @@ flowchart TD
     F7 --> F8
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F1,F2,F3,F4,F5,F6,F7,F8 todo
+    class F0,F1,F2,F3,F4,F5,F6,F7,F8 todo
 ```
 
+## 3.9 Pekerjaan pendukung: pisahkan kode migrasi ke `internal/store/migration.go`
+
+- Saat ini seluruh kode skema+migrasi berada di `internal/store/store.go`: `schemaVersion` (baris 18), `schemaV4` (124–340), `migrate()`, `createSchema()`, `migrateLegacy()` (104–341) — bercampur dengan CRUD (persons, vectors, reviews, api_keys, logs, settings, 375–1058).
+- Pekerjaan CCTV (F1) akan mengubah **tepat** bagian itu (schemaVersion 5, tabel baru, daftar rename di `migrateLegacy`). Memisahkan dulu membuat perubahan itu terkonsentrasi di satu file.
+
+Rencana pemisahan:
+1. Buat `internal/store/migration.go` (package `store`) berisi: `schemaVersion`, konstanta skema (`schemaV5` setelah F1; sementara tetap `schemaV4`), `migrate()`, `createSchema()`, `migrateLegacy()`.
+2. `internal/store/store.go` hanya menyisakan tipe, `Open`, `Close`, dan CRUD; tidak ada `CREATE TABLE`/`PRAGMA`.
+3. Tidak ada perubahan perilaku: isi fungsi dipindah apa adanya (tanpa refactor tambahan), test migrasi lama (`migrate_v4_test.go`) tetap jalan tanpa diubah.
+4. Verifikasi: `go build ./...`, `make test`, `./test.sh` 9/9; diff harus menunjukkan pemindahan (bukan penulisan ulang) — fungsi identik sebelum/sesudah.
+5. Urutan: dikerjakan **sebelum F1** agar F1 menyentuh satu file saja.
+
 ## 4. Fase
+- [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
 - [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
@@ -266,6 +280,7 @@ flowchart TD
 8. **Masking URL**: pastikan password tidak bocor lewat HTML, JSON datatable, log ffprobe, atau pesan error (`url.Error` bisa memuat URL lengkap → harus disanitasi sebelum ditampilkan).
 9. **Dua halaman**: menambah kamera butuh server yang sudah ada. Bila belum ada server, halaman `/cctv/cameras` menampilkan pesan + tautan ke `/cctv`, dan form tambah kamera disembunyikan.
 10. **`url_override` untuk RTMP/HTTP/HLS**: pengguna harus tahu URL lengkap; validasi menolak skema yang tidak cocok dengan `format`.
+11. **Pemindahan kode migrasi**: risiko salah salin/ubah isi saat memindah. Mitigasi: pindah apa adanya, `git diff` hanya menambah/menghapus file, test migrasi lama tidak diubah, dan `./test.sh` 9/9 sebagai bukti tidak ada regresi data.
 
 ## 6. Pertanyaan terbuka
 Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, dan di bawah ini.

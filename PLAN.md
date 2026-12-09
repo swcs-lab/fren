@@ -263,7 +263,7 @@ flowchart TD
     F2 --> F3["F3 — Store CRUD server & kamera (cascade) + test"]
     F3 --> F4["F4 — Handler/route /cctv + URL builder + validasi"]
     F4 --> F5["F5 — Callback dispatcher (POST array, HMAC, timeout 5s) + test"]
-    F4 --> F6["F6 — Template cctv.html (2 tabel) + Test(ffprobe)/Delete"]
+    F4 --> F6["F6 — Template cctv + cctv-cameras + edit + Test/Delete"]
     F6 --> F7["F7 — Sidebar: CCTV + Documentation, hapus nav-group-start"]
     F7 --> F7a["F7a — Halaman /documentation"]
     F5 --> F8["F8 — E2E + verifikasi penuh + snapshot + commit"]
@@ -330,7 +330,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 9. **Callback pada PLAN ini hanya dispatcher + test**, belum dipanggil pipeline. Wiring ingest RTSP → deteksi → `notifyCCTV` dibuat pada PLAN terpisah.
 10. **Dua halaman terpisah**: `/cctv` (servers) dan `/cctv/cameras` (cameras). Tidak ada dua datatable dalam satu halaman, sehingga `page`/`per_page`/`q`/`format=json` tetap standar.
 11. **URL non-RTSP wajib `url_override`**: RTMP/HTTP/HLS tidak dibangun otomatis; menyimpan tanpa override ditolak `?error=url`.
-12. **Password bisa dikosongkan**: checkbox `clear_password` di form edit server; tanpa checkbox, password kosong berarti tidak diubah.
+12. **Password bisa dikosongkan**: lewat `Use credentials` yang dimatikan (lihat #16); password kosong tanpa mematikan checkbox berarti tidak diubah.
 13. **Tambah server wajib menyertakan kamera pertama** (satu transaksi). Edit server **tidak** menyentuh kamera. Tujuannya: setiap server baru langsung bisa di-Test.
 14. **`port` hanya untuk RTSP**; RTMP/HTTP/HLS memakai `url_override` apa adanya (port server diabaikan).
 15. **Test server tanpa kamera**: tombol disabled + toast `No cameras to test for this server` bila tetap dipanggil (mis. server lama setelah kameranya dihapus).

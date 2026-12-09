@@ -244,7 +244,7 @@ Catatan migrasi:
 - Dispatcher **belum** dipanggil pipeline (integrasi CCTV → pipeline stream = pekerjaan terpisah); pada PLAN ini ia diuji dengan `httptest.Server` penerima.
 
 ### 3.7 UI
-- `views/app/cctv.html` (servers): form `name`, `host`, `port`, checkbox **`Use credentials`** (di atas `username`), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi Edit/Test/Delete).
+- `views/app/cctv.html` (servers): form `name`, `host`, `port`, checkbox **`Use credentials`** (di atas `username`, **default tidak dicentang**), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi Edit/Test/Delete).
   - JS kecil (`web/src/cctv.js`): checkbox `Use credentials` men-toggle `disabled` pada `username` + `password`; format kamera men-toggle `required` pada `path` vs `url_override`.
 - `views/app/cctv-cameras.html`: form (`server` dropdown, `name`, `format`, `path`, `URL override`) + datatable (`Name`, `Server`, `Format`, `URL (masked)`, `Added`, aksi Edit/Test/Delete).
 - `views/app/cctv-servers-edit.html` & `cctv-cameras-edit.html`: form edit (server tanpa kamera; kamera tanpa blok server).
@@ -335,5 +335,6 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 14. **`port` hanya untuk RTSP**; RTMP/HTTP/HLS memakai `url_override` apa adanya (port server diabaikan).
 15. **Test server tanpa kamera**: tombol disabled + toast `No cameras to test for this server` bila tetap dipanggil (mis. server lama setelah kameranya dihapus).
 16. **Kredensial opsional**: checkbox `Use credentials` di atas `username`. Tidak dicentang → `username`/`password` disabled di form dan dikosongkan di DB; URL dibangun tanpa `user:pass@`. Ini menggantikan checkbox `clear_password` sebelumnya.
+16a. **Default checkbox = tidak dicentang** pada form tambah server (dan `use_credentials` default `0` di DB). Server Hikvision yang butuh akun: admin mencentangnya manual.
 17. **Kamera menyimpan `path` bebas**, bukan `channel` bernomor. URL RTSP = `rtsp://[user:pass@]host:port/<path>`; default form `Streaming/Channels/101`, dummy `cctv1` juga sah.
 18. **Tombol Documentation di atas Logout** → halaman statis `/documentation` (sesi), berisi panduan pemakaian; tanpa tabel database.

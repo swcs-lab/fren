@@ -16,10 +16,12 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 
 1. Sidebar: menu **CCTV** tepat di bawah **Dataset**; hapus **semua** jarak grup (`nav-group-start` dari template + CSS) sehingga semua item memakai `gap:4px`.
 2. **Dua halaman terpisah** (param `page`/`per_page`/`q`/`format=json` tetap standar, tanpa konflik):
-   - `GET /cctv` → tabel **CCTV servers** + form tambah server.
+   - `GET /cctv` → tabel **CCTV servers** + form tambah server **beserta kamera pertama** (satu transaksi).
    - `GET /cctv/cameras` → tabel **Cameras** + form tambah kamera (dropdown server).
    - Navigasi antar keduanya lewat tautan di header halaman ("Cameras (n)").
 3. **Server** punya form: `name`, `host`, `port` (default 554), `username`, `password`, `callback URL`, `callback secret` (opsional).
+   - **Form tambah server wajib menyertakan kamera pertama**: `camera_name`, `camera_format`, `camera_channel`, `camera_url_override`. Server + kamera dibuat dalam **satu transaksi**, sehingga setiap server baru langsung punya kamera untuk diuji.
+   - **Form edit server hanya field server** (tanpa kamera); kamera dikelola di `/cctv/cameras`.
    - Kredensial disimpan **terenkripsi** (AES-256-GCM, kunci turunan `JWT_SECRET`), **tidak pernah** dikembalikan ke UI/log; form hanya bisa menimpa, bukan membaca.
 4. **Kamera** punya form: `server` (dropdown), `name`, `format` (dropdown `RTSP`/`RTMP`/`HTTP`/`HLS`), `channel` (untuk RTSP Hikvision, default `101`), `URL override`.
    - **RTSP**: URL dibangun otomatis dari host/port/channel + kredensial server.
@@ -172,6 +174,7 @@ Catatan migrasi:
 ### 3.3 Store (`internal/store/store.go`)
 - `type CCTCServer struct{ ID, Name, Host string; Port int; Username, PasswordEnc, CallbackURL, CallbackSecret string; CreatedAt time.Time }`
 - `type Camera struct{ ID, ServerID, ServerName, Name, Format, Channel, URLOverride string; CreatedAt time.Time }`
+- `CreateCCTCServerWithCamera(server CCTCServer, camera Camera) (serverID string, err error)` — satu transaksi; rollback bila kamera gagal (mis. nama duplikat).
 - CRUD: `CreateCCTCServer`, `UpdateCCTCServer(id, name, host string, port int, username, passwordEnc, callbackURL, callbackSecret string, clearPassword bool)`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id)`, `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
 - `CreateCamera`, `UpdateCamera(id, serverID, name, format, channel, urlOverride string)`, `ListCameras(page,size,q)` (join nama server), `CameraByID`, `DeleteCamera`.
 - Test: create/list/update/delete + duplikat nama (global untuk server, per server untuk kamera) + cascade (hapus server menghapus kameranya).
@@ -181,6 +184,7 @@ Catatan migrasi:
   - bila `camera.URLOverride != ""` → pakai itu apa adanya.
   - `rtsp` → `rtsp://[user:pass@]host:port/Streaming/Channels/<channel>` (Hikvision; user/pass di-escape `url.UserPassword`). Channel disanitasi: hanya digit, 1–4 karakter.
   - `rtmp`/`http`/`hls` **tanpa** `url_override` → error `url_override required for this format` (dipakai validasi saat simpan dan saat Test).
+  - `port` server **hanya dipakai RTSP**; untuk format lain URL penuh berasal dari `url_override` sehingga port diabaikan.
   - Kredensial hanya dipakai saat membangun URL untuk ffprobe/pipeline; **tidak** pernah ditampilkan di UI (kolom URL di tabel menampilkan versi tersamarkan: `rtsp://***:***@host:554/…`).
 
 ### 3.5 Handler + route (`internal/api`)
@@ -188,11 +192,11 @@ Catatan migrasi:
 |---|---|---|---|
 | GET | `/cctv` | sesi | halaman servers: tabel + form tambah (`?format=json` untuk refresh tabel) |
 | GET | `/cctv/cameras` | sesi | halaman kamera: tabel + form tambah (`?format=json`) |
-| POST | `/cctv/servers` | sesi + origin | form server (name, host, port, username, password, callback_url, callback_secret) |
+| POST | `/cctv/servers` | sesi + origin | form server + kamera pertama (name, host, port, username, password, callback_url, callback_secret, camera_name, camera_format, camera_channel, camera_url_override) → server+kamera dalam satu transaksi |
 | GET | `/cctv/servers/{id}/edit` | sesi | form edit server (password tidak ditampilkan) |
 | POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah; `clear_password=on` mengosongkan |
 | POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
-| POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server |
+| POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server; tanpa kamera → toast `No cameras to test for this server` (tombol juga disabled) |
 | POST | `/cctv/cameras` | sesi + origin | form kamera (server_id, name, format, channel, url_override) |
 | GET | `/cctv/cameras/{id}/edit` | sesi | form edit kamera |
 | POST | `/cctv/cameras/{id}/edit` | sesi + origin | simpan perubahan kamera |
@@ -242,10 +246,10 @@ flowchart TD
 ## 4. Fase
 - [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, index, `TestMigrateV4ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
-- [ ] F3 — Store CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
+- [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
 - [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, **edit**, delete, test), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder + masking + test
 - [ ] F5 — `cctv_callback.go`: dispatcher POST array, HMAC opsional, timeout 5s, tanpa retry, log; test dengan `httptest`
-- [ ] F6 — Template: `cctv.html` (servers) + `cctv-cameras.html` (cameras) + form edit; aksi Edit/Test (ffprobe 5s)/Delete; tautan antar halaman
+- [ ] F6 — Template: `cctv.html` (servers, form tambah + kamera pertama) + `cctv-cameras.html` (cameras) + form edit (server saja / kamera saja); aksi Edit/Test (ffprobe 5s)/Delete; tautan antar halaman
 - [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, hapus `nav-group-start` (template + CSS)
 - [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv`, `/cctv/cameras`, dan form edit 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
@@ -277,3 +281,6 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 10. **Dua halaman terpisah**: `/cctv` (servers) dan `/cctv/cameras` (cameras). Tidak ada dua datatable dalam satu halaman, sehingga `page`/`per_page`/`q`/`format=json` tetap standar.
 11. **URL non-RTSP wajib `url_override`**: RTMP/HTTP/HLS tidak dibangun otomatis; menyimpan tanpa override ditolak `?error=url`.
 12. **Password bisa dikosongkan**: checkbox `clear_password` di form edit server; tanpa checkbox, password kosong berarti tidak diubah.
+13. **Tambah server wajib menyertakan kamera pertama** (satu transaksi). Edit server **tidak** menyentuh kamera. Tujuannya: setiap server baru langsung bisa di-Test.
+14. **`port` hanya untuk RTSP**; RTMP/HTTP/HLS memakai `url_override` apa adanya (port server diabaikan).
+15. **Test server tanpa kamera**: tombol disabled + toast `No cameras to test for this server` bila tetap dipanggil (mis. server lama setelah kameranya dihapus).

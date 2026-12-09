@@ -7,7 +7,9 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 - Belum ada tempat menyimpan sumber kamera eksternal. Stream Playground hanya memakai `getUserMedia` browser.
 - Dummy RTSP sudah tersedia dan **terverifikasi hidup**: `rtsp://127.0.0.1:8554/cctv1` → `ffprobe`: `h264 1280x720`.
 - Kebutuhan disepakati: dua tingkat data. **Server** (grup kamera dari satu perangkat/DVR, menyimpan kredensial) → **kamera** (anggota server). Saat ada wajah di CCTV yang cocok dengan dataset, server mengirim **POST ke callback endpoint** milik server tersebut, body berupa **array** (multi-face).
-- Standar kredensial mengikuti Hikvision: RTSP `rtsp://<user>:<pass>@<host>:<port>/Streaming/Channels/<channel>`, channel default `101`, port default `554`. Kamera menyimpan `channel`; URL penuh bisa di-override untuk merek lain.
+- Standar Hikvision memakai path `/Streaming/Channels/101`, tetapi **tidak semua** server begitu: dummy kita `rtsp://127.0.0.1:8554/cctv1` hanya punya path `cctv1`. Karena itu kamera menyimpan **`path` bebas** (bukan `channel` bernomor), dan URL = `rtsp://[user:pass@]host:port/<path>`.
+- **Kredensial opsional**: sebagian server (termasuk dummy `cctv1`) tidak butuh user/password. Form server memakai checkbox `Use credentials` di atas field username; bila tidak dicentang, username & password **disabled** dan tidak disimpan.
+- Belum ada halaman dokumentasi. Diminta tombol **Documentation** di atas **Logout** pada sidebar, berisi panduan memakai aplikasi.
 - Pola CRUD yang ada (Origins, Dataset) memakai `buildDT` + `confirmForm`, jadi halaman CCTV mengikuti pola yang sama.
 - `schemaVersion` saat ini **4** (`internal/store/store.go:18`). Dua tabel baru → migrasi aditif ke **5**.
 - Sidebar masih memakai `.nav-group-start` (`app.css:45` → `margin-top:12px`) yang membuat celah setelah **Evaluate** dan **Origins**. Diminta dihapus agar semua item berjarak sama.
@@ -19,18 +21,20 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - `GET /cctv` → tabel **CCTV servers** + form tambah server **beserta kamera pertama** (satu transaksi).
    - `GET /cctv/cameras` → tabel **Cameras** + form tambah kamera (dropdown server).
    - Navigasi antar keduanya lewat tautan di header halaman ("Cameras (n)").
-3. **Server** punya form: `name`, `host`, `port` (default 554), `username`, `password`, `callback URL`, `callback secret` (opsional).
-   - **Form tambah server wajib menyertakan kamera pertama**: `camera_name`, `camera_format`, `camera_channel`, `camera_url_override`. Server + kamera dibuat dalam **satu transaksi**, sehingga setiap server baru langsung punya kamera untuk diuji.
+3. **Server** punya form: `name`, `host`, `port` (default 554), checkbox **`Use credentials`** (di atas username), `username`, `password`, `callback URL`, `callback secret` (opsional).
+   - **`Use credentials` tidak dicentang** → field `username` dan `password` **disabled** di form, dan server disimpan **tanpa** kredensial (`username=''`, `password_enc=''`). Ini yang membuat `rtsp://127.0.0.1:8554/cctv1` bisa dipakai.
+   - `Use credentials` dicentang → username wajib, password wajib saat create (boleh kosong saat edit = tidak diubah).
+   - **Form tambah server wajib menyertakan kamera pertama**: `camera_name`, `camera_format`, `camera_path`, `camera_url_override`. Server + kamera dibuat dalam **satu transaksi**, sehingga setiap server baru langsung punya kamera untuk diuji.
    - **Form edit server hanya field server** (tanpa kamera); kamera dikelola di `/cctv/cameras`.
    - Kredensial disimpan **terenkripsi** (AES-256-GCM, kunci turunan `JWT_SECRET`), **tidak pernah** dikembalikan ke UI/log; form hanya bisa menimpa, bukan membaca.
-4. **Kamera** punya form: `server` (dropdown), `name`, `format` (dropdown `RTSP`/`RTMP`/`HTTP`/`HLS`), `channel` (untuk RTSP Hikvision, default `101`), `URL override`.
-   - **RTSP**: URL dibangun otomatis dari host/port/channel + kredensial server.
+4. **Kamera** punya form: `server` (dropdown), `name`, `format` (dropdown `RTSP`/`RTMP`/`HTTP`/`HLS`), **`path`**, `URL override`.
+   - **RTSP**: URL dibangun otomatis = `rtsp://[user:pass@]host:port/<path>`; kredensial hanya disisipkan bila server punya `Use credentials`.
+   - `path` bebas tanpa garis miring di depan: `cctv1`, `Streaming/Channels/101`, `live/ch1`. Default form `Streaming/Channels/101` (Hikvision) tetapi bisa diganti apa saja.
    - **RTMP/HTTP/HLS**: `URL override` **wajib** diisi (URL lengkap); bila kosong → validasi menolak (`?error=url`) karena pola path-nya tidak standar.
 5. Aksi per baris: **Edit**, **Test** (server: `ffprobe` ke URL kamera pertamanya; kamera: `ffprobe` ke URL hasil bangun), **Delete** (dialog konfirmasi).
 5a. **Edit** tersedia untuk server dan kamera:
-   - Server: `name`, `host`, `port`, `username`, `password`, `callback_url`, `callback_secret`, plus checkbox **`clear_password`**. Password **kosong = pertahankan yang lama**; `clear_password` dicentang → `password_enc` dikosongkan (server publik tanpa kredensial). Form tidak pernah menampilkan password.
-   - Kamera: `server_id`, `name`, `format`, `channel`, `url_override`.
-   - Kamera: `server_id`, `name`, `format`, `channel`, `url_override`.
+   - Server: `name`, `host`, `port`, checkbox `use_credentials`, `username`, `password`, `callback_url`, `callback_secret`. Password **kosong = pertahankan yang lama**. `use_credentials` dimatikan → `username`/`password_enc` dikosongkan (setara "clear"). Form tidak pernah menampilkan password. (Checkbox `clear_password` sebelumnya **digantikan** oleh `use_credentials`.)
+   - Kamera: `server_id`, `name`, `format`, `path`, `url_override`.
    - Uniqueness saat edit memakai aturan yang sama (server: nama global unik; kamera: unik per server).
 6. **Callback** (kontrak tetap): saat pipeline CCTV menemukan wajah yang MATCH, kirim
    ```json
@@ -44,6 +48,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    Satu request per kejadian; body selalu **array** (multi-face), walau hanya satu wajah.
 7. Callback dikirim melalui dispatcher dengan timeout **5 detik**, **tanpa retry**, gagal dicatat ke log (`cctv: callback failed …`) tanpa memblokir pipeline.
 8. Semua teks UI berbahasa Inggris; tidak ada secret di DTO/log.
+9. **Tombol Documentation** di sidebar, tepat **di atas Logout**, membuka `/documentation`: satu halaman statis berisi cara memakai aplikasi (login, dataset, training review, playground, evaluate, API keys, origins, settings, CCTV server+kamera+callback, contoh `curl` API, troubleshooting). Tanpa tabel database; isi diperbarui manual saat fitur berubah.
 
 ## 3. Perubahan (rencana teknis)
 
@@ -55,6 +60,7 @@ CREATE TABLE IF NOT EXISTS cctv_servers (
   name            VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
   host            VARCHAR(255) NOT NULL,
   port            INTEGER NOT NULL DEFAULT 554,
+  use_credentials INTEGER NOT NULL DEFAULT 0,         -- 0 = tanpa user/password
   username        VARCHAR(64) NOT NULL DEFAULT '',
   password_enc    TEXT NOT NULL DEFAULT '',           -- AES-256-GCM, base64(nonce|ciphertext)
   callback_url    VARCHAR(512) NOT NULL DEFAULT '',
@@ -67,7 +73,7 @@ CREATE TABLE IF NOT EXISTS cameras (
   server_id     VARCHAR(36) NOT NULL REFERENCES cctv_servers(id) ON DELETE CASCADE,
   name          VARCHAR(64) NOT NULL,
   format        VARCHAR(16) NOT NULL,                 -- rtsp | rtmp | http | hls
-  channel       VARCHAR(16) NOT NULL DEFAULT '101',
+  path          VARCHAR(255) NOT NULL DEFAULT '',     -- cctv1 | Streaming/Channels/101 | live/ch1
   url_override  VARCHAR(512) NOT NULL DEFAULT '',
   created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (server_id, name)
@@ -142,6 +148,7 @@ erDiagram
         VARCHAR(64) name UK "unik, case-insensitive, 1-64 char"
         VARCHAR(255) host
         INTEGER port "default 554"
+        INTEGER use_credentials "0 = tanpa kredensial"
         VARCHAR(64) username
         TEXT password_enc "AES-256-GCM, base64(nonce|ciphertext)"
         VARCHAR(512) callback_url "http(s) saja, boleh kosong"
@@ -153,7 +160,7 @@ erDiagram
         VARCHAR(36) server_id FK "ON DELETE CASCADE"
         VARCHAR(64) name "UNIQUE(server_id, name), case-insensitive"
         VARCHAR(16) format "rtsp | rtmp | http | hls"
-        VARCHAR(16) channel "default 101 (Hikvision)"
+        VARCHAR(255) path "cctv1 | Streaming/Channels/101"
         VARCHAR(512) url_override "bila diisi dipakai apa adanya"
         DATETIME created_at
     }
@@ -164,7 +171,7 @@ Catatan migrasi:
 - DB baru: `createSchema()` memuat kedua tabel + index (konstanta skema diperluas; isinya menjadi definisi v5).
 - DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
 - **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
-- Batas ditegakkan di kode: `name` 1–64, `format` ∈ empat nilai, `port` 1–65535, `channel` 1–4 digit, `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
+- Batas ditegakkan di kode: `name` 1–64, `format` ∈ empat nilai, `port` 1–65535, `path` ≤ 255 (tanpa `://`, tanpa garis miring di depan), `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
 
 ### 3.2 Enkripsi kredensial (`internal/auth/secret.go` baru)
 - `EncryptSecret(secret, plaintext string) (string, error)` dan `DecryptSecret(secret, encoded string) (string, error)`.
@@ -173,17 +180,20 @@ Catatan migrasi:
 - Tidak ada kredensial di DTO: response hanya `has_password: true/false`.
 
 ### 3.3 Store (`internal/store/store.go`)
-- `type CCTCServer struct{ ID, Name, Host string; Port int; Username, PasswordEnc, CallbackURL, CallbackSecret string; CreatedAt time.Time }`
-- `type Camera struct{ ID, ServerID, ServerName, Name, Format, Channel, URLOverride string; CreatedAt time.Time }`
+- `type CCTCServer struct{ ID, Name, Host string; Port int; UseCredentials bool; Username, PasswordEnc, CallbackURL, CallbackSecret string; CreatedAt time.Time }`
+- `type Camera struct{ ID, ServerID, ServerName, Name, Format, Path, URLOverride string; CreatedAt time.Time }`
 - `CreateCCTCServerWithCamera(server CCTCServer, camera Camera) (serverID string, err error)` — satu transaksi; rollback bila kamera gagal (mis. nama duplikat).
-- CRUD: `CreateCCTCServer`, `UpdateCCTCServer(id, name, host string, port int, username, passwordEnc, callbackURL, callbackSecret string, clearPassword bool)`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id)`, `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
-- `CreateCamera`, `UpdateCamera(id, serverID, name, format, channel, urlOverride string)`, `ListCameras(page,size,q)` (join nama server), `CameraByID`, `DeleteCamera`.
+- CRUD: `CreateCCTCServer`, `UpdateCCTCServer(id, name, host string, port int, useCredentials bool, username, passwordEnc, callbackURL, callbackSecret string)`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id)`, `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
+- `CreateCamera`, `UpdateCamera(id, serverID, name, format, path, urlOverride string)`, `ListCameras(page,size,q)` (join nama server), `CameraByID`, `DeleteCamera`.
 - Test: create/list/update/delete + duplikat nama (global untuk server, per server untuk kamera) + cascade (hapus server menghapus kameranya).
 
 ### 3.4 URL builder (`internal/api/cctv.go`)
 - `cameraURL(server, camera) (string, error)`:
   - bila `camera.URLOverride != ""` → pakai itu apa adanya.
-  - `rtsp` → `rtsp://[user:pass@]host:port/Streaming/Channels/<channel>` (Hikvision; user/pass di-escape `url.UserPassword`). Channel disanitasi: hanya digit, 1–4 karakter.
+  - `rtsp` → `rtsp://[user:pass@]host:port/<path>`:
+    - kredensial **hanya** disisipkan bila `server.UseCredentials` (user/pass di-escape `url.UserPassword`);
+    - `path` disanitasi: buang garis miring di depan/belakang, tolak `://`, tolak kosong saat format RTSP.
+    - contoh: `path=cctv1` → `rtsp://127.0.0.1:8554/cctv1`; `path=Streaming/Channels/101` → `rtsp://user:pass@192.168.1.10:554/Streaming/Channels/101`.
   - `rtmp`/`http`/`hls` **tanpa** `url_override` → error `url_override required for this format` (dipakai validasi saat simpan dan saat Test).
   - `port` server **hanya dipakai RTSP**; untuk format lain URL penuh berasal dari `url_override` sehingga port diabaikan.
   - Kredensial hanya dipakai saat membangun URL untuk ffprobe/pipeline; **tidak** pernah ditampilkan di UI (kolom URL di tabel menampilkan versi tersamarkan: `rtsp://***:***@host:554/…`).
@@ -193,18 +203,33 @@ Catatan migrasi:
 |---|---|---|---|
 | GET | `/cctv` | sesi | halaman servers: tabel + form tambah (`?format=json` untuk refresh tabel) |
 | GET | `/cctv/cameras` | sesi | halaman kamera: tabel + form tambah (`?format=json`) |
-| POST | `/cctv/servers` | sesi + origin | form server + kamera pertama (name, host, port, username, password, callback_url, callback_secret, camera_name, camera_format, camera_channel, camera_url_override) → server+kamera dalam satu transaksi |
+| POST | `/cctv/servers` | sesi + origin | form server + kamera pertama (name, host, port, **use_credentials**, username, password, callback_url, callback_secret, camera_name, camera_format, **camera_path**, camera_url_override) → server+kamera dalam satu transaksi |
 | GET | `/cctv/servers/{id}/edit` | sesi | form edit server (password tidak ditampilkan) |
-| POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah; `clear_password=on` mengosongkan |
+| POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah; `use_credentials` dimatikan → kredensial dikosongkan |
 | POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
 | POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server; tanpa kamera → toast `No cameras to test for this server` (tombol juga disabled) |
-| POST | `/cctv/cameras` | sesi + origin | form kamera (server_id, name, format, channel, url_override) |
+| POST | `/cctv/cameras` | sesi + origin | form kamera (server_id, name, format, **path**, url_override) |
 | GET | `/cctv/cameras/{id}/edit` | sesi | form edit kamera |
 | POST | `/cctv/cameras/{id}/edit` | sesi + origin | simpan perubahan kamera |
 | POST | `/cctv/cameras/{id}/delete` | sesi + origin | hapus kamera |
 | POST | `/cctv/cameras/{id}/test` | sesi + origin | ffprobe ke URL kamera |
 
-- Validasi → redirect `?error=name|format|url|port|duplicate|server`.
+- Validasi → redirect `?error=name|format|url|port|duplicate|server|credentials`.
+- `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`, `menuDescriptions["documentation"] = "How to use Sawang Face Recognition."`
+
+### 3.5a Halaman dokumentasi (`/documentation`)
+- Route `GET /documentation` (sesi), template `views/app/documentation.html`, **tanpa** query DB.
+- Sidebar: tombol **Documentation** di atas **Logout** (di luar `<nav>`, sejajar dengan form Logout).
+- Isi (bahasa Inggris, satu halaman, gunakan `<section class="card">` + daftar bernomor, tanpa gambar eksternal):
+  1. **Getting started** — login, password default, ganti password di Settings.
+  2. **Dataset** — tambah person (File/Camera), kelola vektor, edit nama, hapus.
+  3. **Training** — review kandidat, tab Assign/New, Save/Decline, arti UNKNOWN.
+  4. **Playground** — tab Identify (unggah) dan Stream (kamera browser, tanpa rekaman sesi).
+  5. **Evaluate** — intra-person distance, garis threshold, state hilang saat pindah halaman.
+  6. **CCTV** — buat server (host/port/path, `Use credentials` opsional, callback URL + secret), tambah kamera, Test dengan ffprobe, arti pesan error.
+  7. **API** — `X-API-Key` lewat menu API Keys, contoh `curl` untuk `/api/v1/identify` dan `/api/v1/identify/faces`, bentuk respons.
+  8. **Troubleshooting** — `Camera unreachable` (cek host/port/path), `ffprobe not installed`, `credentials unreadable` (JWT_SECRET berubah).
+- Tanpa JS khusus; cukup htmx nav seperti halaman lain.`
 - `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`
 - Test: `ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name,width,height -of default=nw=1 <url>` lewat `exec.CommandContext` dengan timeout **5 detik**; sukses → toast `Camera OK: h264 1280x720`; gagal → `Camera unreachable: <stderr ringkas>`; `ffprobe` tidak ada → `ffprobe not installed on server`.
 
@@ -219,15 +244,17 @@ Catatan migrasi:
 - Dispatcher **belum** dipanggil pipeline (integrasi CCTV → pipeline stream = pekerjaan terpisah); pada PLAN ini ia diuji dengan `httptest.Server` penerima.
 
 ### 3.7 UI
-- `views/app/cctv.html`: dua `section.card`.
-  1. Server: form (`name`, `host`, `port`, `username`, `password`, `callback URL`, `callback secret`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi Test/Delete).
-  2. Cameras: form (`server` dropdown, `name`, `format` dropdown, `channel`, `URL override`) + datatable (`Name`, `Server`, `Format`, `URL (masked)`, `Added`, aksi Test/Delete).
-- Sidebar: item **CCTV** setelah Dataset.
+- `views/app/cctv.html` (servers): form `name`, `host`, `port`, checkbox **`Use credentials`** (di atas `username`), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi Edit/Test/Delete).
+  - JS kecil (`web/src/cctv.js`): checkbox `Use credentials` men-toggle `disabled` pada `username` + `password`; format kamera men-toggle `required` pada `path` vs `url_override`.
+- `views/app/cctv-cameras.html`: form (`server` dropdown, `name`, `format`, `path`, `URL override`) + datatable (`Name`, `Server`, `Format`, `URL (masked)`, `Added`, aksi Edit/Test/Delete).
+- `views/app/cctv-servers-edit.html` & `cctv-cameras-edit.html`: form edit (server tanpa kamera; kamera tanpa blok server).
+- `views/app/documentation.html`: halaman panduan (§3.5a).
+- Sidebar: item **CCTV** setelah Dataset; tombol **Documentation** di atas Logout.
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (Hikvision, override, escaping password), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (array body, signature benar, non-2xx tidak panic, timeout), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
-- E2E: sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (array body, signature benar, non-2xx tidak panic, timeout), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- E2E: `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
 flowchart TD
@@ -237,12 +264,13 @@ flowchart TD
     F3 --> F4["F4 — Handler/route /cctv + URL builder + validasi"]
     F4 --> F5["F5 — Callback dispatcher (POST array, HMAC, timeout 5s) + test"]
     F4 --> F6["F6 — Template cctv.html (2 tabel) + Test(ffprobe)/Delete"]
-    F6 --> F7["F7 — Sidebar: menu CCTV + hapus nav-group-start"]
+    F6 --> F7["F7 — Sidebar: CCTV + Documentation, hapus nav-group-start"]
+    F7 --> F7a["F7a — Halaman /documentation"]
     F5 --> F8["F8 — E2E + verifikasi penuh + snapshot + commit"]
-    F7 --> F8
+    F7a --> F8
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F0,F1,F2,F3,F4,F5,F6,F7,F8 todo
+    class F0,F1,F2,F3,F4,F5,F6,F7,F7a,F8 todo
 ```
 
 ## 3.9 Pekerjaan pendukung: pisahkan kode migrasi ke `internal/store/migration.go`
@@ -263,11 +291,12 @@ Rencana pemisahan:
 - [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
-- [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, **edit**, delete, test), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder + masking + test
+- [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, **edit**, delete, test), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder (`path`, kredensial opsional) + masking + test
 - [ ] F5 — `cctv_callback.go`: dispatcher POST array, HMAC opsional, timeout 5s, tanpa retry, log; test dengan `httptest`
-- [ ] F6 — Template: `cctv.html` (servers, form tambah + kamera pertama) + `cctv-cameras.html` (cameras) + form edit (server saja / kamera saja); aksi Edit/Test (ffprobe 5s)/Delete; tautan antar halaman
-- [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, hapus `nav-group-start` (template + CSS)
-- [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv`, `/cctv/cameras`, dan form edit 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
+- [ ] F6 — Template: `cctv.html` (servers, form tambah + kamera pertama, checkbox `Use credentials`) + `cctv-cameras.html` + dua form edit + `web/src/cctv.js` (toggle disabled/required); aksi Edit/Test (ffprobe 5s)/Delete; tautan antar halaman
+- [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, **tombol Documentation di atas Logout**, hapus `nav-group-start` (template + CSS)
+- [ ] F7a — Halaman `/documentation`: route + `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
+- [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv`, `/cctv/cameras`, form edit, dan `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
 ## 5. Risiko
 1. **Kredensial tersimpan**: enkripsi kunci dari `JWT_SECRET`. Bila secret berubah, kredensial lama tidak terbaca → pesan jelas + admin menimpa password. Tidak ada jalur dekripsi tanpa secret.
@@ -281,7 +310,10 @@ Rencana pemisahan:
 8. **Masking URL**: pastikan password tidak bocor lewat HTML, JSON datatable, log ffprobe, atau pesan error (`url.Error` bisa memuat URL lengkap → harus disanitasi sebelum ditampilkan).
 9. **Dua halaman**: menambah kamera butuh server yang sudah ada. Bila belum ada server, halaman `/cctv/cameras` menampilkan pesan + tautan ke `/cctv`, dan form tambah kamera disembunyikan.
 10. **`url_override` untuk RTMP/HTTP/HLS**: pengguna harus tahu URL lengkap; validasi menolak skema yang tidak cocok dengan `format`.
-11. **Pemindahan kode migrasi + rename test**: `migrate_v4_test.go` → `migration_test.go`; isi test tidak diubah, hanya nama file, agar sejajar dengan `migration.go`. Risiko salah salin/ubah isi saat memindah. Mitigasi: pindah apa adanya, `git diff` hanya menambah/menghapus file, test migrasi lama tidak diubah, dan `./test.sh` 9/9 sebagai bukti tidak ada regresi data.
+11. **`Use credentials` dimatikan**: kredensial lama dibuang permanen (tidak ada undo). Mitigasi: konfirmasi kecil di form edit saat mematikan checkbox bila sebelumnya aktif.
+12. **`path` bebas**: pengguna bisa salah isi (mis. menyalin URL penuh). Mitigasi: validasi menolak nilai yang memuat `://`, dan membantu normalisasi (buang `/` di depan/belakang).
+13. **Halaman dokumentasi cepat basi**: isinya manual. Mitigasi: sebut sebagai bagian DoD — setiap fitur UI berubah, perbarui bagian terkait di `/documentation`.
+14. **Pemindahan kode migrasi + rename test**: `migrate_v4_test.go` → `migration_test.go`; isi test tidak diubah, hanya nama file, agar sejajar dengan `migration.go`. Risiko salah salin/ubah isi saat memindah. Mitigasi: pindah apa adanya, `git diff` hanya menambah/menghapus file, test migrasi lama tidak diubah, dan `./test.sh` 9/9 sebagai bukti tidak ada regresi data.
 
 ## 6. Pertanyaan terbuka
 Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, dan di bawah ini.
@@ -302,3 +334,6 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 13. **Tambah server wajib menyertakan kamera pertama** (satu transaksi). Edit server **tidak** menyentuh kamera. Tujuannya: setiap server baru langsung bisa di-Test.
 14. **`port` hanya untuk RTSP**; RTMP/HTTP/HLS memakai `url_override` apa adanya (port server diabaikan).
 15. **Test server tanpa kamera**: tombol disabled + toast `No cameras to test for this server` bila tetap dipanggil (mis. server lama setelah kameranya dihapus).
+16. **Kredensial opsional**: checkbox `Use credentials` di atas `username`. Tidak dicentang → `username`/`password` disabled di form dan dikosongkan di DB; URL dibangun tanpa `user:pass@`. Ini menggantikan checkbox `clear_password` sebelumnya.
+17. **Kamera menyimpan `path` bebas**, bukan `channel` bernomor. URL RTSP = `rtsp://[user:pass@]host:port/<path>`; default form `Streaming/Channels/101`, dummy `cctv1` juga sah.
+18. **Tombol Documentation di atas Logout** → halaman statis `/documentation` (sesi), berisi panduan pemakaian; tanpa tabel database.

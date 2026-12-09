@@ -9,6 +9,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 - Kebutuhan disepakati: dua tingkat data. **Server** (grup kamera dari satu perangkat/DVR, menyimpan kredensial) → **kamera** (anggota server). Saat ada wajah di CCTV yang cocok dengan dataset, server mengirim **POST ke callback endpoint** milik server tersebut, body berupa **array** (multi-face).
 - Standar Hikvision memakai path `/Streaming/Channels/101`, tetapi **tidak semua** server begitu: dummy kita `rtsp://127.0.0.1:8554/cctv1` hanya punya path `cctv1`. Karena itu kamera menyimpan **`path` bebas** (bukan `channel` bernomor), dan URL = `rtsp://[user:pass@]host:port/<path>`.
 - **Kredensial opsional**: sebagian server (termasuk dummy `cctv1`) tidak butuh user/password. Form server memakai checkbox `Use credentials` di atas field username; bila tidak dicentang, username & password **disabled** dan tidak disimpan.
+- Callback perlu tahan backend tujuan mati: kirim ulang maksimal **3 percobaan** dengan jeda **5 detik**, setelah itu dinyatakan gagal. Karena itu pengiriman tidak boleh langsung dari request/pipeline; butuh **tabel outbox** + worker.
 - Belum ada halaman dokumentasi. Diminta tombol **Documentation** di atas **Logout** pada sidebar, berisi panduan memakai aplikasi.
 - Pola CRUD yang ada (Origins, Dataset) memakai `buildDT` + `confirmForm`, jadi halaman CCTV mengikuti pola yang sama.
 - `schemaVersion` saat ini **4** (`internal/store/store.go:18`). Dua tabel baru → migrasi aditif ke **5**.
@@ -46,7 +47,13 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
      "distance":0.31,"status":"MATCH","captured_at":"RFC3339","box":{"x":1,"y":2,"w":3,"h":4}}]
    ```
    Satu request per kejadian; body selalu **array** (multi-face), walau hanya satu wajah.
-7. Callback dikirim melalui dispatcher dengan timeout **5 detik**, **tanpa retry**, gagal dicatat ke log (`cctv: callback failed …`) tanpa memblokir pipeline.
+7. Callback dikirim lewat **outbox + worker**:
+   - Dispatcher hanya **menulis baris** ke `cctv_callbacks` (status `pending`); tidak ada HTTP di jalur request.
+   - Worker mengambil baris yang jatuh tempo, POST dengan timeout **5 detik**.
+   - Gagal (network/5xx) → `attempts++`; bila `attempts < 3` → `next_attempt_at = now + 5 detik`, status tetap `pending`; bila `attempts = 3` → status `failed` (berhenti, tidak ada percobaan ke-4).
+   - Sukses (2xx) → status `sent`.
+   - Kegagalan dicatat (`cctv: callback failed id=… attempts=… err=…`) tanpa memblokir pipeline.
+   - Baris `sent`/`failed` lebih tua dari **7 hari** dipangkas oleh scheduler retensi harian.
 8. Semua teks UI berbahasa Inggris; tidak ada secret di DTO/log.
 9. **Tombol Documentation** di sidebar, tepat **di atas Logout**, membuka `/documentation`: satu halaman statis berisi cara memakai aplikasi (login, dataset, training review, playground, evaluate, API keys, origins, settings, CCTV server+kamera+callback, contoh `curl` API, troubleshooting). Tanpa tabel database; isi diperbarui manual saat fitur berubah.
 
@@ -79,7 +86,21 @@ CREATE TABLE IF NOT EXISTS cameras (
   UNIQUE (server_id, name)
 );
 
+CREATE TABLE IF NOT EXISTS cctv_callbacks (
+  id              VARCHAR(36) PRIMARY KEY,            -- UUIDv7
+  server_id       VARCHAR(36) NOT NULL REFERENCES cctv_servers(id) ON DELETE CASCADE,
+  payload         TEXT NOT NULL,                      -- JSON array (multi-face), tanpa kredensial
+  status          VARCHAR(16) NOT NULL DEFAULT 'pending',  -- pending | sent | failed
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT NOT NULL DEFAULT '',
+  next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS cameras_server ON cameras(server_id);
+CREATE INDEX IF NOT EXISTS cctv_callbacks_due ON cctv_callbacks(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS cctv_callbacks_created ON cctv_callbacks(created_at);
 CREATE INDEX IF NOT EXISTS cameras_created ON cameras(created_at);
 CREATE INDEX IF NOT EXISTS cctv_servers_created ON cctv_servers(created_at);
 ```
@@ -92,6 +113,7 @@ erDiagram
     api_keys ||--o{ identify_logs : "dipakai"
     identify_reviews ||--o{ identify_logs : "melahirkan"
     cctv_servers ||--o{ cameras : "memiliki"
+    cctv_servers ||--o{ cctv_callbacks : "antrean callback"
 
     persons {
         VARCHAR(36) id PK
@@ -155,6 +177,17 @@ erDiagram
         TEXT callback_secret "HMAC-SHA256 opsional"
         DATETIME created_at
     }
+    cctv_callbacks {
+        VARCHAR(36) id PK
+        VARCHAR(36) server_id FK "ON DELETE CASCADE"
+        TEXT payload "JSON array multi-face"
+        VARCHAR(16) status "pending | sent | failed"
+        INTEGER attempts "0..3"
+        TEXT last_error
+        DATETIME next_attempt_at
+        DATETIME created_at
+        DATETIME updated_at
+    }
     cameras {
         VARCHAR(36) id PK
         VARCHAR(36) server_id FK "ON DELETE CASCADE"
@@ -168,9 +201,9 @@ erDiagram
 
 Catatan migrasi:
 - `schemaVersion` 4 → **5**.
-- DB baru: `createSchema()` memuat kedua tabel + index (konstanta skema diperluas; isinya menjadi definisi v5).
-- DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
-- **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
+- DB baru: `createSchema()` memuat **ketiga** tabel (`cctv_servers`, `cameras`, `cctv_callbacks`) + index (konstanta skema diperluas; isinya menjadi definisi v5).
+- DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras/cctv_callbacks` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
+- **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras`/`cctv_callbacks` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
 - Batas ditegakkan di kode: `name` 1–64, `format` ∈ empat nilai, `port` 1–65535, `path` ≤ 255 (tanpa `://`, tanpa garis miring di depan), `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
 
 ### 3.2 Enkripsi kredensial (`internal/auth/secret.go` baru)
@@ -186,6 +219,16 @@ Catatan migrasi:
 - CRUD: `CreateCCTCServer`, `UpdateCCTCServer(id, name, host string, port int, useCredentials bool, username, passwordEnc, callbackURL, callbackSecret string)`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id)`, `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
 - `CreateCamera`, `UpdateCamera(id, serverID, name, format, path, urlOverride string)`, `ListCameras(page,size,q)` (join nama server), `CameraByID`, `DeleteCamera`.
 - Test: create/list/update/delete + duplikat nama (global untuk server, per server untuk kamera) + cascade (hapus server menghapus kameranya).
+
+**Outbox callback** (di `migration.go`/`store.go`, tipe di `store.go`):
+- `type CCTCallback struct{ ID, ServerID, Payload, Status, LastError string; Attempts int; NextAttemptAt, CreatedAt, UpdatedAt time.Time }`
+- `EnqueueCCTCallback(serverID, payload string) (string, error)` — status `pending`, `attempts=0`, `next_attempt_at=CURRENT_TIMESTAMP`.
+- `DueCCTCallbacks(now time.Time, limit int) ([]CCTCallback, error)` — `status='pending' AND next_attempt_at <= now ORDER BY next_attempt_at LIMIT ?`.
+- `MarkCCTCallbackSent(id string) error` — `status='sent', updated_at=CURRENT_TIMESTAMP`.
+- `MarkCCTCallbackRetry(id string, attempts int, nextAttempt time.Time, lastErr string) error` — `attempts=?, next_attempt_at=?, last_error=?, updated_at=CURRENT_TIMESTAMP` (status tetap `pending`).
+- `MarkCCTCallbackFailed(id string, attempts int, lastErr string) error` — `status='failed', attempts=?, last_error=?`.
+- `PruneCCTCallbacks(olderThan time.Duration) (int64, error)` — hapus `status IN ('sent','failed') AND created_at < cutoff`.
+- Test: enqueue → due → sent; enqueue → 3x retry → failed; prune hanya menghapus sent/failed (pending tidak tersentuh).
 
 ### 3.4 URL builder (`internal/api/cctv.go`)
 - `cameraURL(server, camera) (string, error)`:
@@ -233,15 +276,29 @@ Catatan migrasi:
 - `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`
 - Test: `ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name,width,height -of default=nw=1 <url>` lewat `exec.CommandContext` dengan timeout **5 detik**; sukses → toast `Camera OK: h264 1280x720`; gagal → `Camera unreachable: <stderr ringkas>`; `ffprobe` tidak ada → `ffprobe not installed on server`.
 
-### 3.6 Callback dispatcher (`internal/api/cctv_callback.go`)
+### 3.6 Callback: dispatcher (enqueue) + worker (retry 3x)
+
+**Dispatcher** (`internal/api/cctv_callback.go`, dipanggil pipeline nanti):
 - `type cctvMatch struct{ CameraID, CameraName, PersonID, PersonName, Status string; Distance float64; CapturedAt time.Time; Box faceBox }`
-- `func (s *Server) notifyCCTV(serverID string, matches []cctvMatch)`:
-  - baca server; bila `callback_url` kosong → return.
-  - marshal **array** (walau 1 elemen).
-  - `http.Client{Timeout: 5s}`, POST `application/json`; bila `callback_secret` diisi → header `X-Sawang-Signature: sha256=<hmac hex>`.
-  - dijalankan di goroutine, **tanpa retry**; gagal → `log.Printf("cctv: callback failed url=%s err=%v", …)`; status non-2xx → log.
-  - body tidak memuat kredensial apa pun.
-- Dispatcher **belum** dipanggil pipeline (integrasi CCTV → pipeline stream = pekerjaan terpisah); pada PLAN ini ia diuji dengan `httptest.Server` penerima.
+- `func (s *Server) notifyCCTV(serverID string, matches []cctvMatch) error`:
+  - baca server; bila `callback_url` kosong → return nil (tidak ada baris outbox).
+  - marshal **array** (walau 1 elemen), tanpa kredensial.
+  - `EnqueueCCTCallback(serverID, payload)` — **tidak ada HTTP di sini**.
+  - error hanya di-log (`cctv: enqueue failed …`), tidak memblokir pemanggil.
+
+**Worker** (`internal/api/cctv_worker.go`):
+- `func (s *Server) startCCTVWorker(ctx context.Context)` dijalankan dari `serve` (goroutine, berhenti saat ctx selesai).
+- Tick tiap **2 detik**: ambil `DueCCTCallbacks(now, 10)`.
+- Per baris: `POST server.callback_url` dengan `http.Client{Timeout: 5s}`; HMAC bila secret diisi.
+  - 2xx → `MarkCCTCallbackSent`.
+  - gagal/timeout/non-2xx → `attempts+1`; bila `attempts < 3` → `MarkCCTCallbackRetry(attempts, now+5s, err)`; bila `attempts >= 3` → `MarkCCTCallbackFailed(attempts, err)`.
+- Log ringkas tiap kegagalan (`cctv: callback failed id=… attempts=… err=…`) dan tiap sukses hanya bila recovery (`cctv: callback sent after N attempts`).
+- **Tidak ada retry keempat**: `attempts` berhenti di 3, status `failed`.
+- URL/secret dibaca dari server saat pengiriman (bukan disimpan di payload), jadi perubahan callback URL langsung berlaku untuk baris pending.
+
+**Retensi**: scheduler harian 04:00 (`cmd/sawangfr/scheduler.go`) menambah `PruneCCTCallbacks(7*24h)` — hapus `sent`/`failed` > 7 hari; `pending` tidak pernah dipangkas.
+
+**Belum dipanggil pipeline**: integrasi CCTV → deteksi → `notifyCCTV` tetap pekerjaan terpisah. Pada PLAN ini dispatcher + worker diuji dengan `httptest.Server`.
 
 ### 3.7 UI
 - `views/app/cctv.html` (servers): form `name`, `host`, `port`, checkbox **`Use credentials`** (di atas `username`, **default tidak dicentang**), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi Edit/Test/Delete).
@@ -253,7 +310,7 @@ Catatan migrasi:
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (array body, signature benar, non-2xx tidak panic, timeout), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, array body, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -262,7 +319,7 @@ flowchart TD
     F1 --> F2["F2 — auth: AES-GCM Encrypt/DecryptSecret + test"]
     F2 --> F3["F3 — Store CRUD server & kamera (cascade) + test"]
     F3 --> F4["F4 — Handler/route /cctv + URL builder + validasi"]
-    F4 --> F5["F5 — Callback dispatcher (POST array, HMAC, timeout 5s) + test"]
+    F4 --> F5["F5 — Callback outbox + worker retry 3x + prune"]
     F4 --> F6["F6 — Template cctv + cctv-cameras + edit + Test/Delete"]
     F6 --> F7["F7 — Sidebar: CCTV + Documentation, hapus nav-group-start"]
     F7 --> F7a["F7a — Halaman /documentation"]
@@ -288,11 +345,11 @@ Rencana pemisahan:
 
 ## 4. Fase
 - [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
-- [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
+- [ ] F1 — Skema v5: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
 - [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, **edit**, delete, test), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder (`path`, kredensial opsional) + masking + test
-- [ ] F5 — `cctv_callback.go`: dispatcher POST array, HMAC opsional, timeout 5s, tanpa retry, log; test dengan `httptest`
+- [ ] F5 — `cctv_callback.go` (enqueue outbox) + `cctv_worker.go` (worker tick 2s, retry 3x jeda 5s, HMAC opsional, timeout 5s per percobaan, `sent`/`failed`) + store method outbox + prune 7 hari di scheduler; test `httptest`
 - [ ] F6 — Template: `cctv.html` (servers, form tambah + kamera pertama, checkbox `Use credentials`) + `cctv-cameras.html` + dua form edit + `web/src/cctv.js` (toggle disabled/required); aksi Edit/Test (ffprobe 5s)/Delete; tautan antar halaman
 - [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, **tombol Documentation di atas Logout**, hapus `nav-group-start` (template + CSS)
 - [ ] F7a — Halaman `/documentation`: route + `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
@@ -305,7 +362,9 @@ Rencana pemisahan:
 4. **Migrasi**: menambah jalur aditif harus **tidak** memicu `migrateLegacy()` untuk DB v4; kalau salah, data bisa ter-rebuild. Ditutup `TestMigrateV4ToV5`.
 4a. **`migrateLegacy()` daftar rename tetap**: tabel baru (`cctv_servers`, `cameras`) harus ikut di drop/rename atau dibuat setelah rename, kalau tidak DB v1/v3 akan berakhir dengan tabel `*__v4` dan aplikasi error. Ditutup `TestMigrateV3ToV5` (data lama utuh + tabel CCTV ada).
 5. **Cascade**: hapus server menghapus kamera. Dialog konfirmasi wajib menyebut jumlah kamera terdampak.
-6. **Callback membanjiri target**: tanpa retry tetapi bisa sering; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
+6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan tiap baris berhenti setelah 3 percobaan; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
+6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
+6b. **Dua worker paralel**: bila `serve` dijalankan dua proses pada DB yang sama, dua worker bisa mengambil baris yang sama. Mitigasi: klaim baris dengan `UPDATE … WHERE status='pending'` (CAS) sebelum POST, atau terima duplikat karena callback bersifat notifikasi.
 7. **`ffprobe` tidak ada** di host tertentu → toast jelas, bukan 500.
 8. **Masking URL**: pastikan password tidak bocor lewat HTML, JSON datatable, log ffprobe, atau pesan error (`url.Error` bisa memuat URL lengkap → harus disanitasi sebelum ditampilkan).
 9. **Dua halaman**: menambah kamera butuh server yang sudah ada. Bila belum ada server, halaman `/cctv/cameras` menampilkan pesan + tautan ke `/cctv`, dan form tambah kamera disembunyikan.
@@ -323,7 +382,8 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 2. **`callback_secret` opsional.** Bila diisi, dispatcher mengirim header `X-Sawang-Signature: sha256=<hex hmac-sha256(secret, body)>`; bila kosong, callback dikirim tanpa header itu.
 3. **Test pada baris server menguji kamera pertama** server tersebut (satu probe cukup membuktikan host + kredensial). Kamera lain punya tombol Test sendiri per baris.
 4. **Callback body selalu array** (multi-face), walau hanya satu wajah.
-5. **Tanpa retry**: callback gagal hanya dicatat di log (`cctv: callback failed ...`), tidak memblokir pipeline.
+5. **Retry 3x dengan jeda 5 detik** lewat tabel outbox `cctv_callbacks`: `pending → sent` bila 2xx, atau `attempts` naik sampai 3 lalu `failed`. Tidak ada percobaan ke-4, tidak memblokir pipeline.
+5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh scheduler harian 04:00; baris `pending` tidak pernah dipangkas.
 6. **Kredensial tidak pernah keluar**: tidak ada di DTO/JSON/HTML/log; kolom URL di tabel disamarkan (`rtsp://***:***@host:554/...`).
 7. **Edit tersedia** untuk server dan kamera. Pada form edit server, `password` kosong berarti **tidak diubah** (form tidak pernah menampilkan nilai lama).
 8. **Nama kamera unik per server** (`UNIQUE (server_id, name)`), bukan unik global; nama server tetap unik global.

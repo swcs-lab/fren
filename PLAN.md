@@ -474,6 +474,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 3. **Test pada baris server menguji kamera pertama** server tersebut (satu probe cukup membuktikan host + kredensial). Kamera lain punya tombol Test sendiri per baris.
 4. **Callback body selalu array** (multi-face), walau hanya satu wajah.
 5. **Retry 3x dengan jeda 5 detik** lewat tabel outbox `cctv_callbacks`: `pending → sending → sent` bila 2xx; **semua non-2xx** (termasuk 4xx), timeout, dan error jaringan menaikkan `attempts` sampai 3 lalu `failed`. Tidak ada percobaan ke-4, tidak memblokir pipeline.
+5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh scheduler harian 04:00; baris `pending` tidak pernah dipangkas.
 5b. **Klaim CAS**: worker mengubah `pending` → `sending` dengan `WHERE status='pending'`; hanya pemenang klaim yang mengirim. Baris `sending` > 1 menit dikembalikan ke `pending`.
 5c. **Ringkasan antrean tampil di `/cctv`**: `Pending: n · Failed: n` + tombol `Retry failed` dari `CountCCTCallbacks()` (`sending` dihitung pending).
 5d. **`captured_at` dibekukan di payload** saat enqueue = waktu deteksi+match; retry otomatis maupun retry manual mengirim timestamp yang sama.
@@ -485,7 +486,6 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5j. **UI antrean callback cukup ringkasan** (`Pending: n · Failed: n` + `Retry failed`) di `/cctv`.
 5k. **Halaman CCTV Callback per server** dibuka dari aksi baris `Callbacks`; datatable read-only + `View` payload + `Retry` per baris. Isi payload JSON lengkap (termasuk `photo`) hanya dikirim saat `View`, tidak di datatable.
 5l. **Format pengiriman callback** mengikuti tabel kontrak di §3.6 (method, header, timeout, body) — tidak boleh ditambah field tanpa memperbarui bagian itu.
-5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh scheduler harian 04:00; baris `pending` tidak pernah dipangkas.
 6. **Kredensial tidak pernah keluar**: tidak ada di DTO/JSON/HTML/log; kolom URL di tabel disamarkan (`rtsp://***:***@host:554/...`).
 7. **Edit tersedia** untuk server dan kamera. Pada form edit server, `password` kosong berarti **tidak diubah** (form tidak pernah menampilkan nilai lama).
 8. **Nama kamera unik per server** (`UNIQUE (server_id, name)`), bukan unik global; nama server tetap unik global.

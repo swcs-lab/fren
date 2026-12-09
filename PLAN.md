@@ -10,6 +10,9 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 - Standar Hikvision memakai path `/Streaming/Channels/101`, tetapi **tidak semua** server begitu: dummy kita `rtsp://127.0.0.1:8554/cctv1` hanya punya path `cctv1`. Karena itu kamera menyimpan **`path` bebas** (bukan `channel` bernomor), dan URL = `rtsp://[user:pass@]host:port/<path>`.
 - **Kredensial opsional**: sebagian server (termasuk dummy `cctv1`) tidak butuh user/password. Form server memakai checkbox `Use credentials` di atas field username; bila tidak dicentang, username & password **disabled** dan tidak disimpan.
 - Callback perlu tahan backend tujuan mati: kirim ulang maksimal **3 percobaan** dengan jeda **5 detik**, setelah itu dinyatakan gagal. Karena itu pengiriman tidak boleh langsung dari request/pipeline; butuh **tabel outbox** + worker.
+- **Tab** saat ini memakai garis bawah (`border-bottom`) di `.tabs`/`.tab` (playground) dan `.review-tabs`/`.review-tab` (training). Diminta gaya **tab browser** (Chrome-like): menempel panel, aktif menyatu dengan konten.
+- **Playground Stream** baru punya satu sumber (kamera browser). Diminta tab bertingkat di dalam Stream: **WebRTC** (kamera browser, perilaku sekarang) dan **CCTV** (pilih server → kamera → putar).
+- Dummy CCTV terverifikasi: `rtsp://127.0.0.1:8554/cctv1` → **H264 1280x720 + AAC**, jadi video bisa di-*passthrough* (`-c:v copy`) tanpa transcode.
 - Belum ada halaman dokumentasi. Diminta tombol **Documentation** di atas **Logout** pada sidebar, berisi panduan memakai aplikasi.
 - Pola CRUD yang ada (Origins, Dataset) memakai `buildDT` + `confirmForm`, jadi halaman CCTV mengikuti pola yang sama.
 - `schemaVersion` saat ini **4** (`internal/store/store.go:18`). Dua tabel baru → migrasi aditif ke **5**.
@@ -17,7 +20,10 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 
 ## 2. Tujuan
 
-1. Sidebar: menu **CCTV** tepat di bawah **Dataset**; hapus **semua** jarak grup (`nav-group-start` dari template + CSS) sehingga semua item memakai `gap:4px`.
+1. **Tab bergaya browser** untuk semua komponen tab: `Identify | Stream` (Playground) dan `Assign | New` (Training).
+   - Gaya: sudut atas membulat, tab aktif menyatu dengan panel (latar sama, border atas/kiri/kanan, **tanpa** border bawah), tab non-aktif transparan + teks muted, jarak antar tab kecil (2–4px), `:focus-visible` tetap terlihat, `prefers-reduced-motion` dihormati.
+   - Satu komponen CSS (`.tabs`/`.tab`), dipakai ulang oleh kedua halaman — hapus `.review-tabs`/`.review-tab` yang terpisah.
+2. Sidebar: menu **CCTV** tepat di bawah **Dataset**; hapus **semua** jarak grup (`nav-group-start` dari template + CSS) sehingga semua item memakai `gap:4px`.
 2. **Dua halaman terpisah** (param `page`/`per_page`/`q`/`format=json` tetap standar, tanpa konflik):
    - `GET /cctv` → tabel **CCTV servers** + form tambah server **beserta kamera pertama** (satu transaksi).
    - `GET /cctv/cameras` → tabel **Cameras** + form tambah kamera (dropdown server).
@@ -38,7 +44,11 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - Server: `name`, `host`, `port`, checkbox `use_credentials`, `username`, `password`, `callback_url`, `callback_secret`. Password **kosong = pertahankan yang lama**. `use_credentials` dimatikan → `username`/`password_enc` dikosongkan (setara "clear"). Form tidak pernah menampilkan password. (Checkbox `clear_password` sebelumnya **digantikan** oleh `use_credentials`.)
    - Kamera: `server_id`, `name`, `format`, `path`, `url_override`.
    - Uniqueness saat edit memakai aturan yang sama (server: nama global unik; kamera: unik per server).
-6. **Callback** (kontrak tetap): satu objek per kejadian, berisi info server + kamera, **satu foto frame penuh**, dan array `faces`.
+6. **Stream bertingkat di Playground**: tab luar `Identify | Stream`; di dalam `Stream` ada tab `WebRTC | CCTV`.
+   - **WebRTC** = perilaku sekarang (kamera browser → `/ws/stream`).
+   - **CCTV** = dropdown **Server** → dropdown **Camera** (terisi setelah server dipilih) → tombol `Start`/`Stop` → video RTSP diputar di browser lewat WebRTC, dengan deteksi wajah + box/nama + callback.
+   - Dropdown di-disabled saat streaming; tanpa server/kamera → tombol `Start` disabled + pesan.
+7. **Callback** (kontrak tetap): satu objek per kejadian, berisi info server + kamera, **satu foto frame penuh**, dan array `faces`.
    - **Dipicu hanya bila minimal satu wajah `status="MATCH"`.** Frame yang seluruhnya UNKNOWN **tidak** menghasilkan baris outbox. Wajah UNKNOWN pada frame yang punya MATCH tetap ikut di `faces`.
    ```json
    POST <callback URL>
@@ -283,6 +293,8 @@ Catatan migrasi:
 | POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah; `use_credentials` dimatikan → kredensial dikosongkan |
 | POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
 | POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server; tanpa kamera → toast `No cameras to test for this server` (tombol juga disabled) |
+| GET | `/cctv/servers/{id}/cameras` | sesi | JSON daftar kamera milik server (`{data:[{id,name,format}]}`) untuk dropdown Playground CCTV |
+| GET | `/ws/stream/cctv` | sesi **atau** API key (WebSocket) | streaming CCTV passthrough H264 + hasil deteksi |
 | GET | `/cctv/servers/{id}/callbacks` | sesi | halaman tabel callback server tsb (`?format=json` untuk refresh) |
 | GET | `/cctv/callbacks/{id}` | sesi | payload JSON lengkap (JSON respons untuk aksi View) |
 | POST | `/cctv/servers/{id}/callbacks/retry` | sesi + origin | retry semua `failed` milik server itu |
@@ -421,6 +433,68 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 **Belum dipanggil pipeline**: integrasi CCTV → deteksi → `notifyCCTV` tetap pekerjaan terpisah. Pada PLAN ini dispatcher + worker diuji dengan `httptest.Server`.
 
 ### 3.7 UI
+
+**3.7a Komponen tab bergaya browser**
+- `web/src/app.css`: satu set `.tabs`/`.tab` (gaya browser) menggantikan gaya garis bawah sekarang, dan **hapus** `.review-tabs`/`.review-tab`.
+  ```css
+  .tabs { display:flex; gap:2px; padding-left:4px; border-bottom:1px solid var(--line); }
+  .tab  { border:1px solid transparent; border-bottom:0; border-radius:10px 10px 0 0;
+          background:transparent; color:var(--muted); padding:9px 16px; min-height:40px;
+          margin-bottom:-1px; font:inherit; font-weight:600; cursor:pointer; }
+  .tab:hover:not(.is-active) { background:rgba(127,127,127,.10); }
+  .tab.is-active { background:var(--panel); border-color:var(--line);
+                   border-bottom-color:var(--panel); color:var(--text); }
+  .tab:focus-visible { outline:none; box-shadow:0 0 0 3px rgba(47,107,255,.25); }
+  ```
+- `web/src/tabs.js` (baru): `initTabs(root)` generik — memasang listener pada `[data-tabs]`, memindah `is-active`, `aria-selected`, `hidden` pada `[data-panel]`; idempoten (aman `htmx:afterSwap`). Menggantikan logika tab di `stream.js` dan `training.js`.
+- Training: ganti `class="review-tab"`/`review-tabs` → `tab`/`tabs`, `data-review-tab` → `data-tab`; `training.js` tinggal memanggil `initTabs`.
+- Playground: tab luar memakai `data-tabs` + `data-panel`.
+
+**3.7b Playground: tab bertingkat WebRTC | CCTV**
+- Struktur template:
+  ```html
+  <div class="tabs" data-tabs="identify-stream">
+    <button data-tab="identify">Identify</button>
+    <button data-tab="stream">Stream</button>
+  </div>
+  <section data-panel="identify"> … form unggah … </section>
+  <section data-panel="stream">
+    <div class="tabs tabs-inner" data-tabs="stream-source">
+      <button data-tab="webrtc">WebRTC</button>
+      <button data-tab="cctv">CCTV</button>
+    </div>
+    <div data-panel="webrtc"> … kontrol kamera browser (sekarang) … </div>
+    <div data-panel="cctv">
+      <form class="row" data-cctv-form>
+        <label>Server <select name="server_id" data-cctv-server>…</select></label>
+        <label>Camera <select name="camera_id" data-cctv-camera disabled>…</select></label>
+        <button class="primary" type="button" data-cctv-start>Start</button>
+        <button class="btn-ghost" type="button" data-cctv-stop hidden>Stop</button>
+        <span class="muted" data-cctv-status></span>
+      </form>
+      <div class="stream-stage"><video data-cctv-video playsinline autoplay muted hidden></video><canvas data-cctv-canvas></canvas></div>
+    </div>
+  </section>
+  ```
+- `web/src/cctv-stream.js` (baru):
+  - Saat `data-cctv-server` berubah → `fetch('/cctv/servers/'+id+'/cameras?format=json')` → isi dropdown kamera (kosongkan & disable bila server tanpa kamera).
+  - `Start` → buka `WS /ws/stream?camera_id=…` (lihat 3.8), kirim offer/ICE seperti mode WebRTC, terima `answer`/`ready`, pasang `srcObject` ke `<video>`, gambar box dari data channel `results` ke `<canvas>`.
+  - `Stop` → tutup WS/pc + sembunyikan video.
+  - Status teks: `Select a server`, `Select a camera`, `Connecting…`, `Streaming`, `Stream stopped`, `Camera unreachable`.
+- Server dropdown berisi `servers` + jumlah kamera; kamera dropdown didelegasikan ke endpoint baru `GET /cctv/servers/{id}/cameras?format=json`.
+
+**3.7c CCTV stream backend (passthrough H264)**
+- Endpoint baru: `GET /ws/stream/cctv?camera_id=<id>` (WebSocket, sesi atau API key).
+- Alur:
+  1. Ambil kamera + server; bangun URL RTSP lewat `cameraURL(server, camera)`.
+  2. `ffmpeg -rtsp_transport tcp -i <url> -an -c:v copy -f rtp rtp://127.0.0.1:<port>` **atau** pipe ke `pion` lewat `ffmpeg … -f rtp -` sesuai keputusan passthrough.
+  3. Teruskan paket RTP H264 ke `TrackLocalStaticRTP` milik peer (browser menerima video langsung, tanpa decode di server).
+  4. **Deteksi**: jalankan ffmpeg kedua untuk frame (decode → rgb24, fps `stream_fps`, maks `stream_max_faces`) → `matchFace` → data channel `results` (sama seperti kamera) → `notifyCCTV` bila ada MATCH → catat `identify_logs` (`source='cctv'`, 1 baris/sesi).
+  5. Sesi unik per identitas (sama seperti WebRTC); `Stop` menutup proses ffmpeg.
+- Bila kamera bukan H264 → kirim WS `{"type":"error","message":"camera codec not H264"}` (tanpa transcode, sesuai keputusan).
+- Dockerfile: `ffmpeg` sudah ada; tambah `libx264`? tidak perlu untuk passthrough.
+
+### 3.8 UI
 - `views/app/cctv.html` (servers): **ringkasan antrean callback** di atas tabel (`Pending: n · Failed: n`) + tombol **`Retry failed`** (POST `/cctv/callbacks/retry`), dari `CountCCTCallbacks()`, form `name`, `host`, `port`, checkbox **`Use credentials`** (di atas `username`, **default tidak dicentang**), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi **Callbacks**/Edit/Test/Delete).
   - JS kecil (`web/src/cctv.js`): checkbox `Use credentials` men-toggle `disabled` pada `username` + `password`; format kamera men-toggle `required` pada `path` vs `url_override`.
 - `views/app/cctv-callbacks.html`: judul + nama server, ringkasan `Pending/Failed`, tombol `Retry failed`, **pencarian teks + dropdown status** (`All`/`Pending`/`Sent`/`Failed` → `?status=`) di toolbar datatable, datatable (`Created`, `Status`, `Attempts`, `Next attempt`, `Last error`, `Payload`, aksi `View`/`Retry`), tautan kembali ke `/cctv`.
@@ -431,7 +505,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto penuh ≤1280 px, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackBoxScaled` (box mengikuti skala photo, bukan frame asli), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto penuh ≤1280 px, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackBoxScaled` (box mengikuti skala photo, bukan frame asli), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/cctv` aksi `Callbacks` membuka `/cctv/servers/{id}/callbacks` dan hanya memuat baris server itu; klik `View` menampilkan JSON payload; `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -445,10 +519,12 @@ flowchart TD
     F6 --> F7["F7 — Sidebar: CCTV + Documentation, hapus nav-group-start"]
     F7 --> F7a["F7a — Halaman /documentation"]
     F5 --> F8["F8 — E2E + verifikasi penuh + snapshot + commit"]
-    F7a --> F8
+    F7a --> F9["F9 — Tab gaya browser"]
+    F9 --> F10["F10 — Playground CCTV stream"]
+    F10 --> F8
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F0,F1,F2,F3,F4,F5,F6,F7,F7a,F8 todo
+    class F0,F1,F2,F3,F4,F5,F6,F7,F7a,F9,F10,F8 todo
 ```
 
 ## 3.9 Pekerjaan pendukung: pisahkan kode migrasi ke `internal/store/migration.go`
@@ -474,7 +550,9 @@ Rencana pemisahan:
 - [ ] F6 — Template: `cctv.html` (servers, ringkasan `Pending/Failed` + `Retry failed`, form tambah + kamera pertama, checkbox `Use credentials`, aksi **Callbacks**/Edit/Test/Delete) + `cctv-cameras.html` + `cctv-callbacks.html` (pencarian + filter status) + dua form edit + `web/src/cctv.js`; tautan antar halaman
 - [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, **tombol Documentation di atas Logout**, hapus `nav-group-start` (template + CSS)
 - [ ] F7a — Halaman `/documentation`: route + template statis `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
-- [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv`, `/cctv/cameras`, form edit, dan `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
+- [ ] F9 — Tab bergaya browser: `app.css` (`.tabs`/`.tab` baru, hapus `.review-tabs`/`.review-tab`) + `web/src/tabs.js` generik; Training & Playground memakai `data-tabs`/`data-panel`
+- [ ] F10 — Playground CCTV: tab bertingkat `WebRTC | CCTV`, dropdown server→kamera (`GET /cctv/servers/{id}/cameras`), `web/src/cctv-stream.js`, endpoint `GET /ws/stream/cctv` (ffmpeg passthrough H264 → pion, detector terpisah, `source='cctv'`, `notifyCCTV`)
+- [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/playground` (tab WebRTC & CCTV), `/training` (tab), `/cctv`, `/cctv/cameras`, form edit, `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
 ## 5. Risiko
 1. **Kredensial tersimpan**: enkripsi kunci dari `JWT_SECRET`. Bila secret berubah, kredensial lama tidak terbaca → pesan jelas + admin menimpa password. Tidak ada jalur dekripsi tanpa secret.
@@ -486,6 +564,8 @@ Rencana pemisahan:
 6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan tiap baris berhenti setelah 3 percobaan; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
+6j. **CCTV passthrough hanya H264**: kamera H265/MJPEG tidak bisa diputar tanpa transcode (ditolak dengan pesan jelas). Dummy kita H264, jadi jalur ini teruji.
+6k. **Dua proses ffmpeg per sesi CCTV** (satu passthrough RTP, satu decode untuk deteksi) → CPU + memori naik. Mitigasi: sesi unik per identitas, `stream_fps` & `stream_max_faces` dari settings, `Stop` membunuh keduanya.
 6h. **Frame tanpa MATCH tidak dilaporkan**: orang tak dikenal di CCTV tidak pernah muncul di callback (keputusan produk). Bila nanti perlu, tambahkan opsi per server `notify_unknown`.
 6i. **`box` vs frame asli**: koordinat mengacu ke `photo` yang sudah diskalakan; integrator yang memakai frame asli harus menghitung rasio sendiri (`box * frameWidth / photoWidth`).
 6g. **Hapus server menghapus callback `pending`**: event yang belum terkirim hilang permanen tanpa jejak. Mitigasi: dialog konfirmasi menyebut jumlah callback terdampak, dan halaman callback menampilkan `Pending` sehingga admin melihat sebelum menghapus.
@@ -528,7 +608,12 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5m. **Hapus server = hapus kamera + semua callback** (FK CASCADE), termasuk `pending`; dialog konfirmasi menyebut jumlah keduanya.
 5n. **`photo` dihapus dari payload setelah `sent`** (key `photo` hilang, `"photo_dropped": true` di level atas); baris `pending`/`failed` tetap menyimpan foto agar retry identik.
 5o. **Tabel callback punya filter status** (`?status=pending|sent|failed`) di samping pencarian teks.
+5r. **Stream bertingkat**: tab luar `Identify | Stream`; di dalam `Stream` ada `WebRTC | CCTV`.
+5s. **CCTV diputar lewat WebRTC passthrough H264** (`ffmpeg -c:v copy` → pion), bukan transcode; codec non-H264 ditolak dengan pesan.
+5t. **CCTV tetap dideteksi**: box/nama digambar di canvas, MATCH memicu `notifyCCTV`, dan `identify_logs` dicatat `source='cctv'` (1 baris/sesi).
+5u. **Kontrol CCTV**: dropdown Server → dropdown Camera (disabled sampai server dipilih) → `Start`/`Stop`; dropdown disabled saat streaming.
 5p. **Documentation memuat kontrak callback** (format body, `X-Sawang-Signature` + contoh verifikasi, retry, halaman callback).
+5q. **Tab bergaya browser** (Chrome-like) dipakai untuk semua komponen tab: satu `.tabs`/`.tab` di `app.css` + `web/src/tabs.js` generik; `.review-tabs`/`.review-tab` dihapus.
 5l. **Format pengiriman callback** mengikuti tabel kontrak di §3.6 (method, header, timeout, body) — tidak boleh ditambah field tanpa memperbarui bagian itu.
 6. **Kredensial tidak pernah keluar**: tidak ada di DTO/JSON/HTML/log; kolom URL di tabel disamarkan (`rtsp://***:***@host:554/...`).
 7. **Edit tersedia** untuk server dan kamera. Pada form edit server, `password` kosong berarti **tidak diubah** (form tidak pernah menampilkan nilai lama).

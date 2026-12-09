@@ -110,6 +110,12 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 ### 3.1 Skema database (v4 → v5, aditif)
 
 ```sql
+-- persons: kolom key ditambahkan (SQLite tidak bisa ADD COLUMN ... UNIQUE)
+ALTER TABLE persons ADD COLUMN key VARCHAR(64) NOT NULL DEFAULT '';
+-- 1) backfill dulu (Go, bukan SQL): key = slug(name), bentrok -2/-3, kosong -> key-<id8>
+-- 2) baru buat unique index; kalau dibuat sebelum backfill semua baris '' dan bentrok
+CREATE UNIQUE INDEX IF NOT EXISTS persons_key ON persons(key);
+
 CREATE TABLE IF NOT EXISTS cctv_servers (
   id              VARCHAR(36) PRIMARY KEY,            -- UUIDv7
   name            VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
@@ -139,7 +145,7 @@ CREATE TABLE IF NOT EXISTS cameras (
 CREATE TABLE IF NOT EXISTS cctv_callbacks (
   id              VARCHAR(36) PRIMARY KEY,            -- UUIDv7
   server_id       VARCHAR(36) NOT NULL REFERENCES cctv_servers(id) ON DELETE CASCADE,  -- hapus server = hapus callbacks
-  payload         TEXT NOT NULL,                      -- JSON array (multi-face), tanpa kredensial
+  payload         TEXT NOT NULL,                      -- JSON objek (server+camera+photo+faces[]), tanpa kredensial
   status          VARCHAR(16) NOT NULL DEFAULT 'pending',  -- pending | sending | sent | failed
   attempts        INTEGER NOT NULL DEFAULT 0,
   last_error      TEXT NOT NULL DEFAULT '',

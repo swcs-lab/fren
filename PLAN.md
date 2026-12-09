@@ -252,13 +252,14 @@ flowchart TD
 
 Rencana pemisahan:
 1. Buat `internal/store/migration.go` (package `store`) berisi: `schemaVersion`, konstanta skema (`schemaV5` setelah F1; sementara tetap `schemaV4`), `migrate()`, `createSchema()`, `migrateLegacy()`.
+   - **Rename** `internal/store/migrate_v4_test.go` → `internal/store/migration_test.go` (isi tetap sama; hanya nama file yang mengikuti nama file sumbernya).
 2. `internal/store/store.go` hanya menyisakan tipe, `Open`, `Close`, dan CRUD; tidak ada `CREATE TABLE`/`PRAGMA`.
-3. Tidak ada perubahan perilaku: isi fungsi dipindah apa adanya (tanpa refactor tambahan), test migrasi lama (`migrate_v4_test.go`) tetap jalan tanpa diubah.
+3. Tidak ada perubahan perilaku: isi fungsi dipindah apa adanya (tanpa refactor tambahan); test migrasi dipindah nama menjadi `migration_test.go` dengan isi tidak diubah.
 4. Verifikasi: `go build ./...`, `make test`, `./test.sh` 9/9; diff harus menunjukkan pemindahan (bukan penulisan ulang) — fungsi identik sebelum/sesudah.
 5. Urutan: dikerjakan **sebelum F1** agar F1 menyentuh satu file saja.
 
 ## 4. Fase
-- [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
+- [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
 - [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
@@ -280,7 +281,7 @@ Rencana pemisahan:
 8. **Masking URL**: pastikan password tidak bocor lewat HTML, JSON datatable, log ffprobe, atau pesan error (`url.Error` bisa memuat URL lengkap → harus disanitasi sebelum ditampilkan).
 9. **Dua halaman**: menambah kamera butuh server yang sudah ada. Bila belum ada server, halaman `/cctv/cameras` menampilkan pesan + tautan ke `/cctv`, dan form tambah kamera disembunyikan.
 10. **`url_override` untuk RTMP/HTTP/HLS**: pengguna harus tahu URL lengkap; validasi menolak skema yang tidak cocok dengan `format`.
-11. **Pemindahan kode migrasi**: risiko salah salin/ubah isi saat memindah. Mitigasi: pindah apa adanya, `git diff` hanya menambah/menghapus file, test migrasi lama tidak diubah, dan `./test.sh` 9/9 sebagai bukti tidak ada regresi data.
+11. **Pemindahan kode migrasi + rename test**: `migrate_v4_test.go` → `migration_test.go`; isi test tidak diubah, hanya nama file, agar sejajar dengan `migration.go`. Risiko salah salin/ubah isi saat memindah. Mitigasi: pindah apa adanya, `git diff` hanya menambah/menghapus file, test migrasi lama tidak diubah, dan `./test.sh` 9/9 sebagai bukti tidak ada regresi data.
 
 ## 6. Pertanyaan terbuka
 Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, dan di bawah ini.

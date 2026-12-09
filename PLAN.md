@@ -44,9 +44,12 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    X-Sawang-Signature: sha256=<hex hmac-sha256(secret, body)>   // hanya bila secret diisi
 
    [{"camera_id":"…","camera_name":"…","person_id":"…","person_name":"…",
-     "distance":0.31,"status":"MATCH","captured_at":"RFC3339","box":{"x":1,"y":2,"w":3,"h":4}}]
+     "distance":0.31,"status":"MATCH","captured_at":"RFC3339",
+     "photo":"data:image/jpeg;base64,<crop wajah>",
+     "box":{"x":1,"y":2,"w":3,"h":4}}]
    ```
    Satu request per kejadian; body selalu **array** (multi-face), walau hanya satu wajah.
+   - **`photo` = crop wajah JPEG (quality 85) di-encode base64 dengan prefix `data:image/jpeg;base64,`**, dipotong ke sisi maksimal 256 px sebelum encode agar payload wajar. Bila crop gagal, elemen dikirim tanpa `photo` (bukan gagal total).
    - **`captured_at` adalah waktu kejadian (deteksi + match), bukan waktu retry.** Nilai ini dibekukan di payload JSON saat enqueue, sehingga percobaan ke-2/ke-3 dan retry manual tetap mengirim timestamp asli.
    - **Jumlah wajah per body dibatasi `settings.stream_max_faces`** (1–20, default 3) — setting yang sama dengan batas wajah per frame stream. Kelebihan dipotong dan dicatat (`cctv: payload trimmed n=… max=…`).
 7. Callback dikirim lewat **outbox + worker**:
@@ -271,7 +274,7 @@ Catatan migrasi:
 - `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`, `menuDescriptions["documentation"] = "How to use Sawang Face Recognition."`
 
 ### 3.5a Halaman dokumentasi (`/documentation`)
-- Route `GET /documentation` (sesi), template `views/app/documentation.html`, **tanpa** query DB.
+- Route `GET /documentation` (sesi), template **statis** `views/app/documentation.html`, **tanpa** query DB dan tanpa editor (perubahan lewat commit/deploy).
 - Sidebar: tombol **Documentation** di atas **Logout** (di luar `<nav>`, sejajar dengan form Logout).
 - Isi (bahasa Inggris, satu halaman, gunakan `<section class="card">` + daftar bernomor, tanpa gambar eksternal):
   1. **Getting started** — login, password default, ganti password di Settings.
@@ -293,7 +296,7 @@ Catatan migrasi:
 - `func (s *Server) notifyCCTV(serverID string, matches []cctvMatch) error`:
   - baca server; bila `callback_url` kosong → return nil (tidak ada baris outbox).
   - potong `matches` sampai `stream_max_faces` wajah (bila lebih, catat log).
-  - marshal **array** (walau 1 elemen), tanpa kredensial; tiap elemen membawa `captured_at` asli kejadian.
+  - marshal **array** (walau 1 elemen), tanpa kredensial; tiap elemen membawa `captured_at` asli kejadian dan `photo` base64 (bila crop berhasil).
   - `EnqueueCCTCallback(serverID, payload)` — **tidak ada HTTP di sini**; payload dibekukan sehingga retry mengirim timestamp yang sama.
   - error hanya di-log (`cctv: enqueue failed …`), tidak memblokir pemanggil.
 
@@ -324,7 +327,7 @@ Catatan migrasi:
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, array body, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, array body, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (crop 256 px, prefix data URI, crop gagal → elemen tetap terkirim tanpa `photo`), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -366,7 +369,7 @@ Rencana pemisahan:
 - [ ] F5 — `cctv_callback.go` (enqueue outbox) + `cctv_worker.go` (tick 2s, klaim CAS `pending`→`sending`, reset stale 1 menit, retry 3x jeda 5s untuk semua non-2xx, HMAC opsional, timeout 5s per percobaan) + store method outbox (`Claim/ResetStale/Mark*/Count`) + `RetryFailedCCTCallbacks` + prune 7 hari di scheduler; test `httptest`
 - [ ] F6 — Template: `cctv.html` (servers, ringkasan `Pending/Failed` + tombol `Retry failed`, form tambah + kamera pertama, checkbox `Use credentials`) + `cctv-cameras.html` + dua form edit + `web/src/cctv.js` (toggle disabled/required); aksi Edit/Test (ffprobe 5s)/Delete; tautan antar halaman
 - [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, **tombol Documentation di atas Logout**, hapus `nav-group-start` (template + CSS)
-- [ ] F7a — Halaman `/documentation`: route + `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
+- [ ] F7a — Halaman `/documentation`: route + template statis `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
 - [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv`, `/cctv/cameras`, form edit, dan `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
 ## 5. Risiko
@@ -379,6 +382,7 @@ Rencana pemisahan:
 6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan tiap baris berhenti setelah 3 percobaan; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
+6f. **Foto ikut terkirim**: `photo` base64 membuat payload ~20–60 KB per wajah dan **data biometrik keluar dari server** ke endpoint milik admin. Mitigasi: crop dibatasi 256 px, quality 85, maksimal `stream_max_faces` wajah, dan callback hanya dikirim bila `callback_url` diisi. Endpoint penerima harus diperlakukan sebagai sistem tepercaya.
 6d. **Payload dipotong ke `stream_max_faces`**: kejadian dengan wajah lebih banyak kehilangan sebagian di callback (tercatat di log). Bila butuh semua, naikkan setting (maks 20).
 6e. **`Retry failed` mengirim ulang semua baris gagal sekaligus**: bisa membanjiri backend tujuan saat tombol ditekan. Mitigasi: worker tetap memproses 10 baris per tick dengan jeda 5 detik antar percobaan.
 6c. **Retry untuk 4xx**: semua non-2xx diulang 3x. Konsekuensi: error permanen (400/404) memakan 3 x 5 detik + jeda. Diterima karena aturannya paling sederhana.
@@ -406,6 +410,9 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5e. **Jumlah wajah per callback dibatasi `settings.stream_max_faces`** (1–20, default 3), bukan angka baru.
 5f. **`callback_url` kosong saat pengiriman** → langsung `failed` (`last_error='callback url empty'`), `attempts` tidak dinaikkan.
 5g. **Retry manual** mengembalikan semua `failed` → `pending` (attempts=0) tanpa mengubah payload.
+5h. **Body callback menyertakan `photo`** (crop wajah JPEG quality 85, sisi maks 256 px, `data:image/jpeg;base64,…`). Payload (termasuk foto) dibekukan saat enqueue sehingga retry mengirim foto yang sama.
+5i. **Isi Documentation = template statis** `views/app/documentation.html`; perubahan lewat commit/deploy, tanpa tabel atau editor.
+5j. **UI antrean callback cukup ringkasan** (`Pending: n · Failed: n` + `Retry failed`); detail error hanya di log.
 5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh scheduler harian 04:00; baris `pending` tidak pernah dipangkas.
 6. **Kredensial tidak pernah keluar**: tidak ada di DTO/JSON/HTML/log; kolom URL di tabel disamarkan (`rtsp://***:***@host:554/...`).
 7. **Edit tersedia** untuk server dan kamera. Pada form edit server, `password` kosong berarti **tidak diubah** (form tidak pernah menampilkan nilai lama).

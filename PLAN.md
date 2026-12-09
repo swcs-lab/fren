@@ -1,123 +1,195 @@
-# PLAN — Menu CCTV (registry kamera + tes koneksi) dan rapikan jarak sidebar
+# PLAN — Menu CCTV: server registry, kamera per server, callback multi-face
 
 Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (snapshot point 1-7).
 
 ## 1. Konteks
 
-- **CCTV**: belum ada tempat menyimpan sumber kamera. Stream Playground saat ini hanya dari `getUserMedia` browser; sumber eksternal (RTSP/RTMP/HLS) belum punya registry. Dummy RTSP sudah tersedia dan **terverifikasi hidup**: `rtsp://127.0.0.1:8554/cctv1` → `ffprobe` melaporkan `h264 1280x720`.
-- **Sidebar**: ada jarak ekstra sebelum `API Keys` dan sebelum `Settings` karena keduanya memakai kelas `.nav-group-start` (`web/src/app.css:45` → `margin-top:12px`). Setelah menu **Evaluate** dan **Origins** terlihat celah yang tidak konsisten dibanding jarak antar-menu lain (`gap:4px` di `.nav`).
-- Pola CRUD yang sudah ada (Origins) memakai datatable + `buildDT` + `confirmForm`, jadi halaman CCTV mengikuti pola yang sama, bukan pola baru.
-- `schemaVersion` saat ini **4** (`internal/store/store.go:18`); tabel baru butuh migrasi aditif v4 → v5 tanpa rebuild.
+- Belum ada tempat menyimpan sumber kamera eksternal. Stream Playground hanya memakai `getUserMedia` browser.
+- Dummy RTSP sudah tersedia dan **terverifikasi hidup**: `rtsp://127.0.0.1:8554/cctv1` → `ffprobe`: `h264 1280x720`.
+- Kebutuhan disepakati: dua tingkat data. **Server** (grup kamera dari satu perangkat/DVR, menyimpan kredensial) → **kamera** (anggota server). Saat ada wajah di CCTV yang cocok dengan dataset, server mengirim **POST ke callback endpoint** milik server tersebut, body berupa **array** (multi-face).
+- Standar kredensial mengikuti Hikvision: RTSP `rtsp://<user>:<pass>@<host>:<port>/Streaming/Channels/<channel>`, channel default `101`, port default `554`. Kamera menyimpan `channel`; URL penuh bisa di-override untuk merek lain.
+- Pola CRUD yang ada (Origins, Dataset) memakai `buildDT` + `confirmForm`, jadi halaman CCTV mengikuti pola yang sama.
+- `schemaVersion` saat ini **4** (`internal/store/store.go:18`). Dua tabel baru → migrasi aditif ke **5**.
+- Sidebar masih memakai `.nav-group-start` (`app.css:45` → `margin-top:12px`) yang membuat celah setelah **Evaluate** dan **Origins**. Diminta dihapus agar semua item berjarak sama.
 
 ## 2. Tujuan
 
-1. Menu **CCTV** di sidebar, tepat **di bawah Dataset**.
-2. Halaman `/cctv`: form tambah (nama, format dropdown, URL) + **datatable** (Nama, Format, URL, Ditambahkan, Aksi).
-3. Format berupa dropdown: `RTSP`, `RTMP`, `HTTP`, `HLS`. URL divalidasi sesuai skema (`rtsp://`, `rtmp://`, `http(s)://`).
-4. Aksi per baris: **Test** (ffprobe, tampil toast kodec/resolusi atau pesan error) dan **Delete** (dialog konfirmasi reusable).
-5. Nama unik (case-insensitive) → duplikat ditolak dengan pesan jelas.
-6. Sidebar: **hapus semua jarak grup** — `nav-group-start` dihapus dari template dan CSS; semua item memakai `gap:4px` yang sama.
-7. Semua teks UI berbahasa Inggris (aturan repo).
-8. Tidak mengubah Stream Playground pada pekerjaan ini (CCTV hanya registry + tes koneksi). Integrasi CCTV → Stream direncanakan terpisah.
+1. Sidebar: menu **CCTV** tepat di bawah **Dataset**; hapus **semua** jarak grup (`nav-group-start` dari template + CSS) sehingga semua item memakai `gap:4px`.
+2. Halaman `/cctv` menampilkan **dua bagian berurutan**: (a) tabel **CCTV servers**, (b) tabel **Cameras**.
+3. **Server** punya form: `name`, `host`, `port` (default 554), `username`, `password`, `callback URL`, `callback secret` (opsional).
+   - Kredensial disimpan **terenkripsi** (AES-256-GCM, kunci turunan `JWT_SECRET`), **tidak pernah** dikembalikan ke UI/log; form hanya bisa menimpa, bukan membaca.
+4. **Kamera** punya form: `server` (dropdown), `name`, `format` (dropdown `RTSP`/`RTMP`/`HTTP`/`HLS`), `channel` (untuk RTSP Hikvision, default `101`), `URL override` (opsional; bila diisi, dipakai apa adanya).
+5. Aksi per baris: **Test** (server: `ffprobe` ke URL kamera pertamanya; kamera: `ffprobe` ke URL hasil bangun), **Delete** (dialog konfirmasi).
+6. **Callback** (kontrak tetap): saat pipeline CCTV menemukan wajah yang MATCH, kirim
+   ```json
+   POST <callback URL>
+   Content-Type: application/json
+   X-Sawang-Signature: sha256=<hex hmac-sha256(secret, body)>   // hanya bila secret diisi
+
+   [{"camera_id":"…","camera_name":"…","person_id":"…","person_name":"…",
+     "distance":0.31,"status":"MATCH","captured_at":"RFC3339","box":{"x":1,"y":2,"w":3,"h":4}}]
+   ```
+   Satu request per kejadian; body selalu **array** (multi-face), walau hanya satu wajah.
+7. Callback dikirim melalui dispatcher dengan timeout **5 detik**, **tanpa retry**, gagal dicatat ke log (`cctv: callback failed …`) tanpa memblokir pipeline.
+8. Semua teks UI berbahasa Inggris; tidak ada secret di DTO/log.
 
 ## 3. Perubahan (rencana teknis)
 
 ### 3.1 Skema database (v4 → v5, aditif)
 
 ```sql
-CREATE TABLE IF NOT EXISTS cameras (
-  id         VARCHAR(36) PRIMARY KEY,             -- UUIDv7
-  name       VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
-  format     VARCHAR(16) NOT NULL,                -- rtsp | rtmp | http | hls
-  url        VARCHAR(512) NOT NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE IF NOT EXISTS cctv_servers (
+  id              VARCHAR(36) PRIMARY KEY,            -- UUIDv7
+  name            VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
+  host            VARCHAR(255) NOT NULL,
+  port            INTEGER NOT NULL DEFAULT 554,
+  username        VARCHAR(64) NOT NULL DEFAULT '',
+  password_enc    TEXT NOT NULL DEFAULT '',           -- AES-256-GCM, base64(nonce|ciphertext)
+  callback_url    VARCHAR(512) NOT NULL DEFAULT '',
+  callback_secret TEXT NOT NULL DEFAULT '',
+  created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS cameras (
+  id            VARCHAR(36) PRIMARY KEY,              -- UUIDv7
+  server_id     VARCHAR(36) NOT NULL REFERENCES cctv_servers(id) ON DELETE CASCADE,
+  name          VARCHAR(64) NOT NULL UNIQUE COLLATE NOCASE,
+  format        VARCHAR(16) NOT NULL,                 -- rtsp | rtmp | http | hls
+  channel       VARCHAR(16) NOT NULL DEFAULT '101',
+  url_override  VARCHAR(512) NOT NULL DEFAULT '',
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS cameras_server ON cameras(server_id);
 CREATE INDEX IF NOT EXISTS cameras_created ON cameras(created_at);
+CREATE INDEX IF NOT EXISTS cctv_servers_created ON cctv_servers(created_at);
 ```
 
 ```mermaid
 erDiagram
-    cameras {
+    cctv_servers ||--o{ cameras : "memiliki"
+
+    cctv_servers {
         VARCHAR(36) id PK
         VARCHAR(64) name UK "unik, case-insensitive, 1-64 char"
+        VARCHAR(255) host
+        INTEGER port "default 554"
+        VARCHAR(64) username
+        TEXT password_enc "AES-256-GCM, base64(nonce|ciphertext)"
+        VARCHAR(512) callback_url "http(s) saja, boleh kosong"
+        TEXT callback_secret "HMAC-SHA256 opsional"
+        DATETIME created_at
+    }
+    cameras {
+        VARCHAR(36) id PK
+        VARCHAR(36) server_id FK "ON DELETE CASCADE"
+        VARCHAR(64) name UK "unik, case-insensitive"
         VARCHAR(16) format "rtsp | rtmp | http | hls"
-        VARCHAR(512) url "skema harus cocok dengan format"
+        VARCHAR(16) channel "default 101 (Hikvision)"
+        VARCHAR(512) url_override "bila diisi dipakai apa adanya"
         DATETIME created_at
     }
 ```
 
 Catatan migrasi:
 - `schemaVersion` 4 → **5**.
-- DB baru: `createSchema()` memuat definisi di atas.
-- DB v4 yang sudah ada: di `migrate()`, bila `v < 5` → jalankan `CREATE TABLE IF NOT EXISTS cameras` + index, lalu `PRAGMA user_version = 5`. **Tidak ada rebuild tabel** dan tidak menyentuh data lama.
-- Batas yang ditegakkan di kode (bukan SQL): `name` 1–64 char, `format` salah satu dari empat nilai, `url` ≤ 512 char dan skemanya cocok.
+- DB baru: `createSchema()` memuat kedua tabel + index.
+- DB v4 yang ada: di `migrate()`, bila `v < 5` → `CREATE TABLE IF NOT EXISTS …` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
+- Batas ditegakkan di kode: `name` 1–64, `format` ∈ empat nilai, `port` 1–65535, `channel` 1–4 digit, `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
 
-### 3.2 Store (`internal/store/store.go`)
-- `type Camera struct{ ID, Name, Format, URL string; CreatedAt time.Time }`
-- `CreateCamera(name, format, url string) (string, error)` — UUIDv7, error `ErrNotFound`/duplikat diteruskan sebagai error SQLite (dipetakan di handler jadi 409).
-- `ListCameras(page, size int, q string) ([]Camera, int, error)` — filter nama/URL.
-- `DeleteCamera(id string) error`.
-- `CameraByID(id string) (Camera, error)`.
-- Test: create + list + delete + duplikat nama.
+### 3.2 Enkripsi kredensial (`internal/auth/secret.go` baru)
+- `EncryptSecret(secret, plaintext string) (string, error)` dan `DecryptSecret(secret, encoded string) (string, error)`.
+- Kunci: `sha256(JWT_SECRET)` (32 byte) untuk AES-256-GCM; nonce acak 12 byte per enkripsi; output `base64(nonce||ciphertext||tag)`.
+- Bila `JWT_SECRET` berubah → kredensial lama tidak bisa didekripsi; **tidak** crash: `Test` pada kamera server itu mengembalikan error jelas ("credentials unreadable, re-enter password").
+- Tidak ada kredensial di DTO: response hanya `has_password: true/false`.
 
-### 3.3 Handler + route (`internal/api`)
+### 3.3 Store (`internal/store/store.go`)
+- `type CCTCServer struct{ ID, Name, Host string; Port int; Username, PasswordEnc, CallbackURL, CallbackSecret string; CreatedAt time.Time }`
+- `type Camera struct{ ID, ServerID, ServerName, Name, Format, Channel, URLOverride string; CreatedAt time.Time }`
+- CRUD: `CreateCCTCServer`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id)`, `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
+- `CreateCamera`, `ListCameras(page,size,q)` (join nama server), `CameraByID`, `DeleteCamera`.
+- Test: create/list/delete + duplikat nama + cascade (hapus server menghapus kameranya).
+
+### 3.4 URL builder (`internal/api/cctv.go`)
+- `cameraURL(server, camera) string`:
+  - bila `camera.URLOverride != ""` → pakai itu.
+  - `rtsp` → `rtsp://[user:pass@]host:port/Streaming/Channels/<channel>` (Hikvision; user/pass di-escape `url.UserPassword`).
+  - `rtmp` → `rtmp://[user:pass@]host:port/live/<name>`.
+  - `http`/`hls` → `http(s)://[user:pass@]host:port/<channel>`.
+  - Kredensial hanya dipakai saat membangun URL untuk ffprobe/pipeline; **tidak** pernah ditampilkan di UI (kolom URL di tabel menampilkan versi tersamarkan: `rtsp://***:***@host:554/…`).
+
+### 3.5 Handler + route (`internal/api`)
 | Method | Path | Auth | Isi |
 |---|---|---|---|
-| GET | `/cctv` | sesi | halaman + datatable (`?format=json` untuk refresh) |
-| POST | `/cctv` | sesi + origin | form `name`, `format`, `url` → 303 `/cctv` |
-| POST | `/cctv/{id}/delete` | sesi + origin | hapus baris |
-| POST | `/cctv/{id}/test` | sesi + origin | jalankan `ffprobe`, balas toast |
+| GET | `/cctv` | sesi | halaman: tabel servers + tabel cameras (`?format=json` per tabel) |
+| POST | `/cctv/servers` | sesi + origin | form server (name, host, port, username, password, callback_url, callback_secret) |
+| POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
+| POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server |
+| POST | `/cctv/cameras` | sesi + origin | form kamera (server_id, name, format, channel, url_override) |
+| POST | `/cctv/cameras/{id}/delete` | sesi + origin | hapus kamera |
+| POST | `/cctv/cameras/{id}/test` | sesi + origin | ffprobe ke URL kamera |
 
-- Validasi di handler: nama kosong/>64 → `?error=name`; format di luar daftar → `?error=format`; URL tidak cocok skema → `?error=url`; nama duplikat → `?error=duplicate`.
-- `menuDescriptions["cctv"]` = `"Manage camera sources (RTSP/RTMP/HLS) for streaming."`
-- Datatable: kolom `Name`, `Format`, `URL`, `Added`, aksi `Test` + `Delete`; `EmptyText` = "No cameras yet. Add one with the + button above."
+- Validasi → redirect `?error=name|format|url|port|duplicate|server`.
+- `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`
+- Test: `ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name,width,height -of default=nw=1 <url>` lewat `exec.CommandContext` dengan timeout **5 detik**; sukses → toast `Camera OK: h264 1280x720`; gagal → `Camera unreachable: <stderr ringkas>`; `ffprobe` tidak ada → `ffprobe not installed on server`.
 
-### 3.4 Tes koneksi (ffprobe)
-- Jalankan `ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name,width,height -of default=nw=1 -timeout 5000000 <url>` dengan `exec.CommandContext` dan timeout **5 detik**.
-- Sukses → toast `Camera OK: h264 1280x720`; gagal → toast `Camera unreachable: <stderr ringkas>`.
-- `ffprobe` berasal dari paket `ffmpeg` yang sudah ada di Dockerfile (Stream memakainya). Bila biner tidak ada → toast `ffprobe not installed on server`.
-- Tanpa menyimpan frame; hanya probe.
+### 3.6 Callback dispatcher (`internal/api/cctv_callback.go`)
+- `type cctvMatch struct{ CameraID, CameraName, PersonID, PersonName, Status string; Distance float64; CapturedAt time.Time; Box faceBox }`
+- `func (s *Server) notifyCCTV(serverID string, matches []cctvMatch)`:
+  - baca server; bila `callback_url` kosong → return.
+  - marshal **array** (walau 1 elemen).
+  - `http.Client{Timeout: 5s}`, POST `application/json`; bila `callback_secret` diisi → header `X-Sawang-Signature: sha256=<hmac hex>`.
+  - dijalankan di goroutine, **tanpa retry**; gagal → `log.Printf("cctv: callback failed url=%s err=%v", …)`; status non-2xx → log.
+  - body tidak memuat kredensial apa pun.
+- Dispatcher **belum** dipanggil pipeline (integrasi CCTV → pipeline stream = pekerjaan terpisah); pada PLAN ini ia diuji dengan `httptest.Server` penerima.
 
-### 3.5 Sidebar
-- `web/public/templates/layouts/app.html`: hapus kelas `nav-group-start` dari item `API Keys` dan `Settings`; tambahkan item **CCTV** tepat setelah `Dataset`.
-- `web/src/app.css`: hapus aturan `.nav-group-start{margin-top:12px}`.
-- Hasil: semua item berjarak sama (`gap:4px`).
+### 3.7 UI
+- `views/app/cctv.html`: dua `section.card`.
+  1. Server: form (`name`, `host`, `port`, `username`, `password`, `callback URL`, `callback secret`) + datatable (`Name`, `Host`, `Cameras`, `Callback`, `Added`, aksi Test/Delete).
+  2. Cameras: form (`server` dropdown, `name`, `format` dropdown, `channel`, `URL override`) + datatable (`Name`, `Server`, `Format`, `URL (masked)`, `Added`, aksi Test/Delete).
+- Sidebar: item **CCTV** setelah Dataset.
+- CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
-### 3.6 Test
-- **Go**: `TestCameraCRUD` (store), `TestCCTVValidation` (nama/format/url/duplikat), `TestCCTVPageRenders` (datatable + tombol Test/Delete).
-- **E2E**: buka `/cctv`, tambah kamera `cctv1` dengan `rtsp://127.0.0.1:8554/cctv1`, pastikan muncul di tabel, klik `Test` (bila server RTSP tersedia → toast OK; bila tidak → toast unreachable, keduanya diterima sebagai bukti jalur jalan), lalu `Delete` lewat dialog.
-- **E2E sidebar**: assert tidak ada `nav-group-start` dan jarak antar item seragam (computed `marginTop` semua item = 0).
+### 3.8 Test
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD`, `TestCameraCRUD` (+ cascade), `TestCameraURLBuilder` (Hikvision, override, escaping password), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (array body, signature benar, non-2xx tidak panic, timeout), `TestMigrateV4ToV5` (tabel lama utuh, `user_version=5`).
+- E2E: sidebar memuat CCTV; tambah server + kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
 flowchart TD
-    F1["F1 — Skema v5 + store cameras + test"] --> F2["F2 — Handler/route /cctv + validasi + menuDescriptions"]
-    F2 --> F3["F3 — Template cctv.html + datatable + Test(ffprobe)/Delete"]
-    F2 --> F4["F4 — Sidebar: hapus nav-group-start + item CCTV"]
-    F3 --> F5["F5 — E2E: CRUD, test koneksi, jarak sidebar seragam"]
-    F4 --> F5
-    F5 --> F6["F6 — Verifikasi penuh, snapshot, arsip, commit"]
+    F1["F1 — Skema v5: cctv_servers + cameras, migrasi aditif, test"] --> F2["F2 — auth: AES-GCM Encrypt/DecryptSecret + test"]
+    F2 --> F3["F3 — Store CRUD server & kamera (cascade) + test"]
+    F3 --> F4["F4 — Handler/route /cctv + URL builder + validasi"]
+    F4 --> F5["F5 — Callback dispatcher (POST array, HMAC, timeout 5s) + test"]
+    F4 --> F6["F6 — Template cctv.html (2 tabel) + Test(ffprobe)/Delete"]
+    F6 --> F7["F7 — Sidebar: menu CCTV + hapus nav-group-start"]
+    F5 --> F8["F8 — E2E + verifikasi penuh + snapshot + commit"]
+    F7 --> F8
 
     classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-    class F1,F2,F3,F4,F5,F6 todo
+    class F1,F2,F3,F4,F5,F6,F7,F8 todo
 ```
 
 ## 4. Fase
-- [ ] F1 — `store.go`: `cameras` + `schemaVersion = 5` + migrasi aditif v4→v5 + CRUD + test
-- [ ] F2 — `api.go`/`handlers.go`: route `/cctv` (list/add/delete/test), validasi, pesan error, `menuDescriptions["cctv"]`
-- [ ] F3 — `views/app/cctv.html` + datatable + aksi Test (ffprobe, timeout 5 dtk) & Delete (confirm dialog)
-- [ ] F4 — `layouts/app.html` + `app.css`: item CCTV setelah Dataset, hapus `nav-group-start` (template + CSS)
-- [ ] F5 — Test Go + E2E (CRUD, validasi, test koneksi, jarak sidebar)
-- [ ] F6 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
+- [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, index, `TestMigrateV4ToV5`
+- [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
+- [ ] F3 — Store CRUD server & kamera (`ListCameras` join nama server), cascade delete, test
+- [ ] F4 — `api.go`/`handlers.go`: route `/cctv*`, validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder + masking + test
+- [ ] F5 — `cctv_callback.go`: dispatcher POST array, HMAC opsional, timeout 5s, tanpa retry, log; test dengan `httptest`
+- [ ] F6 — `views/app/cctv.html`: tabel server + tabel kamera, form masing-masing, aksi Test (ffprobe 5s) & Delete
+- [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, hapus `nav-group-start` (template + CSS)
+- [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/cctv` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
 ## 5. Risiko
-1. **SSRF**: URL kamera diisi admin dan server melakukan request keluar. Mitigasi: hanya skema `rtsp|rtmp|http|hls`, bukan `file:`/`gopher:`; dashboard sudah sesi tunggal. Dummy `127.0.0.1` sengaja diizinkan.
-2. **Test memblokir handler**: probe bisa menggantung. Mitigasi: `exec.CommandContext` + timeout 5 detik, proses di-`Kill` saat timeout.
-3. **`ffprobe` tidak ada** di host tertentu → toast jelas, bukan 500.
-4. **Migrasi**: `migrate()` saat ini hanya punya dua jalur (buat baru / rebuild legacy). Menambah jalur aditif harus **tidak** memicu `migrateLegacy()` untuk DB v4 (kalau salah, data ter-rebuild). Mitigasi: test `TestMigrateV4ToV5` yang memastikan tabel lama utuh dan `user_version = 5`.
-5. **Sidebar**: menghapus `nav-group-start` mengubah tinggi navigasi; pastikan collapse/mobile tetap rapi (`.nav` gap 4px, tidak ada aturan lain yang bergantung kelas itu).
-6. **Nama tabel `cameras`** belum dipakai; tidak perlu soft delete (kamera bisa ditambah lagi dengan URL sama).
+1. **Kredensial tersimpan**: enkripsi kunci dari `JWT_SECRET`. Bila secret berubah, kredensial lama tidak terbaca → pesan jelas + admin menimpa password. Tidak ada jalur dekripsi tanpa secret.
+2. **SSRF**: `callback_url` dan `host` diisi admin dan server melakukan request keluar. Mitigasi: hanya `http`/`https` untuk callback, hanya skema kamera yang dikenal, dashboard sesi tunggal, `127.0.0.1` sengaja diizinkan (dummy RTSP).
+3. **Test menggantung**: `exec.CommandContext` + timeout 5 detik, `Kill` saat timeout.
+4. **Migrasi**: menambah jalur aditif harus **tidak** memicu `migrateLegacy()` untuk DB v4; kalau salah, data bisa ter-rebuild. Ditutup `TestMigrateV4ToV5`.
+5. **Cascade**: hapus server menghapus kamera. Dialog konfirmasi wajib menyebut jumlah kamera terdampak.
+6. **Callback membanjiri target**: tanpa retry tetapi bisa sering; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
+7. **`ffprobe` tidak ada** di host tertentu → toast jelas, bukan 500.
+8. **Masking URL**: pastikan password tidak bocor lewat HTML, JSON datatable, log ffprobe, atau pesan error (`url.Error` bisa memuat URL lengkap → harus disanitasi sebelum ditampilkan).
 
 ## 6. Pertanyaan terbuka
-1. Format dropdown: cukup `RTSP`, `RTMP`, `HTTP`, `HLS`, atau tambah `FILE` untuk uji lokal? Usul: **empat itu saja** — alasan: sumber nyata CCTV memakai RTSP/RTMP/HLS; `file:` membuka jalur lokal yang tidak dibutuhkan registry.
-2. Tombol Test: per baris (ffprobe sinkron, ≤5 detik) atau simpan hasil terakhir di kolom `Status`? Usul: **per baris, tanpa kolom tambahan** — alasan: paling sedikit kode; hasilnya cukup toast, tidak perlu skema tambahan.
-3. Kapan CCTV dipakai Stream? Usul: **pekerjaan terpisah** — alasan: PLAN ini sudah menyentuh skema + halaman baru; integrasi ke `/ws/stream` butuh perubahan pipeline ffmpeg dan sebaiknya diuji sendiri.
+1. Kredensial server disimpan per server (bukan per kamera) — cukup? Usul: **ya** — alasan: satu DVR biasanya satu akun; kamera hanya membawa `channel`.
+2. Callback secret: opsional atau wajib? Usul: **opsional** — alasan: dummy lokal tidak butuh; bila diisi, penerima bisa memverifikasi HMAC tanpa konfigurasi tambahan di sisi kita.
+3. Test pada baris server: menguji kamera **pertama** saja, atau semua kamera? Usul: **kamera pertama** — alasan: satu probe cukup membuktikan kredensial/host benar; kamera lain punya tombol Test sendiri.

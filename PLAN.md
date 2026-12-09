@@ -67,8 +67,63 @@ CREATE INDEX IF NOT EXISTS cctv_servers_created ON cctv_servers(created_at);
 
 ```mermaid
 erDiagram
+    persons ||--o{ vectors : "memiliki"
+    persons ||--o{ identify_reviews : "kandidat review"
+    persons ||--o{ identify_logs : "logged"
+    api_keys ||--o{ identify_logs : "dipakai"
+    identify_reviews ||--o{ identify_logs : "melahirkan"
     cctv_servers ||--o{ cameras : "memiliki"
 
+    persons {
+        VARCHAR(36) id PK
+        VARCHAR(64) name UK "COLLATE NOCASE"
+        VARCHAR(255) photo
+        DATETIME created_at
+        DATETIME last_insert_review_at
+    }
+    vectors {
+        VARCHAR(36) id PK
+        VARCHAR(36) person_id FK "ON DELETE CASCADE"
+        BLOB embedding "128 float32"
+        DATETIME created_at
+    }
+    api_keys {
+        VARCHAR(36) id PK
+        VARCHAR(64) name
+        VARCHAR(8) prefix
+        VARCHAR(4) suffix
+        VARCHAR(64) hash UK
+        DATETIME created_at
+        DATETIME last_used_at
+        DATETIME revoked_at
+    }
+    identify_reviews {
+        VARCHAR(36) id PK
+        VARCHAR(36) person_id FK "NULL = UNKNOWN, ON DELETE CASCADE"
+        REAL distance "CHECK (distance > 0)"
+        VARCHAR(255) photo_path
+        VARCHAR(255) box_json
+        BLOB embedding
+        DATETIME created_at
+    }
+    identify_logs {
+        INTEGER id PK
+        VARCHAR(36) person_id FK "ON DELETE SET NULL"
+        VARCHAR(36) api_key_id FK "ON DELETE SET NULL"
+        VARCHAR(36) review_id FK "ON DELETE SET NULL"
+        REAL distance
+        VARCHAR(16) status "MATCH | UNKNOWN"
+        VARCHAR(16) source "api | dashboard | playground | stream"
+        VARCHAR(64) request_id
+        TEXT request
+        TEXT response
+        DATETIME created_at
+    }
+    settings {
+        TEXT key PK
+        TEXT value
+        DATETIME updated_at
+    }
     cctv_servers {
         VARCHAR(36) id PK
         VARCHAR(64) name UK "unik, case-insensitive, 1-64 char"

@@ -161,8 +161,9 @@ erDiagram
 
 Catatan migrasi:
 - `schemaVersion` 4 → **5**.
-- DB baru: `createSchema()` memuat kedua tabel + index.
-- DB v4 yang ada: di `migrate()`, bila `v < 5` → `CREATE TABLE IF NOT EXISTS …` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
+- DB baru: `createSchema()` memuat kedua tabel + index (konstanta skema diperluas; isinya menjadi definisi v5).
+- DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
+- **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
 - Batas ditegakkan di kode: `name` 1–64, `format` ∈ empat nilai, `port` 1–65535, `channel` 1–4 digit, `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
 
 ### 3.2 Enkripsi kredensial (`internal/auth/secret.go` baru)
@@ -225,7 +226,7 @@ Catatan migrasi:
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (Hikvision, override, escaping password), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (array body, signature benar, non-2xx tidak panic, timeout), `TestMigrateV4ToV5` (tabel lama utuh, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (Hikvision, override, escaping password), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (array body, signature benar, non-2xx tidak panic, timeout), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -244,7 +245,7 @@ flowchart TD
 ```
 
 ## 4. Fase
-- [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, index, `TestMigrateV4ToV5`
+- [ ] F1 — `store.go`: `cctv_servers` + `cameras` (FK cascade), `schemaVersion = 5`, migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
 - [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, **edit**, delete, test), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder + masking + test
@@ -258,6 +259,7 @@ flowchart TD
 2. **SSRF**: `callback_url` dan `host` diisi admin dan server melakukan request keluar. Mitigasi: hanya `http`/`https` untuk callback, hanya skema kamera yang dikenal, dashboard sesi tunggal, `127.0.0.1` sengaja diizinkan (dummy RTSP).
 3. **Test menggantung**: `exec.CommandContext` + timeout 5 detik, `Kill` saat timeout.
 4. **Migrasi**: menambah jalur aditif harus **tidak** memicu `migrateLegacy()` untuk DB v4; kalau salah, data bisa ter-rebuild. Ditutup `TestMigrateV4ToV5`.
+4a. **`migrateLegacy()` daftar rename tetap**: tabel baru (`cctv_servers`, `cameras`) harus ikut di drop/rename atau dibuat setelah rename, kalau tidak DB v1/v3 akan berakhir dengan tabel `*__v4` dan aplikasi error. Ditutup `TestMigrateV3ToV5` (data lama utuh + tabel CCTV ada).
 5. **Cascade**: hapus server menghapus kamera. Dialog konfirmasi wajib menyebut jumlah kamera terdampak.
 6. **Callback membanjiri target**: tanpa retry tetapi bisa sering; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
 7. **`ffprobe` tidak ada** di host tertentu → toast jelas, bukan 500.

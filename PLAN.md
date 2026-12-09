@@ -190,7 +190,7 @@ Catatan migrasi:
 | GET | `/cctv/cameras` | sesi | halaman kamera: tabel + form tambah (`?format=json`) |
 | POST | `/cctv/servers` | sesi + origin | form server (name, host, port, username, password, callback_url, callback_secret) |
 | GET | `/cctv/servers/{id}/edit` | sesi | form edit server (password tidak ditampilkan) |
-| POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah |
+| POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah; `clear_password=on` mengosongkan |
 | POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
 | POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server |
 | POST | `/cctv/cameras` | sesi + origin | form kamera (server_id, name, format, channel, url_override) |

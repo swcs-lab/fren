@@ -48,6 +48,9 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - **WebRTC** = perilaku sekarang (kamera browser → `/ws/stream`).
    - **CCTV** = dropdown **Server** → dropdown **Camera** (terisi setelah server dipilih) → tombol `Start`/`Stop` → video RTSP diputar di browser lewat WebRTC, dengan deteksi wajah + box/nama + callback.
    - Dropdown di-disabled saat streaming; tanpa server/kamera → tombol `Start` disabled + pesan.
+   - **Pindah tab (Stream → Identify) atau meninggalkan halaman = auto-Stop**: WS ditutup, peer ditutup, proses ffmpeg dimatikan, video disembunyikan.
+   - **Satu sesi stream aktif per identitas, total** (kamera browser **atau** CCTV). Mencoba Start sumber kedua → pesan `Stop the current stream first`.
+   - **Resolusi deteksi CCTV berasal dari settings** (`cctv_detect_resolution`, dropdown, default `640x480`), bukan dipaksa dari resolusi kamera.
 7. **Callback** (kontrak tetap): satu objek per kejadian, berisi info server + kamera, **satu foto frame penuh**, dan array `faces`.
    - **Dipicu hanya bila minimal satu wajah `status="MATCH"`.** Frame yang seluruhnya UNKNOWN **tidak** menghasilkan baris outbox. Wajah UNKNOWN pada frame yang punya MATCH tetap ikut di `faces`.
    ```json
@@ -241,6 +244,14 @@ Catatan migrasi:
 - DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras/cctv_callbacks` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
 - **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras`/`cctv_callbacks` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
 - Batas ditegakkan di kode: `name` 1–64, `format` ∈ empat nilai, `port` 1–65535, `path` ≤ 255 (tanpa `://`, tanpa garis miring di depan), `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
+
+### 3.1a Settings resolusi deteksi CCTV
+- Key baru di tabel `settings` (**bukan perubahan skema**, hanya baris):
+  | key | default | validasi |
+  |---|---|---|
+  | `cctv_detect_resolution` | `640x480` | hanya `320x240`, `640x480`, `1280x720` |
+- Halaman `/setting` menambah **dropdown** `CCTV detection resolution`; `saveSetting` menolak nilai lain (`?error=stream`).
+- Dipakai pipeline deteksi CCTV sebagai `-vf scale=<w>:<h>` sebelum frame dideteksi; `faces[].box` tetap dikirim relatif ke `photo`/video yang dikirim ke browser (diskalakan balik).
 
 ### 3.2 Enkripsi kredensial (`internal/auth/secret.go` baru)
 - `EncryptSecret(secret, plaintext string) (string, error)` dan `DecryptSecret(secret, encoded string) (string, error)`.
@@ -480,7 +491,8 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
   - Saat `data-cctv-server` berubah → `fetch('/cctv/servers/'+id+'/cameras?format=json')` → isi dropdown kamera (kosongkan & disable bila server tanpa kamera).
   - `Start` → buka `WS /ws/stream?camera_id=…` (lihat 3.8), kirim offer/ICE seperti mode WebRTC, terima `answer`/`ready`, pasang `srcObject` ke `<video>`, gambar box dari data channel `results` ke `<canvas>`.
   - `Stop` → tutup WS/pc + sembunyikan video.
-  - Status teks: `Select a server`, `Select a camera`, `Connecting…`, `Streaming`, `Stream stopped`, `Camera unreachable`.
+  - Status teks: `Select a server`, `Select a camera`, `Connecting…`, `Streaming`, `Stream stopped`, `Camera unreachable`, `Stop the current stream first`.
+  - **Auto-stop**: `hide`/`htmx:beforeSwap` pada panel Stream memanggil `stop()`; `pagehide` juga. Berlaku untuk kedua sumber (WebRTC & CCTV).
 - Server dropdown berisi `servers` + jumlah kamera; kamera dropdown didelegasikan ke endpoint baru `GET /cctv/servers/{id}/cameras?format=json`.
 
 **3.7c CCTV stream backend (passthrough H264)**
@@ -489,7 +501,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
   1. Ambil kamera + server; bangun URL RTSP lewat `cameraURL(server, camera)`.
   2. `ffmpeg -rtsp_transport tcp -i <url> -an -c:v copy -f rtp rtp://127.0.0.1:<port>` **atau** pipe ke `pion` lewat `ffmpeg … -f rtp -` sesuai keputusan passthrough.
   3. Teruskan paket RTP H264 ke `TrackLocalStaticRTP` milik peer (browser menerima video langsung, tanpa decode di server).
-  4. **Deteksi**: jalankan ffmpeg kedua untuk frame (decode → rgb24, fps `stream_fps`, maks `stream_max_faces`) → `matchFace` → data channel `results` (sama seperti kamera) → `notifyCCTV` bila ada MATCH → catat `identify_logs` (`source='cctv'`, 1 baris/sesi).
+  4. **Deteksi**: jalankan ffmpeg kedua untuk frame (decode → `scale=<cctv_detect_resolution>` → rgb24, fps `stream_fps`, maks `stream_max_faces`) → `matchFace` → data channel `results` (sama seperti kamera) → `notifyCCTV` bila ada MATCH → catat `identify_logs` (`source='cctv'`, 1 baris/sesi).
   5. Sesi unik per identitas (sama seperti WebRTC); `Stop` menutup proses ffmpeg.
 - Bila kamera bukan H264 → kirim WS `{"type":"error","message":"camera codec not H264"}` (tanpa transcode, sesuai keputusan).
 - Dockerfile: `ffmpeg` sudah ada; tambah `libx264`? tidak perlu untuk passthrough.
@@ -505,7 +517,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto penuh ≤1280 px, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackBoxScaled` (box mengikuti skala photo, bukan frame asli), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto penuh ≤1280 px, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestCCTVDetectResolutionSetting` (validasi dropdown `320x240|640x480|1280x720`, default 640x480), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak dengan `Stop the current stream first`), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackBoxScaled` (box mengikuti skala photo, bukan frame asli), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/cctv` aksi `Callbacks` membuka `/cctv/servers/{id}/callbacks` dan hanya memuat baris server itu; klik `View` menampilkan JSON payload; `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -542,7 +554,7 @@ Rencana pemisahan:
 
 ## 4. Fase
 - [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
-- [ ] F1 — Skema v5: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
+- [ ] F1 — Skema v5 + settings `cctv_detect_resolution`: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, cascade delete, test
 - [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, edit, delete, test, **callbacks list/view/retry**), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder (`path`, kredensial opsional) + masking + test
@@ -551,7 +563,7 @@ Rencana pemisahan:
 - [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, **tombol Documentation di atas Logout**, hapus `nav-group-start` (template + CSS)
 - [ ] F7a — Halaman `/documentation`: route + template statis `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
 - [ ] F9 — Tab bergaya browser: `app.css` (`.tabs`/`.tab` baru, hapus `.review-tabs`/`.review-tab`) + `web/src/tabs.js` generik; Training & Playground memakai `data-tabs`/`data-panel`
-- [ ] F10 — Playground CCTV: tab bertingkat `WebRTC | CCTV`, dropdown server→kamera (`GET /cctv/servers/{id}/cameras`), `web/src/cctv-stream.js`, endpoint `GET /ws/stream/cctv` (ffmpeg passthrough H264 → pion, detector terpisah, `source='cctv'`, `notifyCCTV`)
+- [ ] F10 — Playground CCTV: tab bertingkat `WebRTC | CCTV`, dropdown server→kamera (`GET /cctv/servers/{id}/cameras`), `web/src/cctv-stream.js` (auto-stop, satu sesi total), endpoint `GET /ws/stream/cctv` (ffmpeg passthrough H264 → pion, deteksi pada `cctv_detect_resolution`, `source='cctv'`, `notifyCCTV`)
 - [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/playground` (tab WebRTC & CCTV), `/training` (tab), `/cctv`, `/cctv/cameras`, form edit, `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
 ## 5. Risiko
@@ -564,6 +576,9 @@ Rencana pemisahan:
 6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan tiap baris berhenti setelah 3 percobaan; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
+6l. **Resolusi deteksi CCTV lebih kecil dari kamera**: wajah jauh/kecil bisa terlewat pada `320x240`. Mitigasi: default `640x480`, bisa dinaikkan ke `1280x720` lewat dropdown Setting (CPU naik).
+6m. **Auto-stop saat pindah tab**: stream berhenti dan harus Start lagi. Diterima sebagai keputusan (menghindari sesi menggantung).
+6n. **Satu sesi total**: pengguna yang ingin berpindah sumber harus Stop dulu (pesan jelas `Stop the current stream first`).
 6j. **CCTV passthrough hanya H264**: kamera H265/MJPEG tidak bisa diputar tanpa transcode (ditolak dengan pesan jelas). Dummy kita H264, jadi jalur ini teruji.
 6k. **Dua proses ffmpeg per sesi CCTV** (satu passthrough RTP, satu decode untuk deteksi) → CPU + memori naik. Mitigasi: sesi unik per identitas, `stream_fps` & `stream_max_faces` dari settings, `Stop` membunuh keduanya.
 6h. **Frame tanpa MATCH tidak dilaporkan**: orang tak dikenal di CCTV tidak pernah muncul di callback (keputusan produk). Bila nanti perlu, tambahkan opsi per server `notify_unknown`.
@@ -612,6 +627,9 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5s. **CCTV diputar lewat WebRTC passthrough H264** (`ffmpeg -c:v copy` → pion), bukan transcode; codec non-H264 ditolak dengan pesan.
 5t. **CCTV tetap dideteksi**: box/nama digambar di canvas, MATCH memicu `notifyCCTV`, dan `identify_logs` dicatat `source='cctv'` (1 baris/sesi).
 5u. **Kontrol CCTV**: dropdown Server → dropdown Camera (disabled sampai server dipilih) → `Start`/`Stop`; dropdown disabled saat streaming.
+5v. **Auto-stop**: pindah tab atau meninggalkan halaman menghentikan stream (WS/pc ditutup, ffmpeg dimatikan).
+5w. **Satu sesi stream total per identitas** (WebRTC atau CCTV); sumber kedua ditolak dengan `Stop the current stream first`.
+5x. **`cctv_detect_resolution`** (settings, dropdown `320x240`/`640x480`/`1280x720`, default `640x480`) mengatur resolusi frame untuk deteksi CCTV; `box` diskalakan ke ukuran photo yang dikirim.
 5p. **Documentation memuat kontrak callback** (format body, `X-Sawang-Signature` + contoh verifikasi, retry, halaman callback).
 5q. **Tab bergaya browser** (Chrome-like) dipakai untuk semua komponen tab: satu `.tabs`/`.tab` di `app.css` + `web/src/tabs.js` generik; `.review-tabs`/`.review-tab` dihapus.
 5l. **Format pengiriman callback** mengikuti tabel kontrak di §3.6 (method, header, timeout, body) — tidak boleh ditambah field tanpa memperbarui bagian itu.

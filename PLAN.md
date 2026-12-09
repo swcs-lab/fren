@@ -319,7 +319,7 @@ Rencana pemisahan:
 Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, dan di bawah ini.
 
 ### 6.1 Keputusan yang mengikat
-1. **Kredensial disimpan per server**, bukan per kamera. Kamera hanya membawa `channel` (dan `url_override` bila perlu). Satu DVR = satu akun.
+1. **Kredensial disimpan per server**, bukan per kamera (dan boleh kosong). Kamera hanya membawa `path` (dan `url_override` bila perlu). Satu DVR = satu akun.
 2. **`callback_secret` opsional.** Bila diisi, dispatcher mengirim header `X-Sawang-Signature: sha256=<hex hmac-sha256(secret, body)>`; bila kosong, callback dikirim tanpa header itu.
 3. **Test pada baris server menguji kamera pertama** server tersebut (satu probe cukup membuktikan host + kredensial). Kamera lain punya tombol Test sendiri per baris.
 4. **Callback body selalu array** (multi-face), walau hanya satu wajah.

@@ -38,22 +38,36 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - Server: `name`, `host`, `port`, checkbox `use_credentials`, `username`, `password`, `callback_url`, `callback_secret`. Password **kosong = pertahankan yang lama**. `use_credentials` dimatikan → `username`/`password_enc` dikosongkan (setara "clear"). Form tidak pernah menampilkan password. (Checkbox `clear_password` sebelumnya **digantikan** oleh `use_credentials`.)
    - Kamera: `server_id`, `name`, `format`, `path`, `url_override`.
    - Uniqueness saat edit memakai aturan yang sama (server: nama global unik; kamera: unik per server).
-6. **Callback** (kontrak tetap): saat pipeline CCTV menemukan wajah yang MATCH, kirim
+6. **Callback** (kontrak tetap): satu objek per kejadian, berisi info server + kamera, **satu foto penuh**, dan array `faces`:
    ```json
    POST <callback URL>
    Content-Type: application/json
    X-Sawang-Signature: sha256=<hex hmac-sha256(secret, body)>   // hanya bila secret diisi
 
-   [{"camera_id":"…","camera_name":"…","person_id":"…","person_name":"…",
-     "distance":0.31,"status":"MATCH","captured_at":"RFC3339",
-     "photo":"data:image/jpeg;base64,<crop wajah>",
-     "box":{"x":1,"y":2,"w":3,"h":4}}]
+   {
+     "server_id": "…",
+     "server_name": "…",
+     "camera_id": "…",
+     "camera_name": "…",
+     "photo": "data:image/jpeg;base64,<foto penuh>",
+     "faces": [
+       {
+         "person_id": "…",
+         "person_name": "…",
+         "distance": 0.31,
+         "status": "MATCH",
+         "captured_at": "RFC3339",
+         "box": { "x": 1, "y": 2, "w": 3, "h": 4 }
+       }
+     ]
+   }
    ```
-   Satu request per kejadian; body selalu **array** (multi-face), walau hanya satu wajah.
-   - **`photo` hanya ada sampai sukses terkirim**: setelah status `sent`, worker menulis ulang payload tanpa `photo` dan menambahkan `"photo_dropped": true`. Baris `pending`/`failed` tetap menyimpan foto agar retry mengirim bukti yang sama.
-   - **`photo` = crop wajah JPEG (quality 85) di-encode base64 dengan prefix `data:image/jpeg;base64,`**, dipotong ke sisi maksimal 256 px sebelum encode agar payload wajar. Bila crop gagal, elemen dikirim tanpa `photo` (bukan gagal total).
-   - **`captured_at` adalah waktu kejadian (deteksi + match), bukan waktu retry.** Nilai ini dibekukan di payload JSON saat enqueue, sehingga percobaan ke-2/ke-3 dan retry manual tetap mengirim timestamp asli.
-   - **Jumlah wajah per body dibatasi `settings.stream_max_faces`** (1–20, default 3) — setting yang sama dengan batas wajah per frame stream. Kelebihan dipotong dan dicatat (`cctv: payload trimmed n=… max=…`).
+   Satu request per kejadian; `faces` selalu **array** (multi-face), walau hanya satu wajah.
+   - **`photo` = satu foto penuh frame** (bukan crop wajah), JPEG quality 85, sisi maks **1280 px** sebelum encode, prefix `data:image/jpeg;base64,`. Bila frame tidak tersedia, key `photo` dihilangkan (bukan `null`).
+   - **`photo` hanya ada sampai sukses terkirim**: setelah status `sent`, payload ditulis ulang tanpa `photo` dan ditambah `"photo_dropped": true` di level atas. Baris `pending`/`failed` tetap menyimpan foto agar retry mengirim bukti yang sama.
+   - **`captured_at` per wajah = waktu kejadian (deteksi + match)**, bukan waktu retry; dibekukan di payload saat enqueue.
+   - **Jumlah elemen `faces` dibatasi `settings.stream_max_faces`** (1–20, default 3). Kelebihan dipotong dan dicatat (`cctv: payload trimmed n=… max=…`).
+   - `server_name`/`camera_name` diambil saat enqueue (snapshot), jadi tetap ada walau nama diubah/dihapus setelahnya.
 7. Callback dikirim lewat **outbox + worker**:
    - Dispatcher hanya **menulis baris** ke `cctv_callbacks` (status `pending`); tidak ada HTTP di jalur request.
    - Worker **mengklaim** baris dengan CAS (`status='pending'` → `sending`), lalu POST dengan timeout **5 detik**.
@@ -235,7 +249,7 @@ Catatan migrasi:
 - `type CCTCallback struct{ ID, ServerID, Payload, Status, LastError string; Attempts int; NextAttemptAt, CreatedAt, UpdatedAt time.Time }`
 - `EnqueueCCTCallback(serverID, payload string) (string, error)` — status `pending`, `attempts=0`, `next_attempt_at=CURRENT_TIMESTAMP`.
 - `DueCCTCallbacks(now time.Time, limit int) ([]CCTCallback, error)` — `status='pending' AND next_attempt_at <= now ORDER BY next_attempt_at LIMIT ?`.
-- `MarkCCTCallbackSent(id string) error` — `status='sent'`, `updated_at=CURRENT_TIMESTAMP`, dan **`payload` ditulis ulang tanpa field `photo`** (diganti penanda `"photo_dropped": true` pada tiap elemen) supaya data biometrik tidak mengendap.
+- `MarkCCTCallbackSent(id string) error` — `status='sent'`, `updated_at=CURRENT_TIMESTAMP`, dan **`payload` ditulis ulang tanpa key `photo`** + `"photo_dropped": true` di level atas (bukan per elemen `faces`).
 - `ClaimCCTCallback(id string, now time.Time) (bool, error)` — `UPDATE cctv_callbacks SET status='sending', updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'`; return `rowsAffected == 1`.
 - `ResetStaleCCTCallbacks(olderThan time.Duration) (int64, error)` — `sending` dengan `updated_at < cutoff` → `pending`.
 - `MarkCCTCallbackRetry(id string, attempts int, nextAttempt time.Time, lastErr string) error` — `status='pending', attempts=?, next_attempt_at=?, last_error=?, updated_at=CURRENT_TIMESTAMP`.
@@ -303,10 +317,11 @@ Catatan migrasi:
 
 **Dispatcher** (`internal/api/cctv_callback.go`, dipanggil pipeline nanti):
 - `type cctvMatch struct{ CameraID, CameraName, PersonID, PersonName, Status string; Distance float64; CapturedAt time.Time; Box faceBox }`
+- `type cctvPayload struct{ ServerID, ServerName, CameraID, CameraName, Photo string; PhotoDropped bool; Faces []cctvMatch }` — bentuk body yang di-marshal (JSON tag: `server_id`, `server_name`, `camera_id`, `camera_name`, `photo`, `photo_dropped`, `faces`).
 - `func (s *Server) notifyCCTV(serverID string, matches []cctvMatch) error`:
   - baca server; bila `callback_url` kosong → return nil (tidak ada baris outbox).
   - potong `matches` sampai `stream_max_faces` wajah (bila lebih, catat log).
-  - marshal **array** (walau 1 elemen), tanpa kredensial; tiap elemen membawa `captured_at` asli kejadian dan `photo` base64 (bila crop berhasil).
+  - bangun **objek** `{server_id, server_name, camera_id, camera_name, photo, faces:[…]}` tanpa kredensial; `faces` selalu array (walau 1), tiap elemen membawa `captured_at` asli; `photo` = satu foto penuh frame.
   - `EnqueueCCTCallback(serverID, payload)` — **tidak ada HTTP di sini**; payload dibekukan sehingga retry mengirim timestamp yang sama.
   - error hanya di-log (`cctv: enqueue failed …`), tidak memblokir pemanggil.
 
@@ -321,46 +336,59 @@ Catatan migrasi:
 | Timeout | 5 detik per percobaan |
 | Sukses | status **2xx** apa pun (body respons diabaikan) |
 | Gagal | semua non-2xx, timeout, error jaringan |
-| Body | **array** JSON (walau 1 wajah), maksimal `settings.stream_max_faces` elemen |
+| Body | **objek** JSON dengan array `faces` (walau 1 wajah), maksimal `settings.stream_max_faces` elemen `faces` |
 
-Contoh body (2 wajah, satu MATCH satu UNKNOWN):
+Contoh body (2 wajah: MATCH + UNKNOWN, `photo_dropped` tidak ada karena belum terkirim):
 
 ```json
-[
-  {
-    "camera_id": "01a2c3d4-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
-    "camera_name": "Front Door",
-    "person_id": "01a2c3d4-0000-7000-8000-000000000001",
-    "person_name": "raffi-ahmad",
-    "distance": 0.312,
-    "status": "MATCH",
-    "captured_at": "2026-12-09T19:12:03+07:00",
-    "photo": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ…",
-    "box": { "x": 421, "y": 180, "w": 190, "h": 190 }
-  },
-  {
-    "camera_id": "01a2c3d4-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
-    "camera_name": "Front Door",
-    "person_id": "",
-    "person_name": "",
-    "distance": 0.641,
-    "status": "UNKNOWN",
-    "captured_at": "2026-12-09T19:12:03+07:00",
-    "photo": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ…",
-    "box": { "x": 980, "y": 210, "w": 150, "h": 150 }
-  }
-]
+{
+  "server_id": "01a2c3d4-1111-7222-8333-444455556666",
+  "server_name": "DVR Office",
+  "camera_id": "01a2c3d4-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+  "camera_name": "Front Door",
+  "photo": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ…",
+  "faces": [
+    {
+      "person_id": "01a2c3d4-0000-7000-8000-000000000001",
+      "person_name": "raffi-ahmad",
+      "distance": 0.312,
+      "status": "MATCH",
+      "captured_at": "2026-12-09T19:12:03+07:00",
+      "box": { "x": 421, "y": 180, "w": 190, "h": 190 }
+    },
+    {
+      "person_id": "",
+      "person_name": "",
+      "distance": 0.641,
+      "status": "UNKNOWN",
+      "captured_at": "2026-12-09T19:12:03+07:00",
+      "box": { "x": 980, "y": 210, "w": 150, "h": 150 }
+    }
+  ]
+}
+```
+
+Setelah berhasil terkirim (status `sent`), payload di DB berubah menjadi:
+
+```json
+{
+  "server_id": "…", "server_name": "DVR Office",
+  "camera_id": "…", "camera_name": "Front Door",
+  "photo_dropped": true,
+  "faces": [ { "person_id": "…", "person_name": "…", "distance": 0.312, "status": "MATCH", "captured_at": "…", "box": { "x": 421, "y": 180, "w": 190, "h": 190 } } ]
+}
 ```
 
 Aturan field:
+- `server_id`/`server_name`: server pemilik `callback_url`, di-snapshot saat enqueue.
 - `camera_id`/`camera_name`: kamera sumber di server itu.
-- `person_id`/`person_name`: **kosong** (`""`) untuk `status="UNKNOWN"`; tidak pernah `null`.
-- `distance`: float 3 desimal (nilai `vec_l2`), `0` bila belum ada kandidat.
-- `status`: hanya `"MATCH"` atau `"UNKNOWN"`.
-- `captured_at`: RFC3339 dengan zona waktu server, **waktu kejadian**, dibekukan di payload.
-- `photo`: data URI JPEG (crop wajah, sisi maks 256 px, quality 85); **dihilangkan** (key tidak ada) bila crop gagal.
-- `box`: piksel pada frame kamera (`x`,`y`,`w`,`h`), integer.
-- Tidak ada kredensial, tidak ada nama server/host, tidak ada field tambahan di luar daftar ini.
+- `photo`: **satu foto penuh frame**, bukan crop; key **dihilangkan** bila frame tidak tersedia. Setelah `sent` → `photo` hilang, `photo_dropped: true`.
+- `faces[].person_id`/`person_name`: **kosong** (`""`) untuk `status="UNKNOWN"`; tidak pernah `null`.
+- `faces[].distance`: float 3 desimal (`vec_l2`), `0` bila belum ada kandidat.
+- `faces[].status`: hanya `"MATCH"` atau `"UNKNOWN"`.
+- `faces[].captured_at`: RFC3339 zona waktu server = waktu kejadian, dibekukan di payload.
+- `faces[].box`: piksel pada frame kamera (`x`,`y`,`w`,`h`), integer.
+- Tidak ada kredensial, host, path, atau `url_override` di body.
 
 Contoh verifikasi tanda tangan di sisi penerima (Python):
 
@@ -399,7 +427,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, array body, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (crop 256 px, prefix data URI, crop gagal → elemen tetap terkirim tanpa `photo`), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa `photo` dan bertanda `photo_dropped: true`), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto penuh ≤1280 px, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/cctv` aksi `Callbacks` membuka `/cctv/servers/{id}/callbacks` dan hanya memuat baris server itu; klik `View` menampilkan JSON payload; `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -455,7 +483,7 @@ Rencana pemisahan:
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
 6g. **Hapus server menghapus callback `pending`**: event yang belum terkirim hilang permanen tanpa jejak. Mitigasi: dialog konfirmasi menyebut jumlah callback terdampak, dan halaman callback menampilkan `Pending` sehingga admin melihat sebelum menghapus.
-6f. **Foto ikut terkirim**: `photo` base64 membuat payload ~20–60 KB per wajah dan **data biometrik keluar dari server** ke endpoint milik admin. Mitigasi: crop dibatasi 256 px, quality 85, maksimal `stream_max_faces` wajah, dan callback hanya dikirim bila `callback_url` diisi. Endpoint penerima harus diperlakukan sebagai sistem tepercaya.
+6f. **Foto ikut terkirim**: `photo` = satu foto penuh frame (base64) membuat payload ~100–300 KB per kejadian dan **data biometrik keluar dari server** ke endpoint milik admin. Mitigasi: foto dibatasi 1280 px & quality 85, `faces` maksimal `stream_max_faces`, callback hanya dikirim bila `callback_url` diisi, dan `photo` dihapus setelah `sent`. Endpoint penerima diperlakukan sebagai sistem tepercaya.
 6d. **Payload dipotong ke `stream_max_faces`**: kejadian dengan wajah lebih banyak kehilangan sebagian di callback (tercatat di log). Bila butuh semua, naikkan setting (maks 20).
 6e. **`Retry failed` mengirim ulang semua baris gagal sekaligus**: bisa membanjiri backend tujuan saat tombol ditekan. Mitigasi: worker tetap memproses 10 baris per tick dengan jeda 5 detik antar percobaan.
 6c. **Retry untuk 4xx**: semua non-2xx diulang 3x. Konsekuensi: error permanen (400/404) memakan 3 x 5 detik + jeda. Diterima karena aturannya paling sederhana.
@@ -475,7 +503,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 1. **Kredensial disimpan per server**, bukan per kamera (dan boleh kosong). Kamera hanya membawa `path` (dan `url_override` bila perlu). Satu DVR = satu akun.
 2. **`callback_secret` opsional.** Bila diisi, dispatcher mengirim header `X-Sawang-Signature: sha256=<hex hmac-sha256(secret, body)>`; bila kosong, callback dikirim tanpa header itu.
 3. **Test pada baris server menguji kamera pertama** server tersebut (satu probe cukup membuktikan host + kredensial). Kamera lain punya tombol Test sendiri per baris.
-4. **Callback body selalu array** (multi-face), walau hanya satu wajah.
+4. **Callback body = satu objek** dengan `faces` array (multi-face), walau hanya satu wajah. Bukan array di level atas.
 5. **Retry 3x dengan jeda 5 detik** lewat tabel outbox `cctv_callbacks`: `pending → sending → sent` bila 2xx; **semua non-2xx** (termasuk 4xx), timeout, dan error jaringan menaikkan `attempts` sampai 3 lalu `failed`. Tidak ada percobaan ke-4, tidak memblokir pipeline.
 5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh scheduler harian 04:00; baris `pending` tidak pernah dipangkas.
 5b. **Klaim CAS**: worker mengubah `pending` → `sending` dengan `WHERE status='pending'`; hanya pemenang klaim yang mengirim. Baris `sending` > 1 menit dikembalikan ke `pending`.
@@ -484,12 +512,13 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5e. **Jumlah wajah per callback dibatasi `settings.stream_max_faces`** (1–20, default 3), bukan angka baru.
 5f. **`callback_url` kosong saat pengiriman** → langsung `failed` (`last_error='callback url empty'`), `attempts` tidak dinaikkan.
 5g. **Retry manual** mengembalikan semua `failed` → `pending` (attempts=0) tanpa mengubah payload.
-5h. **Body callback menyertakan `photo`** (crop wajah JPEG quality 85, sisi maks 256 px, `data:image/jpeg;base64,…`). Payload (termasuk foto) dibekukan saat enqueue sehingga retry mengirim foto yang sama.
+5h. **Body callback = satu objek**: `server_id`, `server_name`, `camera_id`, `camera_name`, `photo` (foto **penuh**, JPEG q85, sisi maks 1280 px), `faces[]`. Bukan array di level atas.
+5h1. **`faces[]`** berisi `person_id`, `person_name`, `distance`, `status`, `captured_at`, `box`; maksimal `stream_max_faces`; `""` (bukan `null`) untuk UNKNOWN.
 5i. **Isi Documentation = template statis** `views/app/documentation.html`; perubahan lewat commit/deploy, tanpa tabel atau editor.
 5j. **UI antrean callback cukup ringkasan** (`Pending: n · Failed: n` + `Retry failed`) di `/cctv`.
 5k. **Halaman CCTV Callback per server** dibuka dari aksi baris `Callbacks`; datatable read-only + `View` payload + `Retry` per baris. Isi payload JSON lengkap (termasuk `photo`) hanya dikirim saat `View`, tidak di datatable.
 5m. **Hapus server = hapus kamera + semua callback** (FK CASCADE), termasuk `pending`; dialog konfirmasi menyebut jumlah keduanya.
-5n. **`photo` dihapus dari payload setelah `sent`** (diganti `"photo_dropped": true`); baris `pending`/`failed` tetap menyimpan foto agar retry identik.
+5n. **`photo` dihapus dari payload setelah `sent`** (key `photo` hilang, `"photo_dropped": true` di level atas); baris `pending`/`failed` tetap menyimpan foto agar retry identik.
 5o. **Tabel callback punya filter status** (`?status=pending|sent|failed`) di samping pencarian teks.
 5p. **Documentation memuat kontrak callback** (format body, `X-Sawang-Signature` + contoh verifikasi, retry, halaman callback).
 5l. **Format pengiriman callback** mengikuti tabel kontrak di §3.6 (method, header, timeout, body) — tidak boleh ditambah field tanpa memperbarui bagian itu.

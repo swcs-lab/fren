@@ -580,7 +580,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - `views/app/cctv-cameras.html`: **pemilih server** di atas (`?server=<id>`); tanpa server → pesan `Select a server to see its cameras` + tautan ke `/cctv`. Setelah server dipilih: form (`server` terisi, `name`, **`key`**, `format`, `path`, `URL override`) + datatable (`Name`, `Key`, `Format`, `URL (masked)`, `Added`, aksi Edit/Test/Delete).
 - `views/app/cctv-servers-edit.html` & `cctv-cameras-edit.html`: form edit (server tanpa kamera; kamera tanpa blok server).
 - `views/app/documentation.html`: halaman panduan (§3.5a).
-- `views/app/audit.html`: datatable (`Recorded`, `Table`, `Action`, `Record`, `Data` dengan aksi `View` → JSON), filter `table` (dropdown: all/persons/cctv_servers/cameras/api_keys/settings) dan `action` (all/create/update/delete), EmptyText `No audit entries yet.`
+- `views/app/audit.html`: datatable (`Recorded`, `Table`, `Action`, `Record`, `Data` dengan aksi `View` → **pretty JSON read-only** di `<pre>`, tanpa editor), filter `table` (dropdown: all/persons/cctv_servers/cameras/api_keys/settings) dan `action` (all/create/update/delete), EmptyText `No audit entries yet.`
 - Sidebar: item **Audit** setelah **Origins**, sebelum **Settings** (ikon list/clock).
 - Sidebar: item **CCTV** setelah Dataset; tombol **Documentation** di atas Logout.
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
@@ -732,6 +732,9 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5z9c. **Menu Audit** di sidebar setelah Origins, sebelum Settings.
 5z9. **`audit_log` tanpa kolom `actor`** (tidak membedakan dashboard/API/CLI) — signature store tetap sederhana.
 5z10. **Documentation memuat bagian Audit** (apa yang dicatat, retensi, filter).
+5z10a. **Login/logout tidak dicatat** di audit; hanya CRUD data master.
+5z10b. **Aksi `Retry` callback tidak dicatat** di audit (tabel operasional).
+5z10c. **`View` audit menampilkan pretty JSON read-only** (`<pre>`), tanpa editor/tabel key-value.
 5z3. **Kolom `Key` tampil di datatable** Dataset, CCTV servers, dan Cameras (monospace, setelah Name).
 5z4. **`/cctv/cameras` wajib pilih server**: tanpa `?server=` tidak ada tabel, hanya dropdown + pesan. Tabel hanya memuat kamera server itu.
 5z5. **Batas sesi stream hanya per identitas** (tidak ada batas global pada PLAN ini); dicatat sebagai utang bila nanti multi-user.

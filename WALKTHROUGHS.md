@@ -116,8 +116,9 @@ flowchart TD
 | Aturan | Kondisi saat ini |
 |---|---|
 | Composition root | `cmd/sawangfr` — satu-satunya tempat `store.Open`, `face.New`, `api.New` |
-| `internal/api` | Adapter HTTP tipis: parse, validasi bentuk, DTO (`internal/api/dto`), panggil store; **tidak** ada layer usecase terpisah |
-| `internal/domain` / `internal/usecase` | **Tidak ada** (pernah direncanakan, tidak dibangun); logika bisnis berada di `internal/store` + `internal/api` |
+| `internal/api` | Adapter HTTP tipis per topik (`server`, `routes`, `middleware`, `respond`, `dataset`, `identify`, `training`, `setting`, `api_keys`, `origins`, `playground`, `evaluate`, `photos`, `stream`, `ivf`); parse, validasi bentuk, DTO, render |
+| `internal/domain` | Entity + port (`PersonStore`, `VectorStore`, `ReviewStore`, `LogStore`, `SettingsStore`, `FaceEngine`, `Metrics`); tidak mengimpor `internal/*` lain |
+| `internal/usecase` | Orkestrasi inti (`Match`, `CreateReview`, `Audit`, `DecideReview`) lewat port; handler CRUD sederhana masih memanggil port langsung |
 | DTO wajib | Response selalu `dto.*`; path filesystem tidak pernah keluar (pakai `photo_url` `/media/{id}`) |
 | Cgo | Hanya `internal/face`; package lain pure Go |
 | Path state | `storage/` fix relatif cwd (`database/`, `photos/`, `photos/tmp/`, `models/`) |
@@ -311,6 +312,9 @@ Error API selalu `{"error":"...","request_id":"..."}`.
 | GET | `/metrics` | API key | — | 200 text Prometheus | 401 |
 | GET | `/api/v1/stream/config` | sesi **atau** API key | — | 200 `{width,height,fps,max_faces}` | 401 |
 | GET | `/ws/stream` | sesi **atau** API key (WebSocket) | pesan `offer`/`ice` | `answer`/`ready`/`error`; hasil via data channel `results` | 401, 409 (sesi ganda) |
+| GET | `/api/v1/person/{id}` | API key | — | 200 `dto.Person` | 401, 404 |
+| PATCH | `/api/v1/person/{id}` | API key | JSON `name` | 200 `dto.Person` | 401, 404, 409, 422 |
+| POST | `/api/v1/verify` | API key | multipart `image1`,`image2` | 200 `{match,distance,threshold}` | 400, 401, 422, 429 |
 | GET | `/api/v1/person/{id}/distances` | **sesi dashboard saja** | — | 200 `{person_id,threshold,pairs[{a,b,distance}]}` | 302, 404 |
 | POST | `/api/v1/persons` | API key | multipart: `name` (1–64), `image` 1..n (1 wajah/foto) | 201 `dto.Person` | 400, 409 (nama duplikat), 422 (bukan gambar/terlalu besar/bukan tepat 1 wajah) |
 | GET | `/api/v1/persons` | API key | query `page`, `per_page` (≤100), `q` | 200 `dto.PersonPage{data,page,per_page,total}` | 401, 500 |
@@ -562,7 +566,7 @@ flowchart TD
 | `APP_ENV` | `development` | `production` mewajibkan `JWT_SECRET` dan menolak password default |
 | `JWT_SECRET` | konstanta dev | Signing key JWT; wajib env proses di production |
 | `API_KEY` | — | Bootstrap API key (hanya bila tabel kosong); tidak disetup di `.env` |
-| `MAX_CONCURRENT_IDENTIFY` | `0` | **Di-parse tapi tidak dipakai** (tidak ada semaphore di `internal/api`) — dead config |
+| `MAX_CONCURRENT_IDENTIFY` | `0` | `0` = tanpa batas; >0 menjadi semaphore deteksi (identify/faces/verify) |
 | `CORS_ORIGINS` | — | Fallback allowlist origin bila `settings.allowed_origins` kosong |
 | `TRUSTED_PROXIES` | — | CIDR/IP proxy; hanya dari sini `X-Forwarded-Proto` dipercaya |
 | `NO_BANNER` | — | `1` = tanpa banner |
@@ -572,6 +576,7 @@ flowchart TD
 | Key `settings` | Default | Validasi / efek |
 |---|---|---|
 | `match_threshold` | `0.45` | 0.1–1.0; batas MATCH |
+| `verify_threshold` | `0.45` | 0.1–1.0; ambang `POST /api/v1/verify` |
 | `login_rate_limit_per_min` | `5` | 1–100 |
 | `identify_rate_limit_per_min` | `30` | 1–1000; juga dipakai `/identify/faces` |
 | `log_retention_days` | `30` | 1–365; dibaca **sekali saat boot** → ubah butuh restart |
@@ -616,13 +621,14 @@ flowchart TD
 | `make web` | `deno install` + `deno task build` → `web/dist` (di-`go:embed`) |
 | `make e2e` | Playwright; reset `./storage`, port **5051** (AirPlay macOS memakai 5000) |
 | `make swagger` | `swag init -g cmd/sawangfr/main.go -o docs --parseInternal` |
+| `make backup` / `make restore` | `bin/sawangfr backup [DIR]` / `restore DIR [--force]` (VACUUM INTO, face.db + photos, tanpa models) |
 | `make verify` | `make test` + `make e2e` |
 | `./learn.sh` → `./test.sh` | regresi CLI pada `uji/`, baseline **9/9**; jangan ubah `dataset/` atau `uji/` |
 | `docker compose up --build` | app di `:5000`, volume `./storage:/app/storage`, `TZ=Asia/Jakarta` |
 | `.agents/scripts/archive_plan.sh` | validasi PLAN selesai + reset; snapshot direvisi manual |
 
 - Urutan verifikasi wajib: unit backend → Vitest → E2E. E2E merah = perbaiki, ulangi sampai hijau.
-- Jumlah test saat ini: **48 fungsi** Go (api 29, store 12, auth 4, face 1, migrate 1, cli 2, scheduler 1) + 2 file Vitest.
+- Jumlah test saat ini: **77 fungsi** Go (api 46, store 14, auth 5, media 2, domain 1, face 1, cli 4, scheduler 1, banner 3) + 2 file Vitest.
 - Test yang wajib tetap ada: `TestAllPagesRenderFullLayout` (semua halaman + 404 memakai layout penuh — menangkap regresi template seperti toast tidak ikut di-parse), handler `httptest` (401 tanpa key, 409 nama duplikat, 422 wajah ≠ 1, MATCH/UNKNOWN, JWT kedaluwarsa), migrasi v3→v4 (`migrate_v4_test.go`), `nextRunAt`, `TestFormatBytesCompact`, banner TTY/non-TTY, Vitest pemetaan data chart.
 - Tidak boleh: `time.Sleep` untuk menunggu, test yang bergantung jaringan, backend di background (`&`/`nohup`/`setsid`).
 - **ffmpeg** wajib untuk fitur Stream: sudah ada di image Docker (`apt-get install ffmpeg`) dan di host dev (`brew install ffmpeg`). Tanpa ffmpeg, tab Stream menampilkan error jelas (bukan crash).
@@ -636,11 +642,13 @@ flowchart TD
 | `cmd/sawangfr/` | composition root: `main.go` (mode switch, banner, guard container), `scheduler.go` (retensi 04:00), mode test CLI (`vector`, `learn`, `test`) |
 | `banner.go`, `banner.txt` | paket `banner` + art ASCII (`go:embed`) |
 | `internal/api/` | `api.go` (router, middleware, konfigurasi stream, API handler), `handlers.go` (dashboard + review + settings + evaluate), `ws.go` (hub WebSocket dashboard), `stream.go` (signaling WebRTC + pipeline ffmpeg), `ivf.go` (writer IVF untuk VP8), `dto/`, `static/`, `templates/` |
-| `internal/store/` | `store.go` (schema v4, migrasi, semua query), test migrasi v4 |
+| `internal/store/` | `store.go` (Open/Close/migrasi/snapshot) + `person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `apikeys.go`, `distances.go` |
 | `internal/face/` | adapter `go-face` (cgo): `DetectAll`, `DetectSingle`, `DecodeBytes/File` |
 | `internal/auth/` | `auth.go` (SHA-256 API key, bcrypt password, JWT HS256 + `pv`) |
 | `internal/config/` | `config.go` (env bootstrap + dotenv) |
-| `internal/media/` | helper path foto |
+| `internal/domain/` | entity + port (tanpa import internal lain), dijaga `TestDomainNoInternalImports` |
+| `internal/usecase/` | `app.go` — orkestrasi match/review/audit/keputusan training |
+| `internal/media/` | `media.go` — `Normalize` (EXIF auto-orient, JPEG q100) |
 | `internal/devtrigger/` | pemicu restart air |
 | `models/` | `embed.go` + file dlib `.dat` (`go:embed`) — dipakai `face.New` |
 | `web/src/` | `main.js` (entry: htmx + CSS), `legacy.js` (dialog, toast, datatable + refresh JSON, GSAP, WebSocket, switch API key), `ui.js`, `photo-input.js` (tab File/Kamera, 1280×720 JPEG 0.92), `stream.js` (Playground Stream: WS + RTCPeerConnection + overlay canvas), `evaluate.js` (kartu Evaluate + Chart.js line), `chart.js`, `app.css`, `login.css`, `fonts/`; unit test Vitest: `chart.test.js`, `photo-input.test.js` |
@@ -648,7 +656,7 @@ flowchart TD
 | `web/dist/` | hasil build (di-`go:embed` lewat `web/embed.go`); **jangan diedit manual** |
 | `dataset/` | 30 foto, 10 per orang (raffi-ahmad, maudy-ayunda, nagita-slavina) — sumber `learn.sh` |
 | `uji/` | 9 foto (3 per orang) — target regresi `test.sh` **9/9**, dibekukan |
-| `docs/` | hasil `swag init` (di-commit) |
+| `docs/` | hasil `make swagger`; **gitignored**, dibuat ulang sebelum build di clone bersih |
 | `e2e/` | `playwright.config.ts` + spec; `make e2e` → `deno task e2e` (port 5051, reset `./storage`) |
 | `.agents/` | script (`archive_plan.sh`, `new_plan.sh`, `touch_trigger.sh`), workflow, rules, skills |
 | `THIRD_PARTY.md`, `.tool-versions`, `Dockerfile`, `docker-compose.yml`, `.env.example` | lisensi, pin tool, image, env contoh |

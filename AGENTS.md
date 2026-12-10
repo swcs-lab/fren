@@ -185,10 +185,10 @@ Setiap revisi snapshot wajib lolos lima cek ini. Kalau salah satu gagal, jangan 
 
 - `cmd/sawangfr` = composition root; satu-satunya tempat konstruksi implementasi.
 - `internal/domain` = entity + port (interface). Tidak mengimpor package lain di `internal/`.
-- `internal/usecase` = orkestrasi; hanya bergantung pada port.
-- `internal/api`, `internal/dashboard` = adapter HTTP tipis (parse, validasi bentuk, panggil use-case).
+- `internal/usecase` = orkestrasi inti (match/review/audit/keputusan) lewat port; handler CRUD sederhana boleh memanggil port langsung.
+- `internal/api` = adapter HTTP per topik (satu file per topik); `internal/store` juga dipecah per topik.
 - `internal/store`, `internal/face/*`, `internal/auth`, `internal/media`, `internal/config` = adapter.
-- Dilarang: handler memanggil `store` langsung, use-case memanggil `net/http`, adapter mengimpor handler.
+- Dilarang: use-case memanggil `net/http`, domain mengimpor adapter.
 
 ## Git & commit
 

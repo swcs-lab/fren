@@ -774,6 +774,17 @@ Bagian ini **tidak menggantikan** §1–§6 (Menu CCTV). Ia menambahkan pekerjaa
 | `TRUSTED_PROXIES` di-parse jadi CIDR | `config.go:46` (`TrustedProxyNets`) |
 | Rate limit login/identify | `handlers.go:162`, `api.go:830` |
 
+### 7.1a Yang **dilewati** dari PLAN lama (dan alasannya)
+
+| Item PLAN lama | Status | Alasan |
+|---|---|---|
+| Bongkar sistem model (drop `models`, hapus `model_version`, `internal/train`, `POST /train`, `/model/{id}/activate`) | **sudah selesai** di master (`8c4f055`) | tabel `models` dan `internal/train` tidak ada; test 404 untuk endpoint lama |
+| Training = komparasi manual + tabel `comparisons` + chart FAR/FRR | **dilewati** | master sudah punya Training berbasis review (`identify_reviews`: approve/reject/assign/promote). Dua alur Training akan bertabrakan; kalibrasi FAR/FRR tidak dibuat |
+| `vectors.photo` + foto per vektor | **dilewati** | review kandidat sudah menyimpan foto di `storage/photos/tmp`; kebijakan foto tidak diubah |
+| `PUT /api/v1/person/{id}` | diganti **`PATCH`** | CORS master sudah mengizinkan `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` jadi konvensi |
+| `make backup`/`restore` urutan sebelum F1 | tetap | hanya relevan untuk deploy, bukan urutan implementasi |
+| Migrasi `schemaVersion 1→2`, `identify_log` (singular) | **usang** | master sudah `schemaVersion = 4`, `identify_logs`, dan tidak ada `models` |
+
 ### 7.2 Tujuan bagian ini
 
 1. API person lengkap: detail + rename (bukan hanya dashboard).
@@ -787,6 +798,8 @@ Bukan tujuan bagian ini: mengulang §1–§6 (CCTV), downscale foto, agregasi pe
 ### 7.3 Perubahan per area
 
 Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabel `settings`; tidak ada DDL baru), jadi ERD §3.1 tetap berlaku apa adanya.
+
+**F0 — prasyarat: `make swagger` (docs/ gitignored).** `docs/` tidak di-commit (`.gitignore:12`) padahal `internal/api/api.go:32` meng-import `_ "sawang-face-recognition/docs"`; clone bersih gagal `go build ./...` sebelum `make swagger`. Langkah: jalankan `make swagger` sebelum `make build`/`make test` pertama, dan regenerasi sebelum commit terakhir (§7 F10).
 
 **F1 — detail + rename person di API.** `GET /api/v1/person/{id}` → `getPerson` (DTO `dto.Person` yang sudah ada, 404 via `store.ErrNotFound`). `PATCH /api/v1/person/{id}` body JSON `{"name": "..."}` → `renamePerson` memakai `store.RenamePerson` (`store.go:467`); validasi sama dengan dashboard (`trim`, 1..64); cek `PersonByName` dulu → 409, kecuali hasilnya person yang sama (rename kapitalisasi); pelanggaran `UNIQUE COLLATE NOCASE` dipetakan ke 409, bukan 500. `PATCH` dipilih karena CORS master sudah memuat `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` sudah jadi konvensi. Swagger: `@Router /person/{id} [get]` + `[patch]`.
 
@@ -810,6 +823,7 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 ### 7.4 Fase
 
+- [ ] F0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (F10).
 - [ ] F1 — `getPerson` + `renamePerson` (PATCH) + swagger; test `httptest`: 401, 404, 409, 422 (nama kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
 - [ ] F2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
 - [ ] F3 — `sem` + `acquire` di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
@@ -823,7 +837,8 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 ```mermaid
 flowchart TD
-  F1[F1 detail + PATCH rename person] --> F10[F10 docs + swagger + verifikasi]
+  F0[F0 make swagger prasyarat] --> F1[F1 detail + PATCH rename person]
+  F1 --> F10[F10 docs + swagger + verifikasi]
   F2[F2 /verify + verify_threshold] --> F3[F3 semaphore + maxPixels]
   F2 --> F10
   F3 --> F5[F5 EXIF auto-orient]
@@ -834,7 +849,7 @@ flowchart TD
   F8[F8 backup + restore] --> F10
   F9[F9 equalisasi waktu login] --> F10
   classDef todo fill:#fff3cd,stroke:#b8860b
-  class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
+  class F0,F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
 ```
 
 ### 7.5 Risiko
@@ -847,6 +862,7 @@ flowchart TD
 6. **`VACUUM INTO` butuh ruang disk** sebesar DB dan bisa gagal saat disk penuh; error harus jelas, bukan sukses palsu.
 7. **Restore bersifat destruktif**: menimpa `storage/`. Mitigasi: `--force`, dijalankan sebelum `store.Open`, tidak pernah dipanggil otomatis oleh server.
 8. **`PATCH` rename memutus referensi nama di luar sistem** (laporan/CSV); `id` dan `created_at` tidak berubah. Key integrasi (`key`) tidak ikut berubah.
+10. **Perbedaan penomoran fase** antara §1–§6 dan §7 (F1..F10 di keduanya) bisa membingungkan saat mengeksekusi → fase §7 ditulis dengan awalan "F… (audit)" pada commit/kerja harian.
 9. **Foto per vektor tidak relevan di sini**: master menyimpan foto kandidat review di `storage/photos/tmp`; bagian ini tidak mengubah kebijakan foto.
 
 ### 7.6 Keputusan yang mengikat (bagian ini)
@@ -861,3 +877,6 @@ flowchart TD
 8. **Security header global, pengecualian hanya `/swagger/`**.
 9. **`http_requests_total` memakai `r.Pattern`**, bukan path mentah (hindari kardinalitas).
 10. **Login equalisasi memakai bcrypt dummy**, bukan `time.Sleep`.
+11. **Tidak ada tabel `comparisons` / komparasi manual**: Training tetap berbasis review. Item itu dari PLAN lama yang sudah digantikan.
+12. **`make swagger` adalah prasyarat build** selama `docs/` masih gitignored; dicatat di README/AGENTS bila belum.
+13. **§7 tetap terpisah dari §1–§6 (CCTV)**; nomor fase boleh berulang karena dua alur berbeda, disebutkan eksplisit di judul fase (§7 = "F1 (audit)", dst.).

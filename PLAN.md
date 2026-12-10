@@ -583,7 +583,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
   5. Sesi unik per identitas (sama seperti WebRTC); `Stop` menutup proses ffmpeg.
 - Bila kamera bukan H264 → kirim WS `{"type":"error","message":"camera codec not H264"}` (tanpa transcode).
 - **Kamera mati/tidak bisa dijangkau saat Start** → WS `{"type":"error","message":"Camera unreachable"}`, sesi ditutup, UI menampilkan pesan dan tombol Start kembali. **Tanpa auto-retry**; pengguna klik Start lagi setelah kamera hidup.
-- Dockerfile: `ffmpeg` sudah ada; tambah `libx264`? tidak perlu untuk passthrough.
+- Dockerfile: `ffmpeg` sudah ada di runtime stage; `libx264` tidak diperlukan karena video di-passthrough (`-c:v copy`).
 
 ### 3.8 UI — halaman CCTV, Audit, Dokumentasi
 - `views/app/cctv.html` (servers): **ringkasan antrean callback** di atas tabel (`Pending: n · Failed: n`) + tombol **`Retry failed`** (POST `/cctv/callbacks/retry`), dari `CountCCTCallbacks()`, form `name`, **`key`**, `host`, `port`, checkbox **`Use credentials`** (di atas `username`, **default tidak dicentang**), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Key`, `Host`, `Cameras`, `Callback`, `Added`, aksi **Callbacks**/Edit/Test/Delete).

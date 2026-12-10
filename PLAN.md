@@ -793,11 +793,18 @@ Bagian ini **tidak menggantikan** §1–§6 (Menu CCTV). Ia menambahkan pekerjaa
 4. Upload konsisten: batas piksel berlaku di semua jalur, EXIF auto-orient diterapkan.
 5. Operasional & keamanan yang masih kosong: security header, metrics lengkap, backup/restore, equalisasi waktu login.
 
-Bukan tujuan bagian ini: mengulang §1–§6 (CCTV), downscale foto, agregasi per person/centroid, ANN `vec0`, pembersihan `rateLimiter.hits`, API review di `/api/v1`.
+Bukan tujuan bagian ini:
+- mengulang §1–§6 (CCTV);
+- **enroll dari Playground**, mode `verify` berbasis `person_id`, API `/api/v1/comparisons`;
+- downscale foto, agregasi per person/centroid, ANN `vec0`, pembersihan `rateLimiter.hits`;
+- API review di `/api/v1`;
+- `docker build` (di luar mesin ini).
 
 ### 7.3 Perubahan per area
 
 Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabel `settings`; tidak ada DDL baru), jadi ERD §3.1 tetap berlaku apa adanya.
+
+**Catatan aset**: `models/` (package `models` + `*.dat` dlib) **tetap** — itu aset `go-face`, bukan sistem model. Jangan dihapus saat beres-beres.
 
 **F0 — prasyarat: `make swagger` (docs/ gitignored).** `docs/` tidak di-commit (`.gitignore:12`) padahal `internal/api/api.go:32` meng-import `_ "sawang-face-recognition/docs"`; clone bersih gagal `go build ./...` sebelum `make swagger`. Langkah: jalankan `make swagger` sebelum `make build`/`make test` pertama, dan regenerasi sebelum commit terakhir (§7 F10).
 
@@ -819,7 +826,11 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 **F9 — equalisasi waktu login.** `loginSubmit` (`handlers.go:162`) membalas segera saat password salah. Jalankan bcrypt terhadap hash dummy di `internal/auth` supaya dua jalur gagal berdurasi setara (tanpa `time.Sleep`).
 
-**F10 — dokumentasi & verifikasi.** `AGENTS.md` diperbarui bila ada aturan yang terdampak (endpoint baru, `verify_threshold`), `README.md` bagian backup diganti perintah baru, swagger diregenerasi, dan semua langkah Definition of done dijalankan.
+**F10 — dokumentasi & verifikasi.** `AGENTS.md` diperbarui bila ada aturan yang terdampak (endpoint baru, `verify_threshold`), `README.md` bagian backup diganti perintah baru, dan swagger diregenerasi dengan pemeriksaan: `/swagger/index.html` **tidak** memuat endpoint model/train, tetapi memuat `/verify` serta `GET/PATCH /person/{id}`.
+
+Test hygiene: PLAN lama meminta menghapus `time.Sleep` di `api_test.go:344`; **sudah tidak ada** `time.Sleep` di seluruh `*_test.go` pada master (diverifikasi), jadi tidak ada pekerjaan di sini — cukup dijaga agar tidak muncul lagi.
+
+Verifikasi akhir: `make build`, `make test`, `./test.sh` 9/9, `make e2e` dari `storage/` kosong (port 5051), lalu commit dengan stage eksplisit.
 
 ### 7.4 Fase
 
@@ -831,7 +842,7 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 - [ ] F5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
 - [ ] F6 — middleware security header + test (CSP global, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS).
 - [ ] F7 — `http_requests_total` + `identify_faces_total` + `db_errors_total`; test `/metrics` memuat ketiganya dan tidak memuat nama person.
-- [ ] F8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore`; test DB hasil backup bisa dibuka & berisi data, `_embedded` tidak ikut, guard `--force` menolak storage berisi.
+- [ ] F8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); test DB hasil backup bisa dibuka & berisi data, `_embedded` tidak ikut, guard `--force` menolak storage berisi, `backup`/`restore` diizinkan di container.
 - [ ] F9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
 - [ ] F10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.
 
@@ -860,6 +871,7 @@ flowchart TD
 4. **`TRUSTED_PROXIES` salah konfigurasi** membuat IP klien bisa dipalsukan via `X-Forwarded-For` (rate limit bisa diakali). Mitigasi: default kosong, hanya hop tepercaya dipercaya, entri invalid diabaikan.
 5. **CSP bisa merusak UI** bila ada inline style/script baru. Mitigasi: hanya `/swagger/` yang dilonggarkan, halaman lain `'self'`; e2e + screenshot 1280px/390px sebagai bukti.
 6. **`VACUUM INTO` butuh ruang disk** sebesar DB dan bisa gagal saat disk penuh; error harus jelas, bukan sukses palsu.
+7a. **`docs/` gitignored**: clone bersih tidak bisa `go build ./...` sebelum `make swagger` (import `_ "sawang-face-recognition/docs"` di `internal/api/api.go:32`). Mitigasi: F0 dijadikan langkah pertama, dan dicatat di README.
 7. **Restore bersifat destruktif**: menimpa `storage/`. Mitigasi: `--force`, dijalankan sebelum `store.Open`, tidak pernah dipanggil otomatis oleh server.
 8. **`PATCH` rename memutus referensi nama di luar sistem** (laporan/CSV); `id` dan `created_at` tidak berubah. Key integrasi (`key`) tidak ikut berubah.
 10. **Perbedaan penomoran fase** antara §1–§6 dan §7 (F1..F10 di keduanya) bisa membingungkan saat mengeksekusi → fase §7 ditulis dengan awalan "F… (audit)" pada commit/kerja harian.
@@ -879,4 +891,6 @@ flowchart TD
 10. **Login equalisasi memakai bcrypt dummy**, bukan `time.Sleep`.
 11. **Tidak ada tabel `comparisons` / komparasi manual**: Training tetap berbasis review. Item itu dari PLAN lama yang sudah digantikan.
 12. **`make swagger` adalah prasyarat build** selama `docs/` masih gitignored; dicatat di README/AGENTS bila belum.
-13. **§7 tetap terpisah dari §1–§6 (CCTV)**; nomor fase boleh berulang karena dua alur berbeda, disebutkan eksplisit di judul fase (§7 = "F1 (audit)", dst.).
+13. **Package `models/` tetap** (aset dlib `go-face`), bukan bagian sistem model yang dibongkar.
+14. **Tidak ada pekerjaan `time.Sleep`**: master sudah bersih dari `time.Sleep` di test; aturan "jangan pakai time.Sleep" cukup dijaga.
+15. **§7 tetap terpisah dari §1–§6 (CCTV)**; nomor fase boleh berulang karena dua alur berbeda, disebutkan eksplisit di judul fase (§7 = "F1 (audit)", dst.).

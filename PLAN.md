@@ -101,8 +101,8 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 9. **`key` pada person, server, dan kamera**:
    - Kolom `key VARCHAR(64)` unik, format slug: huruf kecil `a-z`, angka `0-9`, tanda hubung; 1–64 karakter; tidak diawali/diakhiri `-`; tanpa `--`.
    - **Diisi manual oleh admin** di form (tambah & edit). `name` boleh berubah, **`key` tidak ikut berubah** otomatis (mengganti key harus lewat form edit secara sadar, dengan peringatan).
-   - **Wajib di semua jalur**: dashboard (`/dataset/new`), API (`POST /api/v1/persons`, field `key`), dan **CLI** (`learn <dir> --key <name>=<slug>`). Tanpa key → dashboard `?error=key`, API `400 key is required`, CLI gagal dengan daftar nama yang belum punya key.
-   - CLI: `--key` **berulang per person** (`--key raffi-ahmad=raffi-ahmad`); `learn.sh` mengirim tiga entri untuk dataset contoh. Ini menjaga `learn <dir>` tetap bisa membangun ulang seluruh dataset sementara key tetap eksplisit.
+   - **Wajib di dashboard & API**: dashboard (`/dataset/new`), API (`POST /api/v1/persons`, field `key`). Tanpa key → dashboard `?error=key`, API `400 key is required`.
+   - **CLI `learn` tidak wajib `--key`**: `learn <dir>` tanpa flag tetap jalan dan key diturunkan dari nama memakai aturan backfill yang sama (`slug(name)`, bentrok `-2`/`-3`, slug kosong → `key-<8 char id>`). `--key <name>=<slug>` (berulang per person) **menimpa** hasil otomatis itu. `learn.sh` tidak perlu diubah.
    - Data lama di-backfill saat migrasi: `slug(name)`, bentrok diberi akhiran `-2`, `-3`, dst.
    - Ikut dikirim di body callback sebagai `person_key`, `server_key`, `camera_key`.
    - **Kolom `Key` tampil di datatable**: Dataset (setelah Name), CCTV servers, dan Cameras — supaya bisa diaudit tanpa membuka form edit.
@@ -586,7 +586,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
 ### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat + **key** slug/duplikat), `TestSlugify` (lowercase, spasi→`-`, simbol dibuang, bentrok `-2`), `TestCameraKeyPerServer` (key sama di dua server diterima, di server yang sama ditolak), `TestPersonKeyBackfill` (migrasi v5 mengisi key dari nama, bentrok diberi akhiran), `TestPersonKeyRename` (ganti nama tidak mengubah key), `TestPersonKeyDuplicate` (API 409 `key already exists`, dashboard `?error=key`), `TestPromoteRequiresKey` (promote tanpa key → 422/redirect error, dengan key → person punya key), `TestAuditOnCRUD` (create/update/delete person, server, kamera, api key, setting menghasilkan baris audit dengan action & last_data benar), `TestAuditSkipsCLI` (learn tidak menulis audit), `TestCamerasJSONRoute` (`/cctv/servers/{id}/cameras` mengembalikan id/key/name/format), `TestAuditNoOperationalTables` (identify_logs/identify_reviews/cctv_callbacks/vectors tidak menghasilkan audit), `TestAuditFilter` (filter table/action), `TestAuditPrune` (> 90 hari dihapus), `TestAuditSanitized` (`password_enc`, `callback_secret`, `dashboard_password_hash` menjadi `***` di `last_data`), `TestLearnRequiresKeyFlag` (`learn` tanpa `--key` → error berisi daftar nama), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto = frame deteksi, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestCCTVPageRequiresServer` (tanpa `?server=` tidak ada tabel; dengan server hanya kamera server itu), `TestDatasetShowsKeyColumn` (kolom Key muncul di datatable Dataset), `TestCCTVDetectResolutionSetting` (validasi dropdown `320x240|640x480|1280x720`, default 640x480), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak dengan `Stop the current stream first`), `TestCCTVStreamLogOnce` (satu baris `identify_logs` per sesi, `source='cctv'`, `request_id` = id sesi), `TestCCTVStreamUnreachable` (kamera mati → `Camera unreachable`, tanpa retry), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackBoxScaled` (box = koordinat pada frame deteksi/photo, bukan koordinat frame asli kamera), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/port/url/duplikat + **key** slug/duplikat), `TestSlugify` (lowercase, spasi→`-`, simbol dibuang, bentrok `-2`), `TestCameraKeyPerServer` (key sama di dua server diterima, di server yang sama ditolak), `TestPersonKeyBackfill` (migrasi v5 mengisi key dari nama, bentrok diberi akhiran), `TestPersonKeyRename` (ganti nama tidak mengubah key), `TestPersonKeyDuplicate` (API 409 `key already exists`, dashboard `?error=key`), `TestPromoteRequiresKey` (promote tanpa key → 422/redirect error, dengan key → person punya key), `TestAuditOnCRUD` (create/update/delete person, server, kamera, api key, setting menghasilkan baris audit dengan action & last_data benar), `TestAuditSkipsCLI` (learn tidak menulis audit), `TestCamerasJSONRoute` (`/cctv/servers/{id}/cameras` mengembalikan id/key/name/format), `TestAuditNoOperationalTables` (identify_logs/identify_reviews/cctv_callbacks/vectors tidak menghasilkan audit), `TestAuditFilter` (filter table/action), `TestAuditPrune` (> 90 hari dihapus), `TestAuditSanitized` (`password_enc`, `callback_secret`, `dashboard_password_hash` menjadi `***` di `last_data`), `TestLearnKeyOptional` (`learn` tanpa `--key` → key dari `slug(name)`, bentrok diberi akhiran; `--key` menimpa hasil otomatis), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto = frame deteksi, prefix data URI, frame tidak tersedia → key `photo` hilang), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON lengkap per id), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestCCTVPageRequiresServer` (tanpa `?server=` tidak ada tabel; dengan server hanya kamera server itu), `TestDatasetShowsKeyColumn` (kolom Key muncul di datatable Dataset), `TestCCTVDetectResolutionSetting` (validasi dropdown `320x240|640x480|1280x720`, default 640x480), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak dengan `Stop the current stream first`), `TestCCTVStreamLogOnce` (satu baris `identify_logs` per sesi, `source='cctv'`, `request_id` = id sesi), `TestCCTVStreamUnreachable` (kamera mati → `Camera unreachable`, tanpa retry), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackBoxScaled` (box = koordinat pada frame deteksi/photo, bukan koordinat frame asli kamera), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/cctv` aksi `Callbacks` membuka `/cctv/servers/{id}/callbacks` dan hanya memuat baris server itu; klik `View` menampilkan JSON payload; `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -624,6 +624,9 @@ Rencana pemisahan:
 5. Urutan: dikerjakan **sebelum F1** agar F1 menyentuh satu file saja.
 
 ## 4. Fase
+
+**Urutan lintas bagian: §7 (G0–G10) dikerjakan lebih dulu, baru fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV.
+
 - [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
 - [ ] F1 — Skema v5 (+ `key` pada persons/server/cameras, `audit_log`, backfill slug) + settings `cctv_detect_resolution`: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5` + `TestPersonKeyBackfill`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
@@ -636,7 +639,7 @@ Rencana pemisahan:
 - [ ] F9 — Tab bergaya browser: `app.css` (`.tabs`/`.tab` baru, hapus `.review-tabs`/`.review-tab`) + `web/src/tabs.js` generik; Training & Playground memakai `data-tabs`/`data-panel`
 - [ ] F10 — Playground CCTV: tab bertingkat `WebRTC | CCTV`, dropdown server→kamera (`GET /cctv/servers/{id}/cameras`), `web/src/cctv-stream.js` (auto-stop, satu sesi total), endpoint `GET /ws/stream/cctv` (ffmpeg passthrough H264 → pion, deteksi pada `cctv_detect_resolution`, `source='cctv'`, `notifyCCTV`)
 - [ ] F8a — Audit: tabel `audit_log` + `internal/store/audit.go` (Audit/ListAudit/PruneAudit) + hook di CRUD master + halaman `/audit` (filter table/action, View JSON) + prune 90 hari di scheduler
-- [ ] F8b — CLI `learn --key name=slug` + `learn.sh` + test
+- [ ] F8b — CLI `learn --key name=slug` **opsional** (fallback `slug(name)`, `--key` menimpa) + test; `learn.sh` **tidak** diubah
 - [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/playground` (tab WebRTC & CCTV), `/training` (tab), `/cctv`, `/cctv/cameras`, form edit, `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
 ## 5. Risiko
@@ -651,8 +654,8 @@ Rencana pemisahan:
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
 6o3. **Audit menambah tulis per operasi**: satu baris `audit_log` per create/update/delete; `last_data` menyimpan snapshot JSON (bisa memuat data pribadi). Mitigasi: hanya tabel master, retensi 90 hari, dan **disanitasi**: `password_enc`, `callback_secret`, serta `dashboard_password_hash` diganti `***`.
 6o3a. **Tanpa kolom `actor`**: audit tidak bisa membedakan perubahan dari dashboard, API, atau CLI. Diterima demi menyimpan signature store tetap sederhana. Bila nanti perlu, tambahkan kolom `actor` + parameter context.
-6o5. **Operator harus mengingat key**: key wajib di semua jalur pembuatan person (dashboard, API, CLI, promote) sehingga alur cepat jadi lebih lambat. Diterima karena integrasi butuh penanda stabil.
-6o4. **CLI wajib `--key`**: `learn` tanpa flag gagal; `learn.sh` diperbarui mengirim tiga `--key`. Skrip pihak ketiga yang memanggil `learn` harus disesuaikan (breaking).
+6o5. **Operator harus mengingat key**: key wajib di dashboard, API, dan promote sehingga alur cepat jadi lebih lambat; **CLI `learn` dikecualikan** (key otomatis dari slug). Diterima karena integrasi butuh penanda stabil.
+6o4. **CLI `--key` opsional**: `learn` tanpa flag tetap jalan dengan key otomatis dari `slug(name)` (bentrok `-2`, slug kosong `key-<8 char id>`); `--key name=slug` menimpa. Tidak ada breaking untuk `learn.sh` maupun skrip pihak ketiga. Konsekuensi: key hasil learn bisa berbeda dari yang diinginkan dan **tidak** bisa diubah massal — perbaikan lewat form edit/API per person.
 6o2. **Tanpa batas sesi global**: bila dashboard dipakai banyak orang sekaligus, CPU bisa penuh. Dicatat sebagai batasan; bila perlu, tambahkan `max_stream_sessions` di settings.
 6o1. **`camera_key` tidak unik global**: aplikasi sebelah wajib mencocokkan `(server_key, camera_key)`, bukan `camera_key` saja. Didokumentasikan di `/documentation`.
 6o. **`key` diisi manual**: salah ketik/duplikat akan ditolak (`?error=key`), tetapi key yang berubah setelah integrasi berjalan akan memutus pencocokan di aplikasi sebelah. Mitigasi: kolom key diberi keterangan "used by integrations, changing it breaks matching", dan rename `name` tidak menyentuh `key`.
@@ -724,7 +727,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5z11. **Promote review wajib `key`**: form `+ New person` punya field `name` + `key`; duplikat ditolak.
 5z12. **Key duplikat tidak pernah auto-akhiran**: dashboard `?error=key`, API `409 key already exists`, CLI gagal menyebut key bentrok.
 5z13. **Kartu review menampilkan `key` person** (bukan hanya nama).
-5z6. **CLI `learn` wajib `--key <name>=<slug>`** (berulang per person); tanpa itu gagal dengan daftar nama. `learn.sh` mengirim tiga entri dataset.
+5z6. **CLI `learn` opsional `--key <name>=<slug>`** (berulang per person). Tanpa flag, key diturunkan dari `slug(name)` dengan aturan backfill 5z1; `--key` menimpa. `learn.sh` tidak diubah.
 5z7. **Satu tabel `audit_log` untuk semua data master** (`persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`): kolom `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON), `record_at`. Tabel operasional tidak dicatat.
 5z8. **Retensi audit 90 hari** + halaman `/audit` dengan filter `table` dan `action`; `last_data` disanitasi: `password_enc`, `callback_secret`, dan `dashboard_password_hash` diganti `***`.
 5z9a. **Dua route kamera**: HTML `/cctv/cameras?server=<id>`, JSON dropdown `/cctv/servers/{id}/cameras`.
@@ -762,6 +765,8 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 
 Bagian ini **tidak menggantikan** §1–§6 (Menu CCTV). Ia menambahkan pekerjaan yang masih benar-benar terbuka di `master` (`8c4f055`), hasil audit kode, bukan rencana dari salinan branch lama.
 
+**Urutan & penomoran**: bagian ini dikerjakan **lebih dulu** daripada §4 (CCTV). Fasenya bernama **G0–G10** (bukan F0–F10) supaya perintah seperti `kerjakan G3 PLAN.md` tidak ambigu dengan F0–F8 CCTV.
+
 ### 7.1 Yang sudah ada di master (jangan dikerjakan ulang)
 
 | Hal | Bukti di master |
@@ -782,7 +787,7 @@ Bagian ini **tidak menggantikan** §1–§6 (Menu CCTV). Ia menambahkan pekerjaa
 | Training = komparasi manual + tabel `comparisons` + chart FAR/FRR | **dilewati** | master sudah punya Training berbasis review (`identify_reviews`: approve/reject/assign/promote). Dua alur Training akan bertabrakan; kalibrasi FAR/FRR tidak dibuat |
 | `vectors.photo` + foto per vektor | **dilewati** | review kandidat sudah menyimpan foto di `storage/photos/tmp`; kebijakan foto tidak diubah |
 | `PUT /api/v1/person/{id}` | diganti **`PATCH`** | CORS master sudah mengizinkan `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` jadi konvensi |
-| `make backup`/`restore` urutan sebelum F1 | tetap | hanya relevan untuk deploy, bukan urutan implementasi |
+| `make backup`/`restore` urutan sebelum G1 | tetap | hanya relevan untuk deploy, bukan urutan implementasi |
 | Migrasi `schemaVersion 1→2`, `identify_log` (singular) | **usang** | master sudah `schemaVersion = 4`, `identify_logs`, dan tidak ada `models` |
 
 ### 7.2 Tujuan bagian ini
@@ -798,7 +803,8 @@ Bukan tujuan bagian ini:
 - **enroll dari Playground**, mode `verify` berbasis `person_id`, API `/api/v1/comparisons`;
 - downscale foto, agregasi per person/centroid, ANN `vec0`, pembersihan `rateLimiter.hits`;
 - API review di `/api/v1`;
-- `docker build` (di luar mesin ini).
+- `docker build` (di luar mesin ini);
+- **tiga utang kecil yang sengaja ditunda** (dicatat, tidak dikerjakan pada siklus ini): setting `page_size` yang dibaca `internal/api/api.go:120` tetapi tidak punya field di `web/public/templates/views/app/setting.html`; `data["Version"] = "dev"` hardcoded di `internal/api/handlers.go:983` (banner memakai `buildVersion()`); `savePassword` (`handlers.go:1068`) tidak memverifikasi password lama dan tanpa rate limit.
 
 ### 7.3 Perubahan per area
 
@@ -806,27 +812,27 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 **Catatan aset**: `models/` (package `models` + `*.dat` dlib) **tetap** — itu aset `go-face`, bukan sistem model. Jangan dihapus saat beres-beres.
 
-**F0 — prasyarat: `make swagger` (docs/ gitignored).** `docs/` tidak di-commit (`.gitignore:12`) padahal `internal/api/api.go:32` meng-import `_ "sawang-face-recognition/docs"`; clone bersih gagal `go build ./...` sebelum `make swagger`. Langkah: jalankan `make swagger` sebelum `make build`/`make test` pertama, dan regenerasi sebelum commit terakhir (§7 F10).
+**G0 — prasyarat: `make swagger` (docs/ gitignored).** `docs/` tidak di-commit (`.gitignore:12`) padahal `internal/api/api.go:32` meng-import `_ "sawang-face-recognition/docs"`; clone bersih gagal `go build ./...` sebelum `make swagger`. Langkah: jalankan `make swagger` sebelum `make build`/`make test` pertama, dan regenerasi sebelum commit terakhir (§7 G10).
 
-**F1 — detail + rename person di API.** `GET /api/v1/person/{id}` → `getPerson` (DTO `dto.Person` yang sudah ada, 404 via `store.ErrNotFound`). `PATCH /api/v1/person/{id}` body JSON `{"name": "..."}` → `renamePerson` memakai `store.RenamePerson` (`store.go:467`); validasi sama dengan dashboard (`trim`, 1..64); cek `PersonByName` dulu → 409, kecuali hasilnya person yang sama (rename kapitalisasi); pelanggaran `UNIQUE COLLATE NOCASE` dipetakan ke 409, bukan 500. `PATCH` dipilih karena CORS master sudah memuat `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` sudah jadi konvensi. Swagger: `@Router /person/{id} [get]` + `[patch]`.
+**G1 — detail + rename person di API.** `GET /api/v1/person/{id}` → `getPerson` (DTO `dto.Person` yang sudah ada, 404 via `store.ErrNotFound`). `PATCH /api/v1/person/{id}` body JSON `{"name": "..."}` → `renamePerson` memakai `store.RenamePerson` (`store.go:467`); validasi sama dengan dashboard (`trim`, 1..64); cek `PersonByName` dulu → 409, kecuali hasilnya person yang sama (rename kapitalisasi); pelanggaran `UNIQUE COLLATE NOCASE` dipetakan ke 409, bukan 500. `PATCH` dipilih karena CORS master sudah memuat `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` sudah jadi konvensi. Swagger: `@Router /person/{id} [get]` + `[patch]`.
 
-**F2 — `POST /api/v1/verify` + `verify_threshold`.** Handler menerima multipart `image1` + `image2`, masing-masing wajib tepat satu wajah (422), menghitung jarak euclidean dua descriptor, membandingkan dengan ambang dari `settings.verify_threshold` (default `0.45`, validasi `0.1 < v ≤ 1` seperti `saveSetting` master). Response DTO baru `Verify{match, distance, threshold}`. **Stateless**: tidak menulis `identify_logs`, `identify_reviews`, foto, atau file. Tidak butuh model (master tidak punya model). Field setting baru di `/setting` (`Threshold` sudah ada di `handlers.go:977`, tambah baris `VerifyThreshold`).
+**G2 — `POST /api/v1/verify` + `verify_threshold`.** Handler menerima multipart `image1` + `image2`, masing-masing wajib tepat satu wajah (422), menghitung jarak euclidean dua descriptor, membandingkan dengan ambang dari `settings.verify_threshold` (default `0.45`, validasi `0.1 < v ≤ 1` seperti `saveSetting` master). Response DTO baru `Verify{match, distance, threshold}`. **Stateless**: tidak menulis `identify_logs`, `identify_reviews`, foto, atau file. Tidak butuh model (master tidak punya model). Field setting baru di `/setting` (`Threshold` sudah ada di `handlers.go:977`, tambah baris `VerifyThreshold`).
 
-**F3 — semaphore + batas piksel seragam.** `config.MaxConcurrentID` (`config.go:42`) saat ini tidak dipakai; tambahkan `sem chan struct{}` di `Server`, `acquire(ctx)` blocking terhadap `r.Context()` (bukan 429; rate limit tetap alat anti-abuse), no-op bila `<= 0`. Dipasang di `identify` (`api.go:826`), `identifyFaces` (`api.go:864`), dan `verify`. Jalur upload (`readUpload`) diberi satu helper validasi yang menegakkan `maxPixels` 40 MP (`api.go:44`): sekarang hanya `embedUpload` (`api.go:702`) yang memeriksanya, sedangkan `identify`, `identifyFaces`, dan `playgroundSubmit` (`handlers.go:1187`) tidak → gambar >40 MP ditolak **400** `image is too large` sebelum `face.Detect*`.
+**G3 — semaphore + batas piksel seragam.** `config.MaxConcurrentID` (`config.go:42`) saat ini tidak dipakai; tambahkan `sem chan struct{}` di `Server`, `acquire(ctx)` blocking terhadap `r.Context()` (bukan 429; rate limit tetap alat anti-abuse), no-op bila `<= 0`. Dipasang di `identify` (`api.go:826`), `identifyFaces` (`api.go:864`), dan `verify`. Jalur upload (`readUpload`) diberi satu helper validasi yang menegakkan `maxPixels` 40 MP (`api.go:44`): sekarang hanya `embedUpload` (`api.go:702`) yang memeriksanya, sedangkan `identify`, `identifyFaces`, dan `playgroundSubmit` (`handlers.go:1187`) tidak → gambar >40 MP ditolak **400** `image is too large` sebelum `face.Detect*`.
 
-**F4 — `TRUSTED_PROXIES` benar-benar dipakai.** `clientIP` (`api.go:564`) hanya `RemoteAddr`. Ubah: bila `RemoteAddr` ada di `cfg.TrustedProxyNets`, telusuri `X-Forwarded-For` dari **kanan** dan berhenti di hop pertama yang tidak tepercaya; kosong = perilaku sekarang. Ini yang membuat rate limit login/identify benar di belakang reverse proxy (sekarang semua klien berbagi satu IP proxy).
+**G4 — `TRUSTED_PROXIES` benar-benar dipakai.** `clientIP` (`api.go:564`) hanya `RemoteAddr`. Ubah: bila `RemoteAddr` ada di `cfg.TrustedProxyNets`, telusuri `X-Forwarded-For` dari **kanan** dan berhenti di hop pertama yang tidak tepercaya; kosong = perilaku sekarang. Ini yang membuat rate limit login/identify benar di belakang reverse proxy (sekarang semua klien berbagi satu IP proxy).
 
-**F5 — EXIF auto-orient.** Master tidak menangani EXIF (`grep Exif|Orientation` kosong) padahal `box` dijanjikan dalam piksel gambar asli. Tambah `internal/media` (pure Go, parse APP1/IFD0 manual tanpa dependency baru) + `Normalize(raw) (jpeg, w, h, err)` yang memutar 90/180/270; `face.DecodeBytes`/`DecodeFile`, `identify`, `identifyFaces`, dan `captureReviews`/`normalizedJPEGs` memakai hasil normalisasi supaya `width`/`height`/`box` konsisten. Foto & vektor lama tidak diubah; dataset ber-EXIF bisa menghasilkan vektor berbeda → jalankan `./learn.sh` + `./test.sh` dan laporkan hasilnya (target 9/9).
+**G5 — EXIF auto-orient.** Master tidak menangani EXIF (`grep Exif|Orientation` kosong) padahal `box` dijanjikan dalam piksel gambar asli. Tambah `internal/media` (pure Go, parse APP1/IFD0 manual tanpa dependency baru) + `Normalize(raw) (jpeg, w, h, err)` yang memutar 90/180/270; `face.DecodeBytes`/`DecodeFile`, `identify`, `identifyFaces`, dan `captureReviews`/`normalizedJPEGs` memakai hasil normalisasi supaya `width`/`height`/`box` konsisten. Foto & vektor lama tidak diubah; dataset ber-EXIF bisa menghasilkan vektor berbeda → jalankan `./learn.sh` + `./test.sh` dan laporkan hasilnya (target 9/9).
 
-**F6 — security header.** Belum ada CSP/nosniff/Referrer-Policy/HSTS (grep kosong) padahal aturan `AGENTS.md` no. 11. Tambah middleware global: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` saat HTTPS. `/swagger/` diberi CSP longgar per-path (Swagger UI butuh inline style); halaman lain tetap ketat.
+**G6 — security header.** Belum ada CSP/nosniff/Referrer-Policy/HSTS (grep kosong) padahal aturan `AGENTS.md` no. 11. Tambah middleware global: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` saat HTTPS. `/swagger/` diberi CSP longgar per-path (Swagger UI butuh inline style); halaman lain tetap ketat.
 
-**F7 — metrics lengkap.** `/metrics` sekarang hanya memuat counter ad-hoc (`api_auth_failed_total`, `login_failed_total`, `person_enrolled_total`, `identify_rate_limited_total`, `identify_total`, `identify_status_*`). Tambah `http_requests_total{method,route,code}` di middleware logging (route dari `r.Pattern`, fallback `other` supaya tidak meledak kardinalitas oleh ID), `identify_faces_total`, dan `db_errors_total` pada titik error store. Tetap tanpa library baru.
+**G7 — metrics lengkap.** `/metrics` sekarang hanya memuat counter ad-hoc (`api_auth_failed_total`, `login_failed_total`, `person_enrolled_total`, `identify_rate_limited_total`, `identify_total`, `identify_status_*`). Tambah `http_requests_total{method,route,code}` di middleware logging (route dari `r.Pattern`, fallback `other` supaya tidak meledak kardinalitas oleh ID), `identify_faces_total`, dan `db_errors_total` pada titik error store. Tetap tanpa library baru.
 
-**F8 — backup/restore.** Prosedur di `README.md:86-90` masih manual. Tambah `store.Snapshot(dest)` (`VACUUM INTO` literal ter-escape) + `sawangfr backup [dir]` (default `storage/backup/<RFC3339>/`, isi `face.db` + `photos/` + `models/`, **lewati** `models/_embedded`, `os.CopyFS`) dan `sawangfr restore <dir> [--force]` (menolak bila `storage/` berisi tanpa `--force`, dijalankan sebelum `store.Open`). Backup diizinkan saat server hidup (VACUUM INTO aman; artefak write-once) dengan peringatan bila healthcheck `PORT` merespons; restore tidak memprobe port karena gagal di sana = kehilangan data. Guard container: `backup`/`restore` diizinkan (bukan mode test). `Makefile`: `backup: build`, `restore: build`.
+**G8 — backup/restore.** Prosedur di `README.md:86-90` masih manual. Tambah `store.Snapshot(dest)` (`VACUUM INTO` literal ter-escape) + `sawangfr backup [dir]` (default `storage/backup/<RFC3339>/`, isi `face.db` + `photos/` + `models/`, **lewati** `models/_embedded`, `os.CopyFS`) dan `sawangfr restore <dir> [--force]` (menolak bila `storage/` berisi tanpa `--force`, dijalankan sebelum `store.Open`). Backup diizinkan saat server hidup (VACUUM INTO aman; artefak write-once) dengan peringatan bila healthcheck `PORT` merespons; restore tidak memprobe port karena gagal di sana = kehilangan data. Guard container: `backup`/`restore` diizinkan (bukan mode test). `Makefile`: `backup: build`, `restore: build`.
 
-**F9 — equalisasi waktu login.** `loginSubmit` (`handlers.go:162`) membalas segera saat password salah. Jalankan bcrypt terhadap hash dummy di `internal/auth` supaya dua jalur gagal berdurasi setara (tanpa `time.Sleep`).
+**G9 — equalisasi waktu login.** `loginSubmit` (`handlers.go:162`) membalas segera saat password salah. Jalankan bcrypt terhadap hash dummy di `internal/auth` supaya dua jalur gagal berdurasi setara (tanpa `time.Sleep`).
 
-**F10 — dokumentasi & verifikasi.** `AGENTS.md` diperbarui bila ada aturan yang terdampak (endpoint baru, `verify_threshold`), `README.md` bagian backup diganti perintah baru, dan swagger diregenerasi dengan pemeriksaan: `/swagger/index.html` **tidak** memuat endpoint model/train, tetapi memuat `/verify` serta `GET/PATCH /person/{id}`.
+**G10 — dokumentasi & verifikasi.** `AGENTS.md` diperbarui bila ada aturan yang terdampak (endpoint baru, `verify_threshold`), `README.md` bagian backup diganti perintah baru, dan swagger diregenerasi dengan pemeriksaan: `/swagger/index.html` **tidak** memuat endpoint model/train, tetapi memuat `/verify` serta `GET/PATCH /person/{id}`.
 
 Test hygiene: PLAN lama meminta menghapus `time.Sleep` di `api_test.go:344`; **sudah tidak ada** `time.Sleep` di seluruh `*_test.go` pada master (diverifikasi), jadi tidak ada pekerjaan di sini — cukup dijaga agar tidak muncul lagi.
 
@@ -834,47 +840,47 @@ Verifikasi akhir: `make build`, `make test`, `./test.sh` 9/9, `make e2e` dari `s
 
 ### 7.4 Fase
 
-- [ ] F0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (F10).
-- [ ] F1 — `getPerson` + `renamePerson` (PATCH) + swagger; test `httptest`: 401, 404, 409, 422 (nama kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
-- [ ] F2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
-- [ ] F3 — `sem` + `acquire` di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
-- [ ] F4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
-- [ ] F5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
-- [ ] F6 — middleware security header + test (CSP global, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS).
-- [ ] F7 — `http_requests_total` + `identify_faces_total` + `db_errors_total`; test `/metrics` memuat ketiganya dan tidak memuat nama person.
-- [ ] F8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); test DB hasil backup bisa dibuka & berisi data, `_embedded` tidak ikut, guard `--force` menolak storage berisi, `backup`/`restore` diizinkan di container.
-- [ ] F9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
-- [ ] F10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.
+- [ ] G0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (G10).
+- [ ] G1 — `getPerson` + `renamePerson` (PATCH) + swagger; test `httptest`: 401, 404, 409, 422 (nama kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
+- [ ] G2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
+- [ ] G3 — `sem` + `acquire` di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
+- [ ] G4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
+- [ ] G5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
+- [ ] G6 — middleware security header + test (CSP global, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS).
+- [ ] G7 — `http_requests_total` + `identify_faces_total` + `db_errors_total`; test `/metrics` memuat ketiganya dan tidak memuat nama person.
+- [ ] G8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); test DB hasil backup bisa dibuka & berisi data, `_embedded` tidak ikut, guard `--force` menolak storage berisi, `backup`/`restore` diizinkan di container.
+- [ ] G9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
+- [ ] G10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.
 
 ```mermaid
 flowchart TD
-  F0[F0 make swagger prasyarat] --> F1[F1 detail + PATCH rename person]
-  F1 --> F10[F10 docs + swagger + verifikasi]
-  F2[F2 /verify + verify_threshold] --> F3[F3 semaphore + maxPixels]
-  F2 --> F10
-  F3 --> F5[F5 EXIF auto-orient]
-  F4[F4 TRUSTED_PROXIES XFF] --> F10
-  F5 --> F10
-  F6[F6 security headers] --> F10
-  F7[F7 metrics lengkap] --> F10
-  F8[F8 backup + restore] --> F10
-  F9[F9 equalisasi waktu login] --> F10
+  G0[G0 make swagger prasyarat] --> G1[G1 detail + PATCH rename person]
+  G1 --> G10[G10 docs + swagger + verifikasi]
+  G2[G2 /verify + verify_threshold] --> G3[G3 semaphore + maxPixels]
+  G2 --> G10
+  G3 --> G5[G5 EXIF auto-orient]
+  G4[G4 TRUSTED_PROXIES XFF] --> G10
+  G5 --> G10
+  G6[G6 security headers] --> G10
+  G7[G7 metrics lengkap] --> G10
+  G8[G8 backup + restore] --> G10
+  G9[G9 equalisasi waktu login] --> G10
   classDef todo fill:#fff3cd,stroke:#b8860b
-  class F0,F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
+  class G0,G1,G2,G3,G4,G5,G6,G7,G8,G9,G10 todo
 ```
 
 ### 7.5 Risiko
 
 1. **`maxPixels` di identify = perubahan perilaku**: klien yang selama ini mengirim gambar >40 MP akan mendapat 400. Dicatat di rilis note; pesan error dibuat jelas.
 2. **Semaphore blocking** menahan request saat deteksi lambat. Mitigasi: binding `r.Context()`, dan `MAX_CONCURRENT_IDENTIFY` kosong/`0` = tanpa batas (perilaku sekarang, tanpa regresi).
-3. **EXIF mengubah vektor dataset**: foto ber-orientasi menghasilkan embedding berbeda. Mitigasi: F5 mewajibkan `./learn.sh` + `./test.sh`; kalau 9/9 turun, F5 ditahan dan dilaporkan sebelum lanjut.
+3. **EXIF mengubah vektor dataset**: foto ber-orientasi menghasilkan embedding berbeda. Mitigasi: G5 mewajibkan `./learn.sh` + `./test.sh`; kalau 9/9 turun, G5 ditahan dan dilaporkan sebelum lanjut.
 4. **`TRUSTED_PROXIES` salah konfigurasi** membuat IP klien bisa dipalsukan via `X-Forwarded-For` (rate limit bisa diakali). Mitigasi: default kosong, hanya hop tepercaya dipercaya, entri invalid diabaikan.
 5. **CSP bisa merusak UI** bila ada inline style/script baru. Mitigasi: hanya `/swagger/` yang dilonggarkan, halaman lain `'self'`; e2e + screenshot 1280px/390px sebagai bukti.
 6. **`VACUUM INTO` butuh ruang disk** sebesar DB dan bisa gagal saat disk penuh; error harus jelas, bukan sukses palsu.
-7a. **`docs/` gitignored**: clone bersih tidak bisa `go build ./...` sebelum `make swagger` (import `_ "sawang-face-recognition/docs"` di `internal/api/api.go:32`). Mitigasi: F0 dijadikan langkah pertama, dan dicatat di README.
+7a. **`docs/` gitignored**: clone bersih tidak bisa `go build ./...` sebelum `make swagger` (import `_ "sawang-face-recognition/docs"` di `internal/api/api.go:32`). Mitigasi: G0 dijadikan langkah pertama, dan dicatat di README.
 7. **Restore bersifat destruktif**: menimpa `storage/`. Mitigasi: `--force`, dijalankan sebelum `store.Open`, tidak pernah dipanggil otomatis oleh server.
 8. **`PATCH` rename memutus referensi nama di luar sistem** (laporan/CSV); `id` dan `created_at` tidak berubah. Key integrasi (`key`) tidak ikut berubah.
-10. **Perbedaan penomoran fase** antara §1–§6 dan §7 (F1..F10 di keduanya) bisa membingungkan saat mengeksekusi → fase §7 ditulis dengan awalan "F… (audit)" pada commit/kerja harian.
+10. **Urutan lintas bagian dilanggar**: kalau CCTV (§4) dikerjakan lebih dulu, fase F3/F5 (semaphore, EXIF) akan menyentuh jalur upload yang sama dengan F4/F10 CCTV → konflik dan verifikasi ganda. Mitigasi: §7 (G0–G10) diselesaikan dan diarsipkan dulu; CCTV baru dimulai setelah `PLAN.md` hanya memuat §1–§6.
 9. **Foto per vektor tidak relevan di sini**: master menyimpan foto kandidat review di `storage/photos/tmp`; bagian ini tidak mengubah kebijakan foto.
 
 ### 7.6 Keputusan yang mengikat (bagian ini)
@@ -893,4 +899,4 @@ flowchart TD
 12. **`make swagger` adalah prasyarat build** selama `docs/` masih gitignored; dicatat di README/AGENTS bila belum.
 13. **Package `models/` tetap** (aset dlib `go-face`), bukan bagian sistem model yang dibongkar.
 14. **Tidak ada pekerjaan `time.Sleep`**: master sudah bersih dari `time.Sleep` di test; aturan "jangan pakai time.Sleep" cukup dijaga.
-15. **§7 tetap terpisah dari §1–§6 (CCTV)**; nomor fase boleh berulang karena dua alur berbeda, disebutkan eksplisit di judul fase (§7 = "F1 (audit)", dst.).
+15. **Urutan & penomoran**: §7 dikerjakan **lebih dulu** daripada §4 (CCTV) dan fasenya bernama **G0–G10**; F0–F8 khusus CCTV. Perintah eksekusi menyebut huruf fasenya (`kerjakan G3 PLAN.md`) sehingga tidak ambigu.

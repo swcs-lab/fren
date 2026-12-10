@@ -489,8 +489,10 @@ func (s *Store) PersonByName(name string) (Person, error) {
 func (s *Store) GetPerson(id string) (Person, error) {
 	var p Person
 	err := s.db.QueryRow(`SELECT p.id, p.name, COALESCE(p.photo,''), p.created_at,
-		(SELECT count(*) FROM vectors v WHERE v.person_id=p.id) FROM persons p WHERE p.id=?`, id).
-		Scan(&p.ID, &p.Name, &p.Photo, &p.CreatedAt, &p.Vectors)
+		(SELECT count(*) FROM vectors v WHERE v.person_id=p.id),
+		(SELECT count(*) FROM identify_logs l WHERE l.person_id=p.id AND l.status='MATCH')
+		FROM persons p WHERE p.id=?`, id).
+		Scan(&p.ID, &p.Name, &p.Photo, &p.CreatedAt, &p.Vectors, &p.Matches)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}

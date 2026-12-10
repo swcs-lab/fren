@@ -1344,3 +1344,80 @@ func TestPersonDistances(t *testing.T) {
 		t.Fatalf("evaluate page = %d", resp.StatusCode)
 	}
 }
+
+func TestPersonDetailAndPatch(t *testing.T) {
+	srv, st, key, _ := testServer(t)
+
+	aliceID, err := st.CreatePerson("Alice", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobID, err := st.CreatePerson("Bob", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	do := func(method, path, body, apiKey string) (int, string) {
+		t.Helper()
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, srv.URL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if apiKey != "" {
+			req.Header.Set("X-API-Key", apiKey)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	if code, body := do(http.MethodGet, "/api/v1/person/"+aliceID, "", key); code != http.StatusOK || !strings.Contains(body, `"name":"Alice"`) {
+		t.Fatalf("detail = %d %s", code, body)
+	}
+	if code, _ := do(http.MethodGet, "/api/v1/person/"+aliceID, "", ""); code != http.StatusUnauthorized {
+		t.Fatalf("detail tanpa key = %d", code)
+	}
+	if code, _ := do(http.MethodGet, "/api/v1/person/tidak-ada", "", key); code != http.StatusNotFound {
+		t.Fatalf("detail 404 = %d", code)
+	}
+
+	if code, body := do(http.MethodPatch, "/api/v1/person/"+aliceID, `{"name":"Alicia"}`, key); code != http.StatusOK || !strings.Contains(body, `"name":"Alicia"`) {
+		t.Fatalf("patch = %d %s", code, body)
+	}
+	if _, body := do(http.MethodGet, "/api/v1/person/"+aliceID, "", key); !strings.Contains(body, `"name":"Alicia"`) {
+		t.Fatalf("detail setelah patch = %s", body)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/"+aliceID, `{"name":"ALICIA"}`, key); code != http.StatusOK {
+		t.Fatalf("patch kapitalisasi = %d", code)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/"+aliceID, `{"name":"bob"}`, key); code != http.StatusConflict {
+		t.Fatalf("patch duplikat = %d", code)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/"+bobID, `{"name":"`+strings.Repeat("x", 65)+`"}`, key); code != http.StatusUnprocessableEntity {
+		t.Fatalf("patch nama panjang = %d", code)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/"+aliceID, `{}`, key); code != http.StatusUnprocessableEntity {
+		t.Fatalf("patch kosong = %d", code)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/"+aliceID, `{`, key); code != http.StatusUnprocessableEntity {
+		t.Fatalf("patch JSON rusak = %d", code)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/tidak-ada", `{"name":"Zed"}`, key); code != http.StatusNotFound {
+		t.Fatalf("patch 404 = %d", code)
+	}
+	if code, _ := do(http.MethodPatch, "/api/v1/person/"+aliceID, `{"name":"Zed"}`, ""); code != http.StatusUnauthorized {
+		t.Fatalf("patch tanpa key = %d", code)
+	}
+	if p, err := st.GetPerson(aliceID); err != nil || p.Name != "ALICIA" {
+		t.Fatalf("nama akhir = %q %v", p.Name, err)
+	}
+}

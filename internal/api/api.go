@@ -275,6 +275,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /api/v1/persons", s.requireAPIKey(http.HandlerFunc(s.enroll)))
 	mux.Handle("GET /api/v1/persons", s.requireAPIKey(http.HandlerFunc(s.listPersons)))
 	mux.Handle("DELETE /api/v1/person/{id}", s.requireAPIKey(http.HandlerFunc(s.deletePerson)))
+	mux.Handle("GET /api/v1/person/{id}", s.requireAPIKey(http.HandlerFunc(s.getPerson)))
+	mux.Handle("PATCH /api/v1/person/{id}", s.requireAPIKey(http.HandlerFunc(s.patchPerson)))
 	mux.Handle("POST /api/v1/person/{id}/images", s.requireAPIKey(http.HandlerFunc(s.addPersonImages)))
 	mux.Handle("POST /api/v1/identify", s.requireAPIKey(http.HandlerFunc(s.identify)))
 	mux.Handle("POST /api/v1/identify/faces", s.requireAPIKey(http.HandlerFunc(s.identifyFaces)))
@@ -807,6 +809,91 @@ func (s *Server) deletePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notifyDashboard()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// getPerson godoc
+// @Summary Get person detail
+// @Tags persons
+// @Produce json
+// @Param id path string true "person id"
+// @Success 200 {object} dto.Person
+// @Failure 401 {object} dto.Error
+// @Failure 404 {object} dto.Error
+// @Security ApiKeyAuth
+// @Router /person/{id} [get]
+func (s *Server) getPerson(w http.ResponseWriter, r *http.Request) {
+	p, err := s.st.GetPerson(r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.fail(w, r, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "failed to read data")
+		return
+	}
+	writeJSON(w, http.StatusOK, toPersonDTO(p))
+}
+
+type patchPersonBody struct {
+	Name *string `json:"name"`
+}
+
+// patchPerson godoc
+// @Summary Rename person
+// @Description Rename a person. Duplicate names (case-insensitive) are rejected.
+// @Tags persons
+// @Accept json
+// @Produce json
+// @Param id path string true "person id"
+// @Param payload body patchPersonBody true "new name"
+// @Success 200 {object} dto.Person
+// @Failure 400 {object} dto.Error
+// @Failure 401 {object} dto.Error
+// @Failure 404 {object} dto.Error
+// @Failure 409 {object} dto.Error
+// @Failure 422 {object} dto.Error
+// @Security ApiKeyAuth
+// @Router /person/{id} [patch]
+func (s *Server) patchPerson(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body patchPersonBody
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		s.fail(w, r, http.StatusUnprocessableEntity, "invalid json body")
+		return
+	}
+	if body.Name == nil {
+		s.fail(w, r, http.StatusUnprocessableEntity, "name is required")
+		return
+	}
+	name := strings.TrimSpace(*body.Name)
+	if name == "" || len(name) > 64 {
+		s.fail(w, r, http.StatusUnprocessableEntity, "name must be 1..64 characters")
+		return
+	}
+	if existing, err := s.st.PersonByName(name); err == nil && existing.ID != id {
+		s.fail(w, r, http.StatusConflict, "name already exists")
+		return
+	}
+	if err := s.st.RenamePerson(id, name); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.fail(w, r, http.StatusNotFound, "person not found")
+			return
+		}
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			s.fail(w, r, http.StatusConflict, "name already exists")
+			return
+		}
+		s.fail(w, r, http.StatusInternalServerError, "failed to update")
+		return
+	}
+	p, err := s.st.GetPerson(id)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "failed to read data")
+		return
+	}
+	s.notifyDashboard()
+	writeJSON(w, http.StatusOK, toPersonDTO(p))
 }
 
 type identifyDTO = dto.Identify

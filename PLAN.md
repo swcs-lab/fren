@@ -1043,7 +1043,7 @@ web/src/              main.js ui.js photo-input.js stream.js
 - [x] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http); `cctv.go` dibuat F4/F5 dan `audit.go` dibuat F8a di struktur baru; handler tinggal parse/validate/render
 - [x] H4 — wiring: `cmd/sawangfr/wiring.go` mengonstruksi `domain.*Store` → usecase → `api.New`; hapus akses store langsung dari handler; test `httptest` lama tetap lulus
 - [ ] H6 — frontend: `app.css` → `css/base.css` (token/reset/typography), `css/layout.css` (sidebar/topbar/grid), `css/components.css` (button/input/table/dialog/toast/tabs), `css/pages.css` (dataset/training/playground/evaluate/setting); `legacy.js` → `dialog.js`, `toast.js`, `datatable.js`, `theme.js`, `api-keys.js`; `main.js` mengimpor berurutan; `make web` + screenshot 1280/390
-- [ ] H5 — dokumen & verifikasi: `AGENTS.md` bagian Arsitektur diganti struktur nyata (domain/usecase/adapter + aturan satu topik satu file), `WALKTHROUGHS.md` §2.2 diperbarui, `make build`, `make test`, `./test.sh` 9/9, `make e2e`
+- [x] H5 — dokumen & verifikasi: `AGENTS.md` bagian Arsitektur diganti struktur nyata (domain/usecase/adapter + aturan satu topik satu file), `WALKTHROUGHS.md` §2.2 diperbarui, `make build`, `make test`, `./test.sh` 9/9, `make e2e`
 
 ```mermaid
 flowchart TD

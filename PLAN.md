@@ -6,7 +6,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 
 - Belum ada tempat menyimpan sumber kamera eksternal. Stream Playground hanya memakai `getUserMedia` browser.
 - Dummy RTSP sudah tersedia dan **terverifikasi hidup**: `rtsp://127.0.0.1:8554/cctv1` → `ffprobe`: `h264 1280x720`.
-- Kebutuhan disepakati: dua tingkat data. **Server** (grup kamera dari satu perangkat/DVR, menyimpan kredensial) → **kamera** (anggota server). Saat ada wajah di CCTV yang cocok dengan dataset, server mengirim **POST ke callback endpoint** milik server tersebut, body berupa **array** (multi-face).
+- Kebutuhan disepakati: dua tingkat data. **Server** (grup kamera dari satu perangkat/DVR, menyimpan kredensial) → **kamera** (anggota server). Saat ada wajah di CCTV yang cocok dengan dataset, server mengirim **POST ke callback endpoint** milik server tersebut, body berupa **satu objek** dengan array `faces` (multi-face).
 - Standar Hikvision memakai path `/Streaming/Channels/101`, tetapi **tidak semua** server begitu: dummy kita `rtsp://127.0.0.1:8554/cctv1` hanya punya path `cctv1`. Karena itu kamera menyimpan **`path` bebas** (bukan `channel` bernomor), dan URL = `rtsp://[user:pass@]host:port/<path>`.
 - **Kredensial opsional**: sebagian server (termasuk dummy `cctv1`) tidak butuh user/password. Form server memakai checkbox `Use credentials` di atas field username; bila tidak dicentang, username & password **disabled** dan tidak disimpan.
 - Callback perlu tahan backend tujuan mati: kirim ulang maksimal **3 percobaan** dengan jeda **5 detik**, setelah itu dinyatakan gagal. Karena itu pengiriman tidak boleh langsung dari request/pipeline; butuh **tabel outbox** + worker.
@@ -401,7 +401,7 @@ Catatan migrasi:
   4. **Playground** — tab Identify (unggah) dan Stream (kamera browser, tanpa rekaman sesi).
   5. **Evaluate** — intra-person distance, garis threshold, state hilang saat pindah halaman.
   6. **CCTV** — buat server (name, **key**, host/port, `Use credentials` opsional — hanya bila `JWT_SECRET` disetel, callback URL + secret), tambah kamera, Test dengan ffprobe, arti pesan error; catatan bahwa selama sesi hidup password RTSP terlihat di daftar proses host (pakai host single-user/container).
-  6a. **CCTV Callback** — format body (array, field per wajah, `photo`), header `X-Sawang-Signature` beserta contoh verifikasi HMAC, retry 3x jeda 5 detik, halaman `/cctv/servers/{id}/callbacks` (View/Retry, filter status).
+  6a. **CCTV Callback** — format body (satu objek dengan array `faces`, field per wajah, `photo`), header `X-Sawang-Signature` beserta contoh verifikasi HMAC, retry 3x jeda 5 detik, halaman `/cctv/servers/{id}/callbacks` (View/Retry, filter status).
   7. **API** — `X-API-Key` lewat menu API Keys, contoh `curl` untuk `/api/v1/identify` dan `/api/v1/identify/faces`, bentuk respons.
   7a. **Audit** — apa yang dicatat (`persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`), retensi 90 hari, dan cara memfilter `table`/`action` di `/audit`.
   8. **Troubleshooting** — `Camera unreachable` (cek host/port/path), `ffprobe not installed`, `credentials unreadable` (JWT_SECRET berubah).

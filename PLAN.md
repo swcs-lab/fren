@@ -718,7 +718,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5h2. **Pemicu callback: minimal satu MATCH.** Frame yang hanya berisi UNKNOWN tidak dikirim; UNKNOWN hanya ikut sebagai pelengkap pada frame yang punya MATCH.
 5h3. **`box` mengacu ke `photo` terkirim** (bukan frame asli), supaya penerima bisa menggambar langsung. `photo` adalah **frame penuh**, bukan crop.
 5h4. **`photo` = frame yang sama dengan frame deteksi** (`cctv_detect_resolution`), bukan frame resolusi lebih tinggi. Satu decode saja: CPU hemat dan `box` tidak perlu diskalakan. File disimpan `storage/photos/cctv/<callback-id>.jpg`.
-5h6. **Log CCTV 1 baris per sesi**: `source='cctv'`, `status` = status wajah pertama yang terdeteksi, `person_id` + `distance` = wajah pertama itu (NULL/0 bila UNKNOWN), `request_id` = id sesi (sama dengan baris log server); `identify_logs` tidak ditulis per sampel.
+5h6. **Log CCTV 1 baris per sesi**: `source='cctv'`, `status` = status wajah pertama yang terdeteksi, `person_id` + `distance` = wajah pertama itu (NULL/0 bila UNKNOWN), `request_id` = id sesi (sama dengan baris log server), `request`/`response` **NULL** seperti stream browser; `identify_logs` tidak ditulis per sampel.
 5h6a. **Wajah CCTV ikut antrean review**: `captureReviews` dipanggil dengan aturan yang sama seperti stream browser (`internal/api/stream.go:521`), termasuk throttle 1 menit per person (`persons.last_insert_review_at`); kandidat muncul di `/training` seperti sumber lain.
 5h7. **Kamera offline saat Start = error sekali**: WS `Camera unreachable`, sesi ditutup, tanpa auto-retry; pengguna menekan Start lagi.
 5h5. **Tanpa opsi UNKNOWN**: callback tetap hanya dikirim bila ada minimal satu MATCH (tidak ada switch `notify_unknown` pada PLAN ini).
@@ -759,7 +759,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5z12. **Key duplikat tidak pernah auto-akhiran**: dashboard `?error=key`, API `409 key already exists`, CLI gagal menyebut key bentrok.
 5z13. **Kartu review menampilkan `key` person** (bukan hanya nama).
 5z6. **CLI `learn` opsional `--key <name>=<slug>`** (berulang per person). Tanpa flag, key diturunkan dari `slug(name)` dengan aturan backfill 5z1; `--key` menimpa. `learn.sh` tidak diubah.
-5z7. **Satu tabel `audit_log` untuk semua data master** (`persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`): kolom `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON), `record_at`. Tabel operasional tidak dicatat.
+5z7. **Satu tabel `audit_log` untuk semua data master** (`persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`): kolom `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON snapshot **sesudah** perubahan; untuk `delete` = sebelum hapus), `record_at`. **Tidak ada `prev_data`** — halaman `/audit` menampilkan snapshot itu apa adanya (pretty JSON), tanpa diff. Tabel operasional tidak dicatat.
 5z8. **Retensi audit 90 hari** + halaman `/audit` dengan filter `table` dan `action`; `last_data` disanitasi: `password_enc`, `callback_secret_enc`, `dashboard_password_hash`, dan `api_keys.hash` diganti `***`.
 5z9a. **Dua route kamera**: HTML `/cctv/cameras?server=<id>`, JSON dropdown `/cctv/servers/{id}/cameras`.
 5z9b. **CLI `learn` tidak menulis audit**; hanya dashboard & API.
@@ -1003,7 +1003,7 @@ web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream
 | `CCTVStore` | CRUD server/kamera/callback (yang sudah ada di §3.3) |
 | `AuditStore` | `Audit`, `ListAudit`, `PruneAudit` |
 | `FaceEngine` | `DetectAll`, `DetectSingle`, `DecodeBytes`, `DecodeFile` |
-| `Clock` | `Now()` — hanya untuk test yang butuh waktu tetap |
+| `Metrics` | `Inc(name string)`, `Observe(name string, v float64)` |
 
 **Aturan pemecahan** (mekanis, tanpa menulis ulang logika):
 
@@ -1016,7 +1016,7 @@ web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream
 
 ### 8.4 Fase
 
-- [ ] H0 — `internal/domain`: pindahkan entity (`Person`, `Vector`, `Review`, `IdentifyLog`, `Settings`, `CCTCServer`, `Camera`, `CCTCallback`, `AuditEntry`, `ErrNotFound`) dari `store` + tulis `ports.go`; `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
+- [ ] H0 — `internal/domain`: pindahkan entity (`Person`, `Vector`, `Review`, `IdentifyLog`, `CCTCServer`, `Camera`, `CCTCallback`, `AuditEntry`, `ErrNotFound`) dari `store` + tulis `ports.go`; **tidak ada entity `Settings`** (cukup port key/value) dan **tidak ada port `Clock`** (pakai `time.Now`); `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
 - [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`) + test per topik (`person_test.go`, `vector_test.go`, `settings_test.go`, `distances_test.go`; migrasi tetap `migration_test.go`); `store.go` tinggal `Open`/`Close`/tx
 - [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `media.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
 - [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `cctv.go` (URL builder + test + notify), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http), `audit.go`, `backup.go`; handler tinggal parse/validate/render
@@ -1062,3 +1062,4 @@ flowchart TD
 6. **H5 wajib memperbarui `AGENTS.md`** bagian Arsitektur supaya cocok dengan struktur yang benar-benar ada.
 7. **Metrics lewat port `domain.Metrics`** (`Inc(name string)`, `Observe(name string, v float64)`) diimplementasikan `internal/api/metrics.go` dan disuntikkan ke usecase; usecase tidak mengimpor `internal/api`.
 8. **Usecase = struct per topik** dengan dependensi sempit (`Dataset{persons, vectors, media}`, `Training{reviews, vectors, persons}`, `Identify{faces, persons, vectors, reviews, logs, metrics}`, `CCTV{servers, cameras, callbacks, metrics}`, dst.), bukan satu `Service` global.
+9. **Tanpa `domain.Settings` dan tanpa port `Clock`**: settings hanya port key/value, waktu memakai `time.Now`.

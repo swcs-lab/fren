@@ -62,3 +62,26 @@ func TestKeyPartsShort(t *testing.T) {
 		t.Fatalf("12 char = %q %q", p, s)
 	}
 }
+
+func TestFailedLoginTimingEqualized(t *testing.T) {
+	h, err := HashPassword("rahasia123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if VerifyPassword("salah", "") {
+		t.Fatal("default password salah harus gagal")
+	}
+	defaultFail := time.Since(start)
+	start = time.Now()
+	if VerifyPassword("salah", h) {
+		t.Fatal("bcrypt salah harus gagal")
+	}
+	bcryptFail := time.Since(start)
+	if defaultFail < 5*time.Millisecond {
+		t.Fatalf("jalur default terlalu cepat (%v): bcrypt dummy tidak jalan", defaultFail)
+	}
+	if defaultFail > 3*bcryptFail {
+		t.Fatalf("durasi tidak sebanding: default=%v bcrypt=%v", defaultFail, bcryptFail)
+	}
+}

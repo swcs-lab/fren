@@ -52,10 +52,17 @@ func HashPassword(pw string) (string, error) {
 	return string(b), err
 }
 
+// dummyHash menyamakan durasi jalur gagal saat password masih default.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("sawang-dummy-password"), bcrypt.DefaultCost)
+
 // VerifyPassword menerima hash bcrypt; hash kosong berarti memakai default.
 func VerifyPassword(pw, hash string) bool {
 	if hash == "" {
-		return subtle.ConstantTimeCompare([]byte(pw), []byte(DefaultPassword)) == 1
+		if subtle.ConstantTimeCompare([]byte(pw), []byte(DefaultPassword)) == 1 {
+			return true
+		}
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(pw))
+		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
 }

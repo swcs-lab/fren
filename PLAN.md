@@ -81,7 +81,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    }
    ```
    Satu request per kejadian; `faces` selalu **array** (multi-face), walau hanya satu wajah.
-   - **`photo` = satu foto penuh frame** (bukan crop wajah), JPEG quality 85, sisi maks **1280 px** sebelum encode, prefix `data:image/jpeg;base64,`. Bila frame tidak tersedia, key `photo` dihilangkan (bukan `null`).
+   - **`photo` = satu foto penuh frame** (bukan crop wajah) **dari frame yang sama dengan yang dideteksi** (sudah diskalakan ke `cctv_detect_resolution`, mis. 640×480), JPEG quality 85, prefix `data:image/jpeg;base64,`. Bila frame tidak tersedia, key `photo` dihilangkan (bukan `null`).
    - **`photo` hanya ada sampai sukses terkirim**: setelah status `sent`, payload ditulis ulang tanpa `photo` dan ditambah `"photo_dropped": true` di level atas. Baris `pending`/`failed` tetap menyimpan foto agar retry mengirim bukti yang sama.
    - **`captured_at` per wajah = waktu kejadian (deteksi + match)**, bukan waktu retry; dibekukan di payload saat enqueue.
    - **Jumlah elemen `faces` dibatasi `settings.stream_max_faces`** (1–20, default 3). Kelebihan dipotong dan dicatat (`cctv: payload trimmed n=… max=…`).
@@ -387,7 +387,7 @@ Catatan migrasi:
 | Gagal | semua non-2xx, timeout, error jaringan |
 | Body | **objek** JSON dengan array `faces` (walau 1 wajah), maksimal `settings.stream_max_faces` elemen `faces` |
 | Pemicu | hanya bila minimal satu `faces[].status = "MATCH"`; frame semua-UNKNOWN tidak dikirim |
-| Referensi box | piksel pada `photo` terkirim (bukan frame asli) |
+| Referensi box | piksel pada `photo` terkirim = frame deteksi (`cctv_detect_resolution`), bukan frame asli |
 
 Contoh body (2 wajah: MATCH + UNKNOWN, `photo_dropped` tidak ada karena belum terkirim):
 
@@ -438,7 +438,7 @@ Aturan field:
 - `server_id`/`server_key`/`server_name`: server pemilik `callback_url`, di-snapshot saat enqueue. `server_key` adalah penanda stabil lintas instalasi.
 - `camera_id`/`camera_key`/`camera_name`: kamera sumber; `camera_key` stabil untuk integrasi.
 - `camera_id`/`camera_name`: kamera sumber di server itu.
-- `photo`: **satu foto frame penuh** (bukan crop), diskalakan maks 1280 px; key **dihilangkan** bila frame tidak tersedia. Semua `box` mengacu ke foto ini. Setelah `sent` → `photo` hilang, `photo_dropped: true`.
+- `photo`: **satu foto frame penuh** (bukan crop) = frame yang dideteksi (`cctv_detect_resolution`, default 640×480); key **dihilangkan** bila frame tidak tersedia. Semua `box` memakai piksel foto ini (jadi `box` = koordinat deteksi, tanpa perlu diskalakan). Setelah `sent` → `photo` hilang, `photo_dropped: true`.
 - `faces[].person_id`/`person_key`/`person_name`: **kosong** (`""`) untuk `status="UNKNOWN"`; tidak pernah `null`.
 - `faces[].distance`: float 3 desimal (`vec_l2`), `0` bila belum ada kandidat.
 - `faces[].status`: hanya `"MATCH"` atau `"UNKNOWN"`.
@@ -616,7 +616,7 @@ Rencana pemisahan:
 6h. **Frame tanpa MATCH tidak dilaporkan**: orang tak dikenal di CCTV tidak pernah muncul di callback (keputusan produk). Bila nanti perlu, tambahkan opsi per server `notify_unknown`.
 6i. **`box` vs frame asli**: koordinat mengacu ke `photo` yang sudah diskalakan; integrator yang memakai frame asli harus menghitung rasio sendiri (`box * frameWidth / photoWidth`).
 6g. **Hapus server menghapus callback `pending`**: event yang belum terkirim hilang permanen tanpa jejak. Mitigasi: dialog konfirmasi menyebut jumlah callback terdampak, dan halaman callback menampilkan `Pending` sehingga admin melihat sebelum menghapus.
-6f. **Foto ikut terkirim**: `photo` = satu foto penuh frame (base64) membuat payload ~100–300 KB per kejadian dan **data biometrik keluar dari server** ke endpoint milik admin. Mitigasi: foto dibatasi 1280 px & quality 85, `faces` maksimal `stream_max_faces`, callback hanya dikirim bila `callback_url` diisi, dan `photo` dihapus setelah `sent`. Endpoint penerima diperlakukan sebagai sistem tepercaya.
+6f. **Foto ikut terkirim**: `photo` = satu foto penuh frame (base64) membuat payload ~20–60 KB per kejadian (640×480 q85) dan **data biometrik keluar dari server** ke endpoint milik admin. Mitigasi: foto memakai frame deteksi (bukan 1080p), `faces` maksimal `stream_max_faces`, callback hanya dikirim bila `callback_url` diisi, dan `photo` dihapus setelah `sent`. Endpoint penerima diperlakukan sebagai sistem tepercaya.
 6d. **Payload dipotong ke `stream_max_faces`**: kejadian dengan wajah lebih banyak kehilangan sebagian di callback (tercatat di log). Bila butuh semua, naikkan setting (maks 20).
 6e. **`Retry failed` mengirim ulang semua baris gagal sekaligus**: bisa membanjiri backend tujuan saat tombol ditekan. Mitigasi: worker tetap memproses 10 baris per tick dengan jeda 5 detik antar percobaan.
 6c. **Retry untuk 4xx**: semua non-2xx diulang 3x. Konsekuensi: error permanen (400/404) memakan 3 x 5 detik + jeda. Diterima karena aturannya paling sederhana.
@@ -649,6 +649,8 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5h1. **`faces[]`** berisi `person_id`, `person_name`, `distance`, `status`, `captured_at`, `box`; maksimal `stream_max_faces`; `""` (bukan `null`) untuk UNKNOWN.
 5h2. **Pemicu callback: minimal satu MATCH.** Frame yang hanya berisi UNKNOWN tidak dikirim; UNKNOWN hanya ikut sebagai pelengkap pada frame yang punya MATCH.
 5h3. **`box` mengacu ke `photo` terkirim** (bukan frame asli), supaya penerima bisa menggambar langsung. `photo` adalah **frame penuh**, bukan crop.
+5h4. **`photo` = frame yang sama dengan frame deteksi** (`cctv_detect_resolution`), bukan frame resolusi lebih tinggi. Satu decode saja: CPU hemat dan `box` tidak perlu diskalakan.
+5h5. **Tanpa opsi UNKNOWN**: callback tetap hanya dikirim bila ada minimal satu MATCH (tidak ada switch `notify_unknown` pada PLAN ini).
 5i. **Isi Documentation = template statis** `views/app/documentation.html`; perubahan lewat commit/deploy, tanpa tabel atau editor.
 5j. **UI antrean callback cukup ringkasan** (`Pending: n · Failed: n` + `Retry failed`) di `/cctv`.
 5k. **Halaman CCTV Callback per server** dibuka dari aksi baris `Callbacks`; datatable read-only + `View` payload + `Retry` per baris. Isi payload JSON lengkap (termasuk `photo`) hanya dikirim saat `View`, tidak di datatable.

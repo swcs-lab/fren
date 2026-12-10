@@ -1205,8 +1205,12 @@ func (s *Server) playgroundSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/playground?error="+url.QueryEscape("image is required"), http.StatusSeeOther)
 		return
 	}
-	wpx, hpx, _ := imageSize(data)
-	dets, err := s.face.DetectAll(data)
+	jpg, wpx, hpx, err := face.DecodeBytes(data)
+	if err != nil {
+		http.Redirect(w, r, "/playground?error="+url.QueryEscape("file is not an image"), http.StatusSeeOther)
+		return
+	}
+	dets, err := s.face.DetectAll(jpg)
 	if err != nil || len(dets) == 0 {
 		http.Redirect(w, r, "/playground?error="+url.QueryEscape("no face detected"), http.StatusSeeOther)
 		return
@@ -1228,13 +1232,16 @@ func (s *Server) playgroundSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Foto upload disimpan sekali; sekaligus jadi foto kandidat training kalau MATCH.
-	jpgs := s.normalizedJPEGs(data, dets)
+	jpgs := make([][]byte, len(dets))
+	for i := range jpgs {
+		jpgs[i] = jpg
+	}
 	uploadURL := ""
 	if len(jpgs) > 0 && len(jpgs[0]) > 0 {
 		dir := filepath.Join(s.cfg.PhotosDir(), "tmp")
 		if err := os.MkdirAll(dir, 0o750); err == nil {
 			path := filepath.Join(dir, uuid.Must(uuid.NewV7()).String()+".jpg")
-			if err := os.WriteFile(path, jpgs[0], 0o600); err == nil {
+			if err := os.WriteFile(path, jpgs[0], 0o600); err == nil { //nolint:gosec // path dibuat server
 				uploadURL = "/playground/photo/" + url.PathEscape(filepath.Base(path))
 				_ = path
 			}
@@ -1444,7 +1451,7 @@ func (s *Server) captureReviews(dets []face.Detection, results []identifyDTO, jp
 			personID = res.PersonID
 		}
 		path := filepath.Join(dir, uuid.Must(uuid.NewV7()).String()+".jpg")
-		if err := os.WriteFile(path, jpgs[i], 0o600); err != nil {
+		if err := os.WriteFile(path, jpgs[i], 0o600); err != nil { //nolint:gosec // path dibuat server
 			continue
 		}
 		emb, err := store.EncodeEmbedding(dets[i].Descriptor[:])

@@ -1071,7 +1071,12 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "image is required")
 		return
 	}
-	det, err := s.face.DetectSingle(data)
+	jpg, _, _, err := face.DecodeBytes(data)
+	if err != nil {
+		s.fail(w, r, http.StatusUnprocessableEntity, "file is not an image")
+		return
+	}
+	det, err := s.face.DetectSingle(jpg)
 	if err != nil {
 		s.fail(w, r, http.StatusUnprocessableEntity, "exactly one face is required")
 		return
@@ -1120,8 +1125,12 @@ func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "image is required")
 		return
 	}
-	wpx, hpx, _ := imageSize(data)
-	dets, err := s.face.DetectAll(data)
+	jpg, wpx, hpx, err := face.DecodeBytes(data)
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, "file is not an image")
+		return
+	}
+	dets, err := s.face.DetectAll(jpg)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "failed to detect faces")
 		return

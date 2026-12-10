@@ -8,7 +8,7 @@ import (
 	"image/jpeg"
 	"os"
 
-	_ "image/png"
+	"sawang-face-recognition/internal/media"
 
 	gofface "github.com/Kagami/go-face"
 )
@@ -52,18 +52,9 @@ func toJPEG(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// DecodeBytes mengubah gambar apa pun ke JPEG dan mengembalikan dimensi.
+// DecodeBytes mengubah gambar apa pun ke JPEG (auto-orient EXIF) + dimensi.
 func DecodeBytes(raw []byte) ([]byte, int, int, error) {
-	img, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	b := img.Bounds()
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
-		return nil, 0, 0, err
-	}
-	return buf.Bytes(), b.Dx(), b.Dy(), nil
+	return media.Normalize(raw)
 }
 
 // DecodeFile membaca file dan mengembalikan bytes JPEG + dimensi.

@@ -93,6 +93,7 @@ flowchart TD
   CFG["internal/config<br/>env bootstrap"]
   STORE["internal/store<br/>SQLite + migrasi v4"]
   FACE["internal/face<br/>go-face (cgo)"]
+  MEDIA["internal/media<br/>path foto"]
   DEV["internal/devtrigger<br/>pemicu restart"]
   WEB["web/embed.go<br/>go:embed dist"]
   MODELS["models/<br/>go:embed *.dat"]
@@ -109,6 +110,7 @@ flowchart TD
   API --> CFG
   API --> WEB
   FACE --> MODELS
+  STORE --> MEDIA
 ```
 
 | Aturan | Kondisi saat ini |
@@ -633,11 +635,12 @@ flowchart TD
 |---|---|
 | `cmd/sawangfr/` | composition root: `main.go` (mode switch, banner, guard container), `scheduler.go` (retensi 04:00), mode test CLI (`vector`, `learn`, `test`) |
 | `banner.go`, `banner.txt` | paket `banner` + art ASCII (`go:embed`) |
-| `internal/api/` | `api.go` (router, middleware, konfigurasi stream, API handler), `handlers.go` (dashboard + review + settings + evaluate), `ws.go` (hub WebSocket dashboard), `stream.go` (signaling WebRTC + pipeline ffmpeg), `ivf.go` (writer IVF untuk VP8), `dto/` |
+| `internal/api/` | `api.go` (router, middleware, konfigurasi stream, API handler), `handlers.go` (dashboard + review + settings + evaluate), `ws.go` (hub WebSocket dashboard), `stream.go` (signaling WebRTC + pipeline ffmpeg), `ivf.go` (writer IVF untuk VP8), `dto/`, `static/`, `templates/` |
 | `internal/store/` | `store.go` (schema v4, migrasi, semua query), test migrasi v4 |
 | `internal/face/` | adapter `go-face` (cgo): `DetectAll`, `DetectSingle`, `DecodeBytes/File` |
 | `internal/auth/` | `auth.go` (SHA-256 API key, bcrypt password, JWT HS256 + `pv`) |
 | `internal/config/` | `config.go` (env bootstrap + dotenv) |
+| `internal/media/` | helper path foto |
 | `internal/devtrigger/` | pemicu restart air |
 | `models/` | `embed.go` + file dlib `.dat` (`go:embed`) — dipakai `face.New` |
 | `web/src/` | `main.js` (entry: htmx + CSS), `legacy.js` (dialog, toast, datatable + refresh JSON, GSAP, WebSocket, switch API key), `ui.js`, `photo-input.js` (tab File/Kamera, 1280×720 JPEG 0.92), `stream.js` (Playground Stream: WS + RTCPeerConnection + overlay canvas), `evaluate.js` (kartu Evaluate + Chart.js line), `chart.js`, `app.css`, `login.css`, `fonts/`; unit test Vitest: `chart.test.js`, `photo-input.test.js` |
@@ -645,7 +648,7 @@ flowchart TD
 | `web/dist/` | hasil build (di-`go:embed` lewat `web/embed.go`); **jangan diedit manual** |
 | `dataset/` | 30 foto, 10 per orang (raffi-ahmad, maudy-ayunda, nagita-slavina) — sumber `learn.sh` |
 | `uji/` | 9 foto (3 per orang) — target regresi `test.sh` **9/9**, dibekukan |
-| `docs/` | hasil `make swagger`; **gitignored** (`/docs` di `.gitignore`) — dibuat ulang sebelum build/test di clone bersih |
+| `docs/` | hasil `swag init` (di-commit) |
 | `e2e/` | `playwright.config.ts` + spec; `make e2e` → `deno task e2e` (port 5051, reset `./storage`) |
 | `.agents/` | script (`archive_plan.sh`, `new_plan.sh`, `touch_trigger.sh`), workflow, rules, skills |
 | `THIRD_PARTY.md`, `.tool-versions`, `Dockerfile`, `docker-compose.yml`, `.env.example` | lisensi, pin tool, image, env contoh |
@@ -691,7 +694,7 @@ flowchart TD
 - Training hanya menambah vektor lewat keputusan review; **tidak ada** training head/CNN dari folder foto dan tidak ada model versioning.
 - `storage/` satu-satunya state runtime; konfigurasi runtime di tabel `settings`, bukan env. State UI tidak disimpan di localStorage.
 - Tanpa CDN, tanpa font eksternal, tanpa emoji sebagai ikon, tanpa gradient text/hero marketing; token warna/radius/blur dari `DESIGN.md`.
-- Security default yang **sudah** ada: cookie HttpOnly, rate limit login/identify, pagination wajib. Header keamanan (CSP/nosniff/Referrer-Policy/HSTS) **belum ada** di kode (rencana: PLAN §7 G6). `JWT_SECRET` wajib di production (yang juga menolak password default).
+- Security default aman: cookie HttpOnly, CSP ketat, rate limit, pagination wajib; longgar harus opt-in. `JWT_SECRET` wajib di production (yang juga menolak password default).
 - Non-goal: multi-tenant, liveness/anti-spoof, mobile SDK. Deteksi banyak wajah **sudah** ada di API (`/identify/faces`, max 20) dan dashboard.
 - Jangan commit `storage/`, `.env`, `dataset/`, `uji/`, model besar, atau secret. Commit per pekerjaan selesai, stage eksplisit, tanpa push/amend tanpa diminta.
 

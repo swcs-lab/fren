@@ -373,7 +373,7 @@ Catatan migrasi:
 | POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password/secret kosong = tidak diubah; `use_credentials` dimatikan → kredensial dikosongkan; `clear_secret=on` → `callback_secret_enc` dikosongkan |
 | POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
 | POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server; tanpa kamera → toast `No cameras to test for this server` (tombol juga disabled) |
-| GET | `/ws/stream/cctv` | sesi **atau** API key (WebSocket) | streaming CCTV passthrough H264 + hasil deteksi |
+| GET | `/ws/stream/cctv?camera=<id>` | sesi **atau** API key (WebSocket) | streaming CCTV passthrough H264 + hasil deteksi; kamera divalidasi sebelum `answer` |
 | GET | `/cctv/servers/{id}/callbacks` | sesi | halaman tabel callback server tsb (`?format=json` untuk refresh) |
 | GET | `/cctv/callbacks/{id}` | sesi | payload JSON lengkap untuk aksi View — `photo_path` diganti `photo_url` (`/cctv/callbacks/{id}/photo`), **tanpa** base64 |
 | GET | `/cctv/callbacks/{id}/photo` | sesi | JPEG frame dari file (`Cache-Control: no-store`); 404 bila file sudah dihapus |
@@ -575,7 +575,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - Server dropdown berisi `servers` + jumlah kamera; kamera dropdown didelegasikan ke endpoint JSON terpisah `GET /cctv/servers/{id}/cameras` (tanpa `?format=json`).
 
 **3.7c CCTV stream backend (passthrough H264)**
-- Endpoint baru: `GET /ws/stream/cctv?camera_id=<id>` (WebSocket, sesi atau API key).
+- Endpoint baru: `GET /ws/stream/cctv?camera=<id>` (WebSocket, sesi atau API key). Klien hanya mengirim `offer`/`ice` seperti stream browser; server memvalidasi `camera` **sebelum** mengirim `answer`, dan error (`camera not found`, `Camera unreachable`) dikirim sebagai pesan `error` di WS yang sama.
 - Alur:
   1. Ambil kamera + server; bangun URL RTSP lewat `cameraURL(server, camera)`.
   2. `ffmpeg -rtsp_transport tcp -i <url> -an -c:v copy -f rtp rtp://127.0.0.1:<port>` **atau** pipe ke `pion` lewat `ffmpeg … -f rtp -` sesuai keputusan passthrough.
@@ -743,6 +743,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5o11. **Worker mengirim paralel maksimal 4** baris terklaim per tick (timeout 5s per percobaan tetap).
 5o12. **Masking URL ikut menyamarkan query string** (`?***`) selain userinfo, termasuk di pesan error ffprobe.
 5o13. **ffmpeg/ffprobe dicek saat boot** dengan `exec.LookPath` dan hasilnya di-log sebagai peringatan; aplikasi tetap jalan, error detail muncul di Test/Start.
+5o17. **`/ws/stream/cctv?camera=<id>`**: kamera dipilih lewat query param; klien mengirim `offer`/`ice` seperti stream browser, server memvalidasi kamera sebelum `answer`.
 5o16. **`storage/photos/cctv/` dibuat saat boot**: `store.Open` (atau wiring) menambahkan direktori itu bersama `database/`, `photos/`, `models/`; dispatcher tidak bergantung pada `MkdirAll` per kejadian.
 5r. **Stream bertingkat**: tab luar `Identify | Stream`; di dalam `Stream` ada `WebRTC | CCTV`.
 5s. **CCTV diputar lewat WebRTC passthrough H264** (`ffmpeg -c:v copy` → pion), bukan transcode; codec non-H264 ditolak dengan pesan.

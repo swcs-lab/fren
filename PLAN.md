@@ -697,7 +697,7 @@ Rencana pemisahan:
 15. **Password RTSP terlihat di `ps`**: F10 menjalankan ffmpeg dengan URL `rtsp://user:pass@host` sebagai argumen, sehingga user OS lain di host yang sama bisa membacanya lewat `ps`/`/proc` selama sesi hidup. Mitigasi: host single-user/container, log & pesan error tetap disanitasi (risiko 8), dan tidak ada kredensial di DTO/HTML. Tidak ada cara menyembunyikan argv ffmpeg tanpa mengganti pipeline.
 
 ## 6. Pertanyaan terbuka
-Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, dan di bawah ini.
+Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3, §6.1, §7.6, dan §8.6.
 
 ### 6.1 Keputusan yang mengikat
 1. **Kredensial disimpan per server**, bukan per kamera (dan boleh kosong). Kamera hanya membawa `path` (dan `url_override` bila perlu). Satu DVR = satu akun.

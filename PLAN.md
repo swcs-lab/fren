@@ -559,7 +559,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
   - `Stop` → tutup WS/pc + sembunyikan video.
   - Status teks: `Select a server`, `Select a camera`, `Connecting…`, `Streaming`, `Stream stopped`, `Camera unreachable`, `Stop the current stream first`.
   - **Auto-stop**: `hide`/`htmx:beforeSwap` pada panel Stream memanggil `stop()`; `pagehide` juga. Berlaku untuk kedua sumber (WebRTC & CCTV).
-- Server dropdown berisi `servers` + jumlah kamera; kamera dropdown didelegasikan ke endpoint baru `GET /cctv/servers/{id}/cameras?format=json`.
+- Server dropdown berisi `servers` + jumlah kamera; kamera dropdown didelegasikan ke endpoint JSON terpisah `GET /cctv/servers/{id}/cameras` (tanpa `?format=json`).
 
 **3.7c CCTV stream backend (passthrough H264)**
 - Endpoint baru: `GET /ws/stream/cctv?camera_id=<id>` (WebSocket, sesi atau API key).

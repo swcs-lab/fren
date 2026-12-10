@@ -809,7 +809,7 @@ Bukan tujuan bagian ini:
 - downscale foto, agregasi per person/centroid, ANN `vec0`, pembersihan `rateLimiter.hits`;
 - API review di `/api/v1`;
 - `docker build` (di luar mesin ini);
-- **tiga utang kecil yang sengaja ditunda** (dicatat, tidak dikerjakan pada siklus ini): setting `page_size` yang dibaca `internal/api/api.go:120` tetapi tidak punya field di `web/public/templates/views/app/setting.html`; `data["Version"] = "dev"` hardcoded di `internal/api/handlers.go:983` (banner memakai `buildVersion()`); `savePassword` (`handlers.go:1068`) tidak memverifikasi password lama dan tanpa rate limit.
+- **tiga utang kecil yang sengaja ditunda** (dicatat, tidak dikerjakan pada siklus ini): setting `page_size` dipakai sebagai default paginasi API (`api.go:774`) dan diisi ke template (`handlers.go:980`) tetapi **tidak** punya field di `web/public/templates/views/app/setting.html` serta `PageSize` tidak dirender template mana pun → hanya bisa diubah lewat DB; `data["Version"] = "dev"` hardcoded di `internal/api/handlers.go:983` (banner memakai `buildVersion()`); `savePassword` (`handlers.go:1068`) tidak memverifikasi password lama dan tanpa rate limit.
 
 ### 7.3 Perubahan per area
 

@@ -83,7 +83,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    ```
    Satu request per kejadian; `faces` selalu **array** (multi-face), walau hanya satu wajah.
    - **`photo` = satu foto penuh frame** (bukan crop wajah) **dari frame yang sama dengan yang dideteksi** (sudah diskalakan ke `cctv_detect_resolution`, mis. 640×480), JPEG quality 85, prefix `data:image/jpeg;base64,`. Bila file frame sudah tidak ada, key `photo` dihilangkan (bukan `null`).
-   - **Di DB tidak ada base64**: baris `cctv_callbacks` menyimpan **path file** (`photos/cctv/<callback-id>.jpg`) di dalam payload internal; base64 hanya dibentuk **saat mengirim** (worker membaca file) atau saat response API. Dashboard membaca file langsung lewat route gambar, bukan base64.
+   - **Di DB tidak ada base64**: baris `cctv_callbacks` menyimpan **path file** (`photos/cctv/<callback-id>.jpg`) di dalam payload internal; base64 hanya dibentuk **saat mengirim** (worker membaca file). Dashboard membaca file langsung lewat route gambar, bukan base64.
    - **`photo` hanya ada sampai sukses terkirim**: setelah status `sent`, file dihapus, `photo_path` dibuang dari payload, dan ditambah `"photo_dropped": true` di level atas. Baris `pending`/`failed` tetap menyimpan file agar retry mengirim bukti yang sama.
    - **`captured_at` per wajah = waktu kejadian (deteksi + match)**, bukan waktu retry; dibekukan di payload saat enqueue.
    - **Jumlah elemen `faces` dibatasi `settings.stream_max_faces`** (1–20, default 3). Kelebihan dipotong dan dicatat (`cctv: payload trimmed n=… max=…`).
@@ -826,7 +826,7 @@ Bagian ini **tidak menggantikan** §1–§6 (Menu CCTV). Ia menambahkan pekerjaa
 | Training = komparasi manual + tabel `comparisons` + chart FAR/FRR | **dilewati** | master sudah punya Training berbasis review (`identify_reviews`: approve/reject/assign/promote). Dua alur Training akan bertabrakan; kalibrasi FAR/FRR tidak dibuat |
 | `vectors.photo` + foto per vektor | **dilewati** | review kandidat sudah menyimpan foto di `storage/photos/tmp`; kebijakan foto tidak diubah |
 | `PUT /api/v1/person/{id}` | diganti **`PATCH`** | CORS master sudah mengizinkan `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` jadi konvensi |
-| `make backup`/`restore` urutan sebelum G1 | tetap | hanya relevan untuk deploy, bukan urutan implementasi |
+| `make backup`/`restore` sebelum migrasi CCTV | dipindah ke **G8** | relevan untuk deploy; bukan prasyarat migrasi, jadi tidak mengubah urutan |
 | Migrasi `schemaVersion 1→2`, `identify_log` (singular) | **usang** | master sudah `schemaVersion = 4`, `identify_logs`, dan tidak ada `models` |
 
 ### 7.2 Tujuan bagian ini
@@ -985,10 +985,10 @@ Bagian ini **tidak mengubah perilaku** dan **tidak menyentuh skema** (`schemaVer
 **Struktur target**
 
 ```
-internal/domain/      person.go vector.go review.go log.go settings.go cctv.go audit.go backup.go errors.go ports.go
+internal/domain/      person.go vector.go review.go log.go cctv.go audit.go backup.go errors.go ports.go
 internal/usecase/     identify.go dataset.go training.go settings.go cctv.go stream.go audit.go backup.go
 internal/api/         server.go routes.go middleware.go metrics.go respond.go
-                      dataset.go training.go playground.go evaluate.go api_keys.go origins.go setting.go media.go
+                      dataset.go training.go playground.go evaluate.go api_keys.go origins.go setting.go photos.go
                       stream.go (transport pion/ffmpeg/IVF) ws.go ivf.go cctv.go cctv_worker.go audit.go documentation.go
                       dto/person.go dto/face.go dto/cctv.go dto/audit.go
                       *_test.go per topik (dataset_test.go, training_test.go, setting_test.go, cctv_test.go, ...)
@@ -1019,7 +1019,7 @@ web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream
 **Aturan pemecahan** (mekanis, tanpa menulis ulang logika):
 
 1. Pindahkan fungsi apa adanya (cut/paste + import), bukan menulis ulang. Nama fungsi/route tidak berubah.
-2. Satu file = satu topik; isi `handlers.go` habis dibagi ke `dataset.go`, `training.go`, `setting.go`, `api_keys.go`, `origins.go`, `playground.go`, `evaluate.go`, `media.go`.
+2. Satu file = satu topik; isi `handlers.go` habis dibagi ke `dataset.go`, `training.go`, `setting.go`, `api_keys.go`, `origins.go`, `playground.go`, `evaluate.go`, `photos.go`.
 3. `api.go` dipecah jadi `server.go` (struct + `New`), `routes.go` (semua `mux.Handle`), `middleware.go` (`require*`, `clientIP`, `sameOrigin`, `recoverer`), `metrics.go`, `respond.go` (`notFound`, `renderError`, `buildDT`).
 4. `store.go` tinggal `Open`/`Close`/transaksi + `schemaVersion`; sisanya per topik.
 5. `domain` tidak boleh mengimpor `internal/api`, `internal/store`, `internal/face` (dicek `golangci-lint` depguard? **tidak** — `.golangci.yml` dilarang diubah; cukup test `TestDomainNoInternalImports` yang membaca AST).
@@ -1029,7 +1029,7 @@ web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream
 
 - [ ] H0 — `internal/domain`: pindahkan entity (`Person`, `Vector`, `Review`, `IdentifyLog`, `CCTCServer`, `Camera`, `CCTCallback`, `AuditEntry`, `ErrNotFound`) dari `store` + tulis `ports.go`; **tidak ada entity `Settings`** (cukup port key/value) dan **tidak ada port `Clock`** (pakai `time.Now`); `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
 - [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`) + test per topik (`person_test.go`, `vector_test.go`, `settings_test.go`, `distances_test.go`; migrasi tetap `migration_test.go`); `store.go` tinggal `Open`/`Close`/tx
-- [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `media.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
+- [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `photos.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
 - [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `cctv.go` (URL builder + test + notify), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http), `audit.go`, `backup.go`; handler tinggal parse/validate/render
 - [ ] H4 — wiring: `cmd/sawangfr/wiring.go` mengonstruksi `domain.*Store` → usecase → `api.New`; hapus akses store langsung dari handler; test `httptest` lama tetap lulus
 - [ ] H6 — frontend: `app.css` → `css/base.css` (token/reset/typography), `css/layout.css` (sidebar/topbar/grid), `css/components.css` (button/input/table/dialog/toast/tabs), `css/pages.css` (dataset/training/playground/evaluate/setting); `legacy.js` → `dialog.js`, `toast.js`, `datatable.js`, `theme.js`, `api-keys.js`; `main.js` mengimpor berurutan; `make web` + screenshot 1280/390

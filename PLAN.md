@@ -757,3 +757,107 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 16a. **Default checkbox = tidak dicentang** pada form tambah server (dan `use_credentials` default `0` di DB). Server Hikvision yang butuh akun: admin mencentangnya manual.
 17. **Kamera menyimpan `path` bebas**, bukan `channel` bernomor. URL RTSP = `rtsp://[user:pass@]host:port/<path>`; default form `Streaming/Channels/101`, dummy `cctv1` juga sah.
 18. **Tombol Documentation di atas Logout** → halaman statis `/documentation` (sesi), berisi panduan pemakaian; tanpa tabel database.
+
+## 7. Bagian lanjutan — audit gap API/keamanan (dari branch lama `jefripunza/Planning`)
+
+Bagian ini **tidak menggantikan** §1–§6 (Menu CCTV). Ia menambahkan pekerjaan yang masih benar-benar terbuka di `master` (`8c4f055`), hasil audit kode, bukan rencana dari salinan branch lama.
+
+### 7.1 Yang sudah ada di master (jangan dikerjakan ulang)
+
+| Hal | Bukti di master |
+|---|---|
+| Sistem model/training head dihapus | `internal/train` tidak ada; `api_test.go:278-282` menguji endpoint model/train → 404 |
+| Training = review kandidat | `identify_reviews` (`store.go:148`), `pageTraining` (`handlers.go:1469`), `POST /training/review/{id}` |
+| Rename/edit person di dashboard | `POST /dataset/{id}/edit` (`api.go:293`), `store.RenamePerson` (`store.go:467`) |
+| Menu Evaluate & jarak per person | `GET /evaluate` (`handlers.go:875`), `GET /api/v1/person/{id}/distances` |
+| CORS sudah mengizinkan `PATCH` | `api.go:492` |
+| `TRUSTED_PROXIES` di-parse jadi CIDR | `config.go:46` (`TrustedProxyNets`) |
+| Rate limit login/identify | `handlers.go:162`, `api.go:830` |
+
+### 7.2 Tujuan bagian ini
+
+1. API person lengkap: detail + rename (bukan hanya dashboard).
+2. Verifikasi 1:1 `POST /api/v1/verify` dengan ambang sendiri (`verify_threshold`).
+3. Dua config yang masih mati benar-benar bekerja: `MAX_CONCURRENT_IDENTIFY` (semaphore) dan `TRUSTED_PROXIES` (X-Forwarded-For).
+4. Upload konsisten: batas piksel berlaku di semua jalur, EXIF auto-orient diterapkan.
+5. Operasional & keamanan yang masih kosong: security header, metrics lengkap, backup/restore, equalisasi waktu login.
+
+Bukan tujuan bagian ini: mengulang §1–§6 (CCTV), downscale foto, agregasi per person/centroid, ANN `vec0`, pembersihan `rateLimiter.hits`, API review di `/api/v1`.
+
+### 7.3 Perubahan per area
+
+Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabel `settings`; tidak ada DDL baru), jadi ERD §3.1 tetap berlaku apa adanya.
+
+**F1 — detail + rename person di API.** `GET /api/v1/person/{id}` → `getPerson` (DTO `dto.Person` yang sudah ada, 404 via `store.ErrNotFound`). `PATCH /api/v1/person/{id}` body JSON `{"name": "..."}` → `renamePerson` memakai `store.RenamePerson` (`store.go:467`); validasi sama dengan dashboard (`trim`, 1..64); cek `PersonByName` dulu → 409, kecuali hasilnya person yang sama (rename kapitalisasi); pelanggaran `UNIQUE COLLATE NOCASE` dipetakan ke 409, bukan 500. `PATCH` dipilih karena CORS master sudah memuat `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` sudah jadi konvensi. Swagger: `@Router /person/{id} [get]` + `[patch]`.
+
+**F2 — `POST /api/v1/verify` + `verify_threshold`.** Handler menerima multipart `image1` + `image2`, masing-masing wajib tepat satu wajah (422), menghitung jarak euclidean dua descriptor, membandingkan dengan ambang dari `settings.verify_threshold` (default `0.45`, validasi `0.1 < v ≤ 1` seperti `saveSetting` master). Response DTO baru `Verify{match, distance, threshold}`. **Stateless**: tidak menulis `identify_logs`, `identify_reviews`, foto, atau file. Tidak butuh model (master tidak punya model). Field setting baru di `/setting` (`Threshold` sudah ada di `handlers.go:977`, tambah baris `VerifyThreshold`).
+
+**F3 — semaphore + batas piksel seragam.** `config.MaxConcurrentID` (`config.go:42`) saat ini tidak dipakai; tambahkan `sem chan struct{}` di `Server`, `acquire(ctx)` blocking terhadap `r.Context()` (bukan 429; rate limit tetap alat anti-abuse), no-op bila `<= 0`. Dipasang di `identify` (`api.go:826`), `identifyFaces` (`api.go:864`), dan `verify`. Jalur upload (`readUpload`) diberi satu helper validasi yang menegakkan `maxPixels` 40 MP (`api.go:44`): sekarang hanya `embedUpload` (`api.go:702`) yang memeriksanya, sedangkan `identify`, `identifyFaces`, dan `playgroundSubmit` (`handlers.go:1187`) tidak → gambar >40 MP ditolak **400** `image is too large` sebelum `face.Detect*`.
+
+**F4 — `TRUSTED_PROXIES` benar-benar dipakai.** `clientIP` (`api.go:564`) hanya `RemoteAddr`. Ubah: bila `RemoteAddr` ada di `cfg.TrustedProxyNets`, telusuri `X-Forwarded-For` dari **kanan** dan berhenti di hop pertama yang tidak tepercaya; kosong = perilaku sekarang. Ini yang membuat rate limit login/identify benar di belakang reverse proxy (sekarang semua klien berbagi satu IP proxy).
+
+**F5 — EXIF auto-orient.** Master tidak menangani EXIF (`grep Exif|Orientation` kosong) padahal `box` dijanjikan dalam piksel gambar asli. Tambah `internal/media` (pure Go, parse APP1/IFD0 manual tanpa dependency baru) + `Normalize(raw) (jpeg, w, h, err)` yang memutar 90/180/270; `face.DecodeBytes`/`DecodeFile`, `identify`, `identifyFaces`, dan `captureReviews`/`normalizedJPEGs` memakai hasil normalisasi supaya `width`/`height`/`box` konsisten. Foto & vektor lama tidak diubah; dataset ber-EXIF bisa menghasilkan vektor berbeda → jalankan `./learn.sh` + `./test.sh` dan laporkan hasilnya (target 9/9).
+
+**F6 — security header.** Belum ada CSP/nosniff/Referrer-Policy/HSTS (grep kosong) padahal aturan `AGENTS.md` no. 11. Tambah middleware global: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` saat HTTPS. `/swagger/` diberi CSP longgar per-path (Swagger UI butuh inline style); halaman lain tetap ketat.
+
+**F7 — metrics lengkap.** `/metrics` sekarang hanya memuat counter ad-hoc (`api_auth_failed_total`, `login_failed_total`, `person_enrolled_total`, `identify_rate_limited_total`, `identify_total`, `identify_status_*`). Tambah `http_requests_total{method,route,code}` di middleware logging (route dari `r.Pattern`, fallback `other` supaya tidak meledak kardinalitas oleh ID), `identify_faces_total`, dan `db_errors_total` pada titik error store. Tetap tanpa library baru.
+
+**F8 — backup/restore.** Prosedur di `README.md:86-90` masih manual. Tambah `store.Snapshot(dest)` (`VACUUM INTO` literal ter-escape) + `sawangfr backup [dir]` (default `storage/backup/<RFC3339>/`, isi `face.db` + `photos/` + `models/`, **lewati** `models/_embedded`, `os.CopyFS`) dan `sawangfr restore <dir> [--force]` (menolak bila `storage/` berisi tanpa `--force`, dijalankan sebelum `store.Open`). Backup diizinkan saat server hidup (VACUUM INTO aman; artefak write-once) dengan peringatan bila healthcheck `PORT` merespons; restore tidak memprobe port karena gagal di sana = kehilangan data. Guard container: `backup`/`restore` diizinkan (bukan mode test). `Makefile`: `backup: build`, `restore: build`.
+
+**F9 — equalisasi waktu login.** `loginSubmit` (`handlers.go:162`) membalas segera saat password salah. Jalankan bcrypt terhadap hash dummy di `internal/auth` supaya dua jalur gagal berdurasi setara (tanpa `time.Sleep`).
+
+**F10 — dokumentasi & verifikasi.** `AGENTS.md` diperbarui bila ada aturan yang terdampak (endpoint baru, `verify_threshold`), `README.md` bagian backup diganti perintah baru, swagger diregenerasi, dan semua langkah Definition of done dijalankan.
+
+### 7.4 Fase
+
+- [ ] F1 — `getPerson` + `renamePerson` (PATCH) + swagger; test `httptest`: 401, 404, 409, 422 (nama kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
+- [ ] F2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
+- [ ] F3 — `sem` + `acquire` di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
+- [ ] F4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
+- [ ] F5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
+- [ ] F6 — middleware security header + test (CSP global, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS).
+- [ ] F7 — `http_requests_total` + `identify_faces_total` + `db_errors_total`; test `/metrics` memuat ketiganya dan tidak memuat nama person.
+- [ ] F8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore`; test DB hasil backup bisa dibuka & berisi data, `_embedded` tidak ikut, guard `--force` menolak storage berisi.
+- [ ] F9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
+- [ ] F10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.
+
+```mermaid
+flowchart TD
+  F1[F1 detail + PATCH rename person] --> F10[F10 docs + swagger + verifikasi]
+  F2[F2 /verify + verify_threshold] --> F3[F3 semaphore + maxPixels]
+  F2 --> F10
+  F3 --> F5[F5 EXIF auto-orient]
+  F4[F4 TRUSTED_PROXIES XFF] --> F10
+  F5 --> F10
+  F6[F6 security headers] --> F10
+  F7[F7 metrics lengkap] --> F10
+  F8[F8 backup + restore] --> F10
+  F9[F9 equalisasi waktu login] --> F10
+  classDef todo fill:#fff3cd,stroke:#b8860b
+  class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10 todo
+```
+
+### 7.5 Risiko
+
+1. **`maxPixels` di identify = perubahan perilaku**: klien yang selama ini mengirim gambar >40 MP akan mendapat 400. Dicatat di rilis note; pesan error dibuat jelas.
+2. **Semaphore blocking** menahan request saat deteksi lambat. Mitigasi: binding `r.Context()`, dan `MAX_CONCURRENT_IDENTIFY` kosong/`0` = tanpa batas (perilaku sekarang, tanpa regresi).
+3. **EXIF mengubah vektor dataset**: foto ber-orientasi menghasilkan embedding berbeda. Mitigasi: F5 mewajibkan `./learn.sh` + `./test.sh`; kalau 9/9 turun, F5 ditahan dan dilaporkan sebelum lanjut.
+4. **`TRUSTED_PROXIES` salah konfigurasi** membuat IP klien bisa dipalsukan via `X-Forwarded-For` (rate limit bisa diakali). Mitigasi: default kosong, hanya hop tepercaya dipercaya, entri invalid diabaikan.
+5. **CSP bisa merusak UI** bila ada inline style/script baru. Mitigasi: hanya `/swagger/` yang dilonggarkan, halaman lain `'self'`; e2e + screenshot 1280px/390px sebagai bukti.
+6. **`VACUUM INTO` butuh ruang disk** sebesar DB dan bisa gagal saat disk penuh; error harus jelas, bukan sukses palsu.
+7. **Restore bersifat destruktif**: menimpa `storage/`. Mitigasi: `--force`, dijalankan sebelum `store.Open`, tidak pernah dipanggil otomatis oleh server.
+8. **`PATCH` rename memutus referensi nama di luar sistem** (laporan/CSV); `id` dan `created_at` tidak berubah. Key integrasi (`key`) tidak ikut berubah.
+9. **Foto per vektor tidak relevan di sini**: master menyimpan foto kandidat review di `storage/photos/tmp`; bagian ini tidak mengubah kebijakan foto.
+
+### 7.6 Keputusan yang mengikat (bagian ini)
+
+1. **Rename person di API memakai `PATCH`** (konsisten dengan `PATCH /api-keys/{id}` dan CORS master), bukan `PUT`.
+2. **`verify_threshold` terpisah dari `match_threshold`**, default `0.45`, dan rekomendasi angkanya hanya ditampilkan (tidak pernah ditulis otomatis).
+3. **`/verify` stateless**: tidak menulis `identify_logs`, `identify_reviews`, atau file; tidak memakai review pipeline.
+4. **`MAX_CONCURRENT_IDENTIFY` kosong/`0` = tanpa batas**.
+5. **Gambar >40 MP ditolak 400** di semua jalur upload (enroll, identify, identifyFaces, playground, verify).
+6. **EXIF mirror (tag 2/4/5/7) diperlakukan sebagai rotasi setara** (`shortcut:` comment di kode; upgrade kalau ada keluhan).
+7. **Backup default `storage/backup/<RFC3339>/`**, tanpa `models/_embedded`; restore memakai `--force` dan dijalankan sebelum `store.Open`.
+8. **Security header global, pengecualian hanya `/swagger/`**.
+9. **`http_requests_total` memakai `r.Pattern`**, bukan path mentah (hindari kardinalitas).
+10. **Login equalisasi memakai bcrypt dummy**, bukan `time.Sleep`.

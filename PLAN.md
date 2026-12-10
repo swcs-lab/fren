@@ -363,7 +363,6 @@ Catatan migrasi:
 | POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password kosong = tidak diubah; `use_credentials` dimatikan → kredensial dikosongkan |
 | POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
 | POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server; tanpa kamera → toast `No cameras to test for this server` (tombol juga disabled) |
-| GET | `/cctv/servers/{id}/cameras` | sesi | JSON daftar kamera milik server (`{data:[{id,name,format}]}`) untuk dropdown Playground CCTV |
 | GET | `/ws/stream/cctv` | sesi **atau** API key (WebSocket) | streaming CCTV passthrough H264 + hasil deteksi |
 | GET | `/cctv/servers/{id}/callbacks` | sesi | halaman tabel callback server tsb (`?format=json` untuk refresh) |
 | GET | `/cctv/callbacks/{id}` | sesi | payload JSON lengkap (JSON respons untuk aksi View) |

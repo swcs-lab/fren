@@ -97,7 +97,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - **`callback_url` kosong saat worker mengambil baris** → langsung `failed`, `last_error='callback url empty'`, `attempts` **tidak** dinaikkan, log `cctv: callback skipped, url empty`.
    - **Retry manual**: tombol `Retry failed` di `/cctv` mengembalikan semua baris `failed` → `pending` dengan `attempts=0` dan `next_attempt_at=now`; payload (termasuk `captured_at` asli) tidak diubah.
    - Kegagalan dicatat (`cctv: callback failed id=… attempts=… err=…`) tanpa memblokir pipeline.
-   - Baris `sent`/`failed` lebih tua dari **7 hari** dipangkas oleh scheduler retensi harian.
+   - Baris `sent`/`failed` lebih tua dari **7 hari** dipangkas saat boot dan scheduler retensi harian (beserta file fotonya).
 8. Semua teks UI berbahasa Inggris; tidak ada secret di DTO/log.
 9. **`key` pada person, server, dan kamera**:
    - Kolom `key VARCHAR(64)` unik, format slug: huruf kecil `a-z`, angka `0-9`, tanda hubung; 1–64 karakter; tidak diawali/diakhiri `-`; tanpa `--`.
@@ -321,6 +321,8 @@ Catatan migrasi:
 - `CreateCCTCServerWithCamera(server CCTCServer, camera Camera) (serverID string, err error)` (keduanya wajib `key`) — satu transaksi; rollback bila kamera gagal (mis. nama duplikat).
 - CRUD: `CreateCCTCServer`, `UpdateCCTCServer(id, key, name, host string, port int, useCredentials bool, username, passwordEnc, callbackURL, callbackSecret string)`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id)`, `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
 - `CreateCamera`, `UpdateCamera(id, key, serverID, name, format, path, urlOverride string)`, `ListCameras(serverID string, page, size int, q string)` (join nama server, **wajib difilter server**), `CameraByID`, `DeleteCamera`.
+- `SetSettings(values map[string]string, audit bool) error` — baca nilai lama dalam transaksi, **hanya key yang berubah** yang di-`UPSERT` + dicatat audit (satu baris per key yang berubah, `table_id` = key); klik Save tanpa perubahan tidak menghasilkan audit.
+
 **Audit** (`internal/store/audit.go`):
 - `type AuditEntry struct{ ID int64; Table, TableID, Action, LastData string; RecordAt time.Time }`
 - `Audit(table, tableID, action string, data any) error` — marshal `data` ke JSON (nilai `password_enc`/`callback_secret`/`dashboard_password_hash`/`api_keys.hash` diganti `***`), insert satu baris. Dipanggil dari store **di dalam transaksi yang sama** dengan perubahan (rollback bersama).
@@ -416,7 +418,7 @@ Catatan migrasi:
   - bila **tidak ada** satu pun `matches[i].Status == "MATCH"` → return nil (tidak ada baris outbox).
   - baca server; bila `callback_url` kosong → return nil.
   - potong `matches` sampai `stream_max_faces` wajah (bila lebih, catat log).
-  - bangun **objek** `{server_id, server_name, camera_id, camera_name, photo, faces:[…]}` tanpa kredensial; `faces` selalu array (walau 1), tiap elemen membawa `captured_at` asli; `photo` = satu foto penuh frame.
+  - bangun **objek** `{server_id, server_key, server_name, camera_id, camera_key, camera_name, photo, faces:[…]}` tanpa kredensial; `faces` selalu array (walau 1), tiap elemen membawa `captured_at` asli; `photo` = satu foto penuh frame.
   - tulis frame JPEG ke `storage/photos/cctv/<callback-id>.jpg` (q85, ukuran `cctv_detect_resolution`), lalu `EnqueueCCTCallback(serverID, cameraID, payload)` dengan `photo_path` relatif (`photos/cctv/<id>.jpg`) — **tidak ada HTTP di sini**; payload dibekukan sehingga retry mengirim timestamp yang sama.
   - bila penulisan file gagal, tetap enqueue tanpa `photo_path` (`photo_dropped: true` di body nanti) dan log error.
   - error hanya di-log (`cctv: enqueue failed …`), tidak memblokir pemanggil.
@@ -515,7 +517,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - **Tidak ada retry keempat**: `attempts` berhenti di 3, status `failed`.
 - URL/secret dibaca dari server saat pengiriman (bukan disimpan di payload), jadi perubahan callback URL langsung berlaku untuk baris pending.
 
-**Retensi**: scheduler harian 04:00 (`cmd/sawangfr/scheduler.go`) menambah `PruneCCTCallbacks(7*24h)` (hapus `sent`/`failed` > 7 hari; `pending` tidak pernah dipangkas) **dan** `PruneAudit(90*24h)` (hapus audit > 90 hari).
+**Retensi**: jalur boot (`cmd/sawangfr` saat start, sama seperti log/review) dan scheduler harian 04:00 (`cmd/sawangfr/scheduler.go`) sama-sama memanggil `PruneCCTCallbacks(7*24h)` (hapus `sent`/`failed` > 7 hari beserta filenya; `pending` tidak pernah dipangkas) **dan** `PruneAudit(90*24h)` (hapus audit > 90 hari).
 
 **Belum dipanggil pipeline**: integrasi CCTV → deteksi → `notifyCCTV` tetap pekerjaan terpisah. Pada PLAN ini dispatcher + worker diuji dengan `httptest.Server`.
 
@@ -642,13 +644,13 @@ Rencana pemisahan:
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `key` di CreatePerson/UpdatePerson & CRUD CCTV (wajib, unik), `audit bool` di method yang mencatat audit, `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, `DeleteCallbacksByCamera` + `RetryCCTCallback`, cascade delete (server → kamera + callbacks; kamera → callback `pending`/`failed` + file), test
 - [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, edit, delete, test, **callbacks list/view/photo/retry**, cameras **wajib `?server=`**), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder (`path`, kredensial opsional) + masking, auto-stop sesi CCTV saat kamera/server dihapus + test
-- [ ] F5 — `cctv_callback.go` (tulis frame ke `storage/photos/cctv/` + enqueue outbox dengan `photo_path`) + `cctv_worker.go` (tick 2s, baca file → `photo` base64 saat kirim, klaim CAS `pending`→`sending`, reset stale 1 menit, retry 3x jeda 5s untuk semua non-2xx, HMAC opsional, timeout 5s per percobaan) + store method outbox (`Claim/ResetStale/Mark*/Count/List/Retry/Prune`) + prune 7 hari di scheduler (baris + file); test `httptest`
+- [ ] F5 — `cctv_callback.go` (tulis frame ke `storage/photos/cctv/` + enqueue outbox dengan `photo_path`) + `cctv_worker.go` (tick 2s, baca file → `photo` base64 saat kirim, klaim CAS `pending`→`sending`, reset stale 1 menit, retry 3x jeda 5s untuk semua non-2xx, HMAC opsional, timeout 5s per percobaan) + store method outbox (`Claim/ResetStale/Mark*/Count/List/Retry/Prune`) + prune 7 hari di boot **dan** scheduler (baris + file); test `httptest`
 - [ ] F6 — Template: form **key** (person, server, kamera) + `cctv.html` (servers, ringkasan `Pending/Failed` + `Retry failed`, form tambah + kamera pertama, checkbox `Use credentials`, aksi **Callbacks**/Edit/Test/Delete) + `cctv-cameras.html` + `cctv-callbacks.html` (pencarian + filter status, View dengan `<img src="/cctv/callbacks/{id}/photo">`, tanpa base64) + dua form edit + `web/src/cctv.js`; tautan antar halaman
 - [ ] F7 — `layouts/app.html` + `app.css`: menu CCTV setelah Dataset, **menu Audit setelah Origins**, **tombol Documentation di atas Logout**, hapus `nav-group-start` (template + CSS)
 - [ ] F7a — Halaman `/documentation`: route + template statis `views/app/documentation.html` (panduan §3.5a) + `menuDescriptions["documentation"]`
 - [ ] F9 — Tab bergaya browser: `app.css` (`.tabs`/`.tab` baru, hapus `.review-tabs`/`.review-tab`) + `web/src/tabs.js` generik; Training & Playground memakai `data-tabs`/`data-panel`
 - [ ] F10 — Playground CCTV: tab bertingkat `WebRTC | CCTV`, dropdown server→kamera (`GET /cctv/servers/{id}/cameras`), `web/src/cctv-stream.js` (auto-stop, satu sesi total), endpoint `GET /ws/stream/cctv` (ffmpeg passthrough H264 → pion, deteksi pada `cctv_detect_resolution`, `source='cctv'`, `notifyCCTV`, **`captureReviews` sama seperti stream browser**)
-- [ ] F8a — Audit: tabel `audit_log` + `internal/store/audit.go` (Audit/ListAudit/PruneAudit) + parameter `audit bool` di CRUD master (insert dalam transaksi yang sama, CLI `false`) + halaman `/audit` (filter table/action, View JSON) + prune 90 hari di scheduler
+- [ ] F8a — Audit: tabel `audit_log` + `internal/store/audit.go` (Audit/ListAudit/PruneAudit) + parameter `audit bool` di CRUD master (insert dalam transaksi yang sama, CLI `false`) + `SetSettings(map, audit)` satu transaksi yang hanya mencatat key berubah + halaman `/audit` (filter table/action, View JSON) + prune 90 hari di boot dan scheduler 04:00
 - [ ] F8b — CLI `learn --key name=slug` **opsional** (fallback `slug(name)`, `--key` menimpa) + test; `learn.sh` **tidak** diubah
 - [ ] F8 — `make web`, `make build`, `make test`, `./test.sh` 9/9, `make e2e`, screenshot `/playground` (tab WebRTC & CCTV), `/training` (tab), `/cctv`, `/cctv/cameras`, form edit, `/documentation` 1280px (light+dark), revisi `WALKTHROUGHS.md`, arsip PLAN, commit
 
@@ -702,7 +704,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 3. **Test pada baris server menguji kamera pertama** server tersebut (satu probe cukup membuktikan host + kredensial). Kamera lain punya tombol Test sendiri per baris.
 4. **Callback body = satu objek** dengan `faces` array (multi-face), walau hanya satu wajah. Bukan array di level atas.
 5. **Retry 3x dengan jeda 5 detik** lewat tabel outbox `cctv_callbacks`: `pending → sending → sent` bila 2xx; **semua non-2xx** (termasuk 4xx), timeout, dan error jaringan menaikkan `attempts` sampai 3 lalu `failed`. Tidak ada percobaan ke-4, tidak memblokir pipeline.
-5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh scheduler harian 04:00; baris `pending` tidak pernah dipangkas.
+5a. **Baris `sent`/`failed` dipangkas setelah 7 hari** oleh jalur boot + scheduler harian 04:00 (file `photos/cctv/` ikut dihapus); baris `pending` tidak pernah dipangkas.
 5b. **Klaim CAS**: worker mengubah `pending` → `sending` dengan `WHERE status='pending'`; hanya pemenang klaim yang mengirim. Baris `sending` > 1 menit dikembalikan ke `pending`.
 5c. **Ringkasan antrean tampil di `/cctv`**: `Pending: n · Failed: n` + tombol `Retry failed` dari `CountCCTCallbacks()` (`sending` dihitung pending).
 5d. **`captured_at` dibekukan di payload** saat enqueue = waktu deteksi+match; retry otomatis maupun retry manual mengirim timestamp yang sama.
@@ -711,11 +713,11 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5g. **Retry manual** mengembalikan semua `failed` → `pending` (attempts=0) tanpa mengubah payload.
 5h. **Body callback = satu objek**: `server_key`/`server_id`/`server_name`, `camera_key`/`camera_id`/`camera_name`, `photo` (foto **penuh** = frame deteksi, JPEG q85, base64 dibentuk saat kirim), `faces[]`. Bukan array di level atas.
 5h0. **Foto di DB = path, bukan base64**: `identify_reviews.photo_path` (sudah ada) dan `cctv_callbacks.payload.photo_path` menyimpan nama file di `storage/photos/`; base64 hanya dibentuk di response API/callback, sedangkan dashboard menyajikan file langsung (`/media/{id}`, `/cctv/callbacks/{id}/photo`).
-5h1. **`faces[]`** berisi `person_id`, `person_name`, `distance`, `status`, `captured_at`, `box`; maksimal `stream_max_faces`; `""` (bukan `null`) untuk UNKNOWN.
+5h1. **`faces[]`** berisi `person_id`, `person_key`, `person_name`, `distance`, `status`, `captured_at`, `box`; maksimal `stream_max_faces`; `""` (bukan `null`) untuk UNKNOWN.
 5h2. **Pemicu callback: minimal satu MATCH.** Frame yang hanya berisi UNKNOWN tidak dikirim; UNKNOWN hanya ikut sebagai pelengkap pada frame yang punya MATCH.
 5h3. **`box` mengacu ke `photo` terkirim** (bukan frame asli), supaya penerima bisa menggambar langsung. `photo` adalah **frame penuh**, bukan crop.
 5h4. **`photo` = frame yang sama dengan frame deteksi** (`cctv_detect_resolution`), bukan frame resolusi lebih tinggi. Satu decode saja: CPU hemat dan `box` tidak perlu diskalakan. File disimpan `storage/photos/cctv/<callback-id>.jpg`.
-5h6. **Log CCTV 1 baris per sesi**: `source='cctv'`, `status` = status wajah pertama yang terdeteksi, `request_id` = id sesi (sama dengan baris log server); `identify_logs` tidak ditulis per sampel.
+5h6. **Log CCTV 1 baris per sesi**: `source='cctv'`, `status` = status wajah pertama yang terdeteksi, `person_id` + `distance` = wajah pertama itu (NULL/0 bila UNKNOWN), `request_id` = id sesi (sama dengan baris log server); `identify_logs` tidak ditulis per sampel.
 5h6a. **Wajah CCTV ikut antrean review**: `captureReviews` dipanggil dengan aturan yang sama seperti stream browser (`internal/api/stream.go:521`), termasuk throttle 1 menit per person (`persons.last_insert_review_at`); kandidat muncul di `/training` seperti sumber lain.
 5h7. **Kamera offline saat Start = error sekali**: WS `Camera unreachable`, sesi ditutup, tanpa auto-retry; pengguna menekan Start lagi.
 5h5. **Tanpa opsi UNKNOWN**: callback tetap hanya dikirim bila ada minimal satu MATCH (tidak ada switch `notify_unknown` pada PLAN ini).
@@ -726,7 +728,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5n. **Foto dihapus setelah `sent`**: file `storage/photos/cctv/<id>.jpg` dihapus, `photo_path` dibuang dari payload, `"photo_dropped": true` di level atas. Baris `pending`/`failed` tetap menyimpan file agar retry identik; prune membersihkan sisa file.
 5o. **Tabel callback punya filter status** (`?status=pending|sent|failed`) di samping pencarian teks.
 5o1. **Retensi adalah konstanta**: audit 90 hari, callback `sent`/`failed` 7 hari — bukan setting, tidak ada field baru di form Setting.
-5o2. **Audit memakai `audit bool` di signature store** dan insert dalam transaksi yang sama; CLI `learn` mengirim `false`.
+5o2. **Audit memakai `audit bool` di signature store** dan insert dalam transaksi yang sama; CLI `learn` mengirim `false`. Settings disimpan lewat `SetSettings(map, audit)`: satu transaksi, hanya key yang nilainya berubah yang dicatat.
 5o3. **Hapus kamera/saat sesi live**: sesi CCTV yang memakai kamera itu dihentikan (WS ditutup, ffmpeg dimatikan) sebelum baris dihapus.
 5r. **Stream bertingkat**: tab luar `Identify | Stream`; di dalam `Stream` ada `WebRTC | CCTV`.
 5s. **CCTV diputar lewat WebRTC passthrough H264** (`ffmpeg -c:v copy` → pion), bukan transcode; codec non-H264 ditolak dengan pesan.
@@ -842,9 +844,9 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 **G6 — security header.** Belum ada CSP/nosniff/Referrer-Policy/HSTS (grep kosong) padahal aturan `AGENTS.md` no. 11. Tambah middleware global: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` saat HTTPS. `/swagger/` diberi CSP longgar per-path (Swagger UI butuh inline style); halaman lain tetap ketat. **Prasyarat: dua atribut `style="..."` di `web/public/templates/views/app/playground.html:35,38`** (rasio foto + koordinat face box) harus dipindah ke JS (`data-x/y/w/h`, lalu `el.style.left = …`) karena atribut inline diblokir `style-src 'self'`. Setelah itu grep `style="` di `web/public/templates` harus kosong.
 
-**G7 — metrics lengkap.** `/metrics` sekarang hanya memuat counter ad-hoc (`api_auth_failed_total`, `login_failed_total`, `person_enrolled_total`, `identify_rate_limited_total`, `identify_total`, `identify_status_*`). Tambah `http_requests_total{method,route,code}` di middleware logging (route dari `r.Pattern`, fallback `other` supaya tidak meledak kardinalitas oleh ID), `identify_faces_total`, dan `db_errors_total` pada titik error store. Tetap tanpa library baru.
+**G7 — metrics lengkap.** `/metrics` sekarang hanya memuat counter ad-hoc (`api_auth_failed_total`, `login_failed_total`, `person_enrolled_total`, `identify_rate_limited_total`, `identify_total`, `identify_status_*`). Tambah `http_requests_total{method,route,code}` di middleware logging (route dari `r.Pattern`, fallback `other` supaya tidak meledak kardinalitas oleh ID), `identify_faces_total`, dan `db_errors_total` yang di-increment **di package store** (satu helper/hook untuk error query, bukan manual di tiap handler) supaya jalur dashboard, API, dan worker CCTV semuanya terhitung. Tetap tanpa library baru.
 
-**G8 — backup/restore.** Prosedur di `README.md:86-90` masih manual. Tambah `store.Snapshot(dest)` (`VACUUM INTO` literal ter-escape) + `sawangfr backup [dir]` (default `storage/backup/<RFC3339>/`, isi **`face.db` + `photos/` saja** — `models/` dilewati seluruhnya karena aset dlib sudah `go:embed`, `os.CopyFS`) dan `sawangfr restore <dir> [--force]` (menolak bila `storage/` berisi tanpa `--force` **dan menolak bila `GET /healthz` di `PORT` merespons**, dijalankan sebelum `store.Open`). Backup diizinkan saat server hidup (VACUUM INTO aman; artefak write-once) dengan peringatan bila healthcheck `PORT` merespons. Guard container: `backup`/`restore` diizinkan (bukan mode test). `Makefile`: `backup: build`, `restore: build`.
+**G8 — backup/restore.** Prosedur di `README.md:86-90` masih manual. Tambah `store.Snapshot(dest)` (`VACUUM INTO` literal ter-escape) + `sawangfr backup [dir]` (default `storage/backup/<RFC3339>/`, isi **`face.db` + `photos/` saja** — `models/` dilewati seluruhnya karena aset dlib sudah `go:embed`, `os.CopyFS`) dan `sawangfr restore <dir> [--force]` (menolak bila `storage/` berisi tanpa `--force` **dan menolak bila `GET /healthz` di `PORT` merespons**, menghapus `face.db-wal`/`face.db-shm` sebelum menyalin, dijalankan sebelum `store.Open`). Backup diizinkan saat server hidup (VACUUM INTO aman; artefak write-once) dengan peringatan bila healthcheck `PORT` merespons. Guard container: `backup`/`restore` diizinkan (bukan mode test). `Makefile`: `backup: build`, `restore: build`.
 
 **G9 — equalisasi waktu login.** `loginSubmit` (`handlers.go:162`) membalas segera saat password salah. Jalankan bcrypt terhadap hash dummy di `internal/auth` supaya dua jalur gagal berdurasi setara (tanpa `time.Sleep`).
 
@@ -863,7 +865,7 @@ Verifikasi akhir: `make build`, `make test`, `./test.sh` 9/9, `make e2e` dari `s
 - [ ] G4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
 - [ ] G5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
 - [ ] G6 — pindahkan `style="..."` di `playground.html` ke JS, lalu middleware security header + test (CSP global `style-src 'self'`, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS). **Revisi snapshot**: klaim "CSP ketat" di `WALKTHROUGHS.md` §7.2 baru benar setelah fase ini (sebelumnya tidak ada header sama sekali di kode).
-- [ ] G7 — `http_requests_total` + `identify_faces_total` + `db_errors_total`; test `/metrics` memuat ketiganya dan tidak memuat nama person.
+- [ ] G7 — `http_requests_total` (middleware) + `identify_faces_total` + `db_errors_total` (di-increment di package store); test `/metrics` memuat ketiganya dan tidak memuat nama person.
 - [ ] G8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); isi backup **hanya** `face.db` + `photos/` (`models/` dilewati seluruhnya); test DB hasil backup bisa dibuka & berisi data, `models/` tidak ikut, guard `--force` menolak storage berisi, `restore` ditolak saat `/healthz` di `PORT` merespons, `backup`/`restore` diizinkan di container.
 - [ ] G9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
 - [ ] G10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.

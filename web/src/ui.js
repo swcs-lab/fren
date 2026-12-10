@@ -114,6 +114,21 @@ export function initTheme() {
 
 // Toast reusable: muncul dari kanan, auto-dismiss 5s (error tetap sampai ditutup),
 // tombol x untuk menutup. Dipakai untuk semua pesan sukses/error form.
+// initFaceBoxes menempatkan kotak wajah dari data-box tanpa inline style (CSP).
+export function initFaceBoxes(root = document) {
+  root.querySelectorAll(".review-photo[data-frame]").forEach((fig) => {
+    const [fw, fh] = (fig.dataset.frame || "").split("x").map(Number);
+    if (!fw || !fh) return;
+    fig.querySelectorAll(".face-box[data-box]").forEach((box) => {
+      const [x, y, w, h] = (box.dataset.box || "").split(",").map(Number);
+      box.style.left = `${(x / fw) * 100}%`;
+      box.style.top = `${(y / fh) * 100}%`;
+      box.style.width = `${(w / fw) * 100}%`;
+      box.style.height = `${(h / fh) * 100}%`;
+    });
+  });
+}
+
 export function initToasts() {
   const stack = document.getElementById("toast-stack");
   if (!stack) return;

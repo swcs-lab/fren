@@ -1894,3 +1894,64 @@ func TestIdentifyHonorsExifOrientation(t *testing.T) {
 		t.Fatalf("box di luar frame: %+v (%dx%d)", b, res.Width, res.Height)
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	check := func(path string, wantCSP string) {
+		t.Helper()
+		resp, err := http.Get(srv.URL + path) //nolint:noctx // test
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("Content-Security-Policy"); got != wantCSP {
+			t.Fatalf("%s CSP = %q", path, got)
+		}
+		if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s nosniff = %q", path, resp.Header.Get("X-Content-Type-Options"))
+		}
+		if resp.Header.Get("Referrer-Policy") != "same-origin" {
+			t.Fatalf("%s referrer = %q", path, resp.Header.Get("Referrer-Policy"))
+		}
+		if resp.Header.Get("Strict-Transport-Security") != "" {
+			t.Fatalf("%s HSTS bocor di HTTP", path)
+		}
+	}
+	check("/login", cspStrict)
+	check("/swagger/", cspSwagger)
+
+	_, proxyNet, err := net.ParseCIDR("127.0.0.1/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.cfg.TrustedProxyNets = []*net.IPNet{proxyNet}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/login", http.NoBody)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got := resp.Header.Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=31536000") {
+		t.Fatalf("HSTS = %q", got)
+	}
+}
+
+func TestTemplatesNoInlineStyle(t *testing.T) {
+	err := filepath.Walk(filepath.Join(root, "web", "public", "templates"), func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // path fixture repo
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(`style="`)) {
+			t.Errorf("%s memuat inline style (diblokir CSP)", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

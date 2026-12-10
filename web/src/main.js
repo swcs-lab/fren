@@ -5,7 +5,7 @@ import "./app.css";
 import "./login.css";
 import "./legacy.js";
 import { chartConfig, donutConfig, sparkConfig } from "./chart.js";
-import { initSidebar, initTheme, initToasts, toast } from "./ui.js";
+import { initFaceBoxes, initSidebar, initTheme, initToasts, toast } from "./ui.js";
 import { initPhotoInputs } from "./photo-input.js";
 import { initStreamPanel } from "./stream.js";
 import { initEvaluate } from "./evaluate.js";
@@ -58,6 +58,7 @@ window.__dtAnimateRows = function (dt) {
 initTheme();
 initSidebar();
 initToasts();
+initFaceBoxes();
 initPhotoInputs();
 initStreamPanel();
 initEvaluate();
@@ -68,6 +69,7 @@ animatePage();
 
 document.body.addEventListener("htmx:afterSwap", () => {
   initCharts();
+  initFaceBoxes();
   initPhotoInputs();
   initStreamPanel();
   initEvaluate();

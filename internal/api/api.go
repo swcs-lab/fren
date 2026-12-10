@@ -333,7 +333,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /swagger/", s.swaggerUI)
 	mux.HandleFunc("GET /swagger/doc.json", s.swaggerDoc)
 
-	return s.recoverer(s.requestID(s.cors(s.logging(mux))))
+	return s.recoverer(s.requestID(s.securityHeaders(s.cors(s.logging(mux)))))
 }
 
 func (s *Server) logging(next http.Handler) http.Handler {

@@ -32,10 +32,10 @@
 {{if .Result}}
 <section class="card review-card">
   <div class="review-grid">
-    <figure class="review-photo" style="--ar: {{.Result.Width}} / {{.Result.Height}}">
+    <figure class="review-photo" data-frame="{{.Result.Width}}x{{.Result.Height}}">
       {{if .Result.UploadURL}}<img src="{{.Result.UploadURL}}" alt="Photo yang diuji" width="{{.Result.Width}}" height="{{.Result.Height}}">{{end}}
       {{range .Result.Boxes}}
-      <span class="face-box" style="left: calc({{.x}} / {{$.Result.Width}} * 100%); top: calc({{.y}} / {{$.Result.Height}} * 100%); width: calc({{.w}} / {{$.Result.Width}} * 100%); height: calc({{.h}} / {{$.Result.Height}} * 100%)" data-status="{{.status}}"></span>
+      <span class="face-box" data-box="{{.x}},{{.y}},{{.w}},{{.h}}" data-status="{{.status}}"></span>
       {{end}}
     </figure>
     <aside class="review-side">

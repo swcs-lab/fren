@@ -34,6 +34,37 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
   - **Jangan ngeyel**: alasan "perubahannya kecil", "cuma satu baris", "sudah jelas maksudnya", atau "sudah ada di PLAN sebelumnya" **bukan** izin untuk langsung mengedit kode.
   - Pengecualian sempit (boleh tanpa PLAN): membaca file/log, perintah read-only (`git status`/`git diff`/`git log`), memperbaiki **typo/format di `PLAN.md`**, dan mengubah **`AGENTS.md`** ketika user memintanya secara eksplisit (aturan repo, bukan kode produk).
   - `DESIGN.md`, `README.md`, dan `WALKTHROUGHS.md` **bukan** tempat menyimpan permintaan baru: permintaan masuk ke `PLAN.md`.
+
+### Kata pemicu `check` / `scan` / `tanya` = Loop Engineering review (CRITICAL)
+
+Kalau user menulis salah satu dari ini (atau sinonimnya: `check`, `coba check`, `cek`, `scan`,
+`review`, `tanya`, `bertanya`, "ada pertanyaan lagi?", "ada rekomendasi nggak?") — perlakukan
+sebagai permintaan **review berulang**, bukan permintaan implementasi:
+
+1. **Baca `PLAN.md` dan `WALKTHROUGHS.md`** sepenuhnya (bukan potongan), lalu periksa kode/skema
+   yang disinggung keduanya. Bandingkan: klaim dokumen vs kode.
+2. **Produksi pertanyaan/rekomendasi** yang benar-benar memblokir atau mengubah pekerjaan:
+   kontradiksi antar dokumen, klaim usang, keputusan yang belum ditetapkan, gap kode yang
+   belum tercatat. Bukan pertanyaan retoris, bukan basa-basi.
+3. **Tanya langsung** dengan `ask_user_question` (maksimal 4 pertanyaan per putaran), setiap
+   opsi diberi konsekuensi, dan tandai opsi yang direkomendasikan.
+4. **Setelah user menjawab**: pindahkan jawaban ke bagian mengikat `PLAN.md` (§2/§3/§4), kosongkan
+   `## 6. Pertanyaan terbuka` bila sudah terjawab, **jangan** ubah kode.
+5. **Ulangi dari langkah 1** (baca ulang kedua dokumen + kode) sampai tidak ada pertanyaan baru.
+   Baru berhenti, dan laporkan ringkas: berapa putaran, apa yang berubah di `PLAN.md`, apa yang
+   **tidak** dikerjakan.
+
+Aturan:
+- **Kata pemicu ini bukan izin implementasi.** Kode tetap hanya boleh disentuh setelah perintah
+  yang menyebut `PLAN.md` (`kerjakan PLAN.md`).
+- Kalau setelah pemeriksaan tidak ada pertanyaan: katakan **"tidak ada pertanyaan/rekomendasi"**
+  + ringkas 3–5 temuan yang sudah dilakukan, lalu berhenti. **Jangan** mengarang pertanyaan
+  supaya loop terlihat jalan.
+- Bila temuan berupa **dokumen yang salah** (mis. `WALKTHROUGHS.md` klaim tidak cocok kode), revisi
+  dokumen itu pada pekerjaan yang sama dan sebutkan di jawaban — bukan ditanyakan sebagai opsi.
+- Loop maksimal 5 putaran per pemicu; kalau masih ada pertanyaan terbuka, berhenti dan laporkan
+  daftarnya (jangan berputar tanpa akhir).
+
 - `PLAN.md` = draft diskusi aktif; boleh diedit selama pekerjaan berjalan.
 - **DILARANG mengganti topik `PLAN.md` selama masih ada fase `- [ ]` dari topik lama.** Kalau topik harus berganti:
   selesaikan fasenya, atau **arsipkan dulu** (`.agents/scripts/archive_plan.sh` menolak bila ada `- [ ]`), atau tulis
@@ -120,7 +151,7 @@ Setiap revisi snapshot wajib lolos lima cek ini. Kalau salah satu gagal, jangan 
 
 ## Aturan wajib
 
-1. **PLAN dulu, kode belakangan.** Prompt biasa → hanya `PLAN.md`. Implementasi **hanya** setelah perintah eksplisit **yang menyebut `PLAN.md`** (mis. "kerjakan PLAN.md", "gas PLAN.md", "eksekusi PLAN.md"). Kata kerja tanpa `PLAN.md` ("gas", "eksekusi", "lanjutkan") **bukan** izin. Tidak ada pengecualian "kecil" — lihat aturan gerbang di bagian siklus PLAN.
+1. **PLAN dulu, kode belakangan.** Prompt biasa → hanya `PLAN.md`. Implementasi **hanya** setelah perintah eksplisit **yang menyebut `PLAN.md`** (mis. "kerjakan PLAN.md", "gas PLAN.md", "eksekusi PLAN.md"). Kata kerja tanpa `PLAN.md` ("gas", "eksekusi", "lanjutkan") **bukan** izin. Tidak ada pengecualian "kecil" — lihat aturan gerbang di bagian siklus PLAN. Kata pemicu `check`/`scan`/`tanya` **bukan** izin implementasi (lihat "Kata pemicu").
 2. **Pure Go diutamakan.** `CGO_ENABLED=1` hanya untuk adapter dlib (`go-face`); dependency cgo baru dilarang. Migrasi pure Go opsional.
 3. **Vektor immutable.** Model/training tidak pernah menulis, mengubah, menghapus, atau memfilter baris `vectors`; training hanya membaca snapshot.
 4. **Tanpa CDN.** htmx (vendored), Chart.js, Tailwind, font dari `package.json`/`public` (Deno/Vite), hasil build `web/dist` di-`embed` lewat `web/embed.go`.

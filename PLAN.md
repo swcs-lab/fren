@@ -638,7 +638,7 @@ Rencana pemisahan:
 
 ## 4. Fase
 
-**Urutan lintas bagian: §7 (G0–G10) → §8 (H0–H5, refactor SOLID) → fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV; §8 menyiapkan struktur file sebelum CCTV menambah file baru. **Satu fase = satu commit** (`feat(api): G3 ...`, `refactor(api): H2 ...`, `feat(cctv): F4 ...`).
+**Urutan lintas bagian: §7 (G0–G10) → §8 (H0–H6, refactor SOLID) → fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV; §8 menyiapkan struktur file sebelum CCTV menambah file baru. **Satu fase = satu commit** (`feat(api): G3 ...`, `refactor(api): H2 ...`, `feat(cctv): F4 ...`).
 
 - [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; **hapus direktori kosong `internal/dashboard/{static,templates}`**; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
 - [ ] F1 — Skema v5 (+ `key` pada persons/server/cameras, `audit_log`, backfill slug) + settings `cctv_detect_resolution`: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5` + `TestPersonKeyBackfill`
@@ -962,16 +962,20 @@ Bagian ini **tidak mengubah perilaku** dan **tidak menyentuh skema** (`schemaVer
 
 ```
 internal/domain/      person.go vector.go review.go log.go settings.go cctv.go audit.go backup.go errors.go ports.go
-internal/usecase/     identify.go dataset.go training.go settings.go cctv.go audit.go backup.go
+internal/usecase/     identify.go dataset.go training.go settings.go cctv.go stream.go audit.go backup.go
 internal/api/         server.go routes.go middleware.go metrics.go respond.go
                       dataset.go training.go playground.go evaluate.go api_keys.go origins.go setting.go media.go
-                      stream.go ws.go ivf.go cctv.go cctv_worker.go audit.go documentation.go
-                      dto/dto.go (dipecah: person.go face.go cctv.go audit.go)
+                      stream.go (transport pion/ffmpeg/IVF) ws.go ivf.go cctv.go cctv_worker.go audit.go documentation.go
+                      dto/person.go dto/face.go dto/cctv.go dto/audit.go
+                      *_test.go per topik (dataset_test.go, training_test.go, setting_test.go, cctv_test.go, ...)
 internal/store/       store.go (Open/Close/tx) migration.go person.go vector.go review.go log.go
                       settings.go distances.go cctv.go callback.go audit.go backup.go
 internal/face/        face.go (adapter domain.FaceEngine)
 internal/media/       exif.go normalize.go (dari G5)
 cmd/sawangfr/         main.go cli.go scheduler.go wiring.go (composition root)
+web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream.js
+                      dialog.js toast.js datatable.js theme.js api-keys.js
+                      css/base.css css/layout.css css/components.css css/pages.css
 ```
 
 **Port minimal di `internal/domain/ports.go`** (hanya yang benar-benar dipakai lintas layer):
@@ -1000,10 +1004,11 @@ cmd/sawangfr/         main.go cli.go scheduler.go wiring.go (composition root)
 ### 8.4 Fase
 
 - [ ] H0 — `internal/domain`: pindahkan entity (`Person`, `Vector`, `Review`, `IdentifyLog`, `Settings`, `CCTCServer`, `Camera`, `CCTCallback`, `AuditEntry`, `ErrNotFound`) dari `store` + tulis `ports.go`; `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
-- [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`); `store.go` tinggal `Open`/`Close`/tx; test store lama tetap lulus tanpa diubah
+- [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`) + test per topik (`person_test.go`, `vector_test.go`, `settings_test.go`, `distances_test.go`; migrasi tetap `migration_test.go`); `store.go` tinggal `Open`/`Close`/tx
 - [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `media.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
-- [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `cctv.go` (URL builder + test + notify), `audit.go`, `backup.go`; handler tinggal parse/validate/render
+- [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `cctv.go` (URL builder + test + notify), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http), `audit.go`, `backup.go`; handler tinggal parse/validate/render
 - [ ] H4 — wiring: `cmd/sawangfr/wiring.go` mengonstruksi `domain.*Store` → usecase → `api.New`; hapus akses store langsung dari handler; test `httptest` lama tetap lulus
+- [ ] H6 — frontend: `app.css` → `css/base.css` (token/reset/typography), `css/layout.css` (sidebar/topbar/grid), `css/components.css` (button/input/table/dialog/toast/tabs), `css/pages.css` (dataset/training/playground/evaluate/setting); `legacy.js` → `dialog.js`, `toast.js`, `datatable.js`, `theme.js`, `api-keys.js`; `main.js` mengimpor berurutan; `make web` + screenshot 1280/390
 - [ ] H5 — dokumen & verifikasi: `AGENTS.md` bagian Arsitektur diganti struktur nyata (domain/usecase/adapter + aturan satu topik satu file), `WALKTHROUGHS.md` §2.2 diperbarui, `make build`, `make test`, `./test.sh` 9/9, `make e2e`
 
 ```mermaid
@@ -1013,10 +1018,11 @@ flowchart TD
   H1 --> H3["H3 usecase per topik"]
   H2 --> H3
   H3 --> H4["H4 wiring di cmd (composition root)"]
-  H4 --> H5["H5 AGENTS + WALKTHROUGHS + verifikasi penuh"]
+  H4 --> H6["H6 frontend: app.css + legacy.js per topik"]
+  H6 --> H5["H5 AGENTS + WALKTHROUGHS + verifikasi penuh"]
   H5 --> F0["F0 CCTV: pisah migration.go"]
   classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
-  class H0,H1,H2,H3,H4,H5 todo
+  class H0,H1,H2,H3,H4,H5,H6 todo
 ```
 
 ### 8.5 Risiko
@@ -1027,12 +1033,17 @@ flowchart TD
 4. **Test churn**: test yang memanggil `store`/`api` langsung tidak diubah di H1/H2; di H3 hanya `api_test.go` yang memanggil usecase.
 5. **SOLID jadi birokrasi**: tidak menambah layer untuk CRUD 1 tabel; handler boleh memanggil port langsung bila tidak ada aturan lintas-entitas.
 6. **`AGENTS.md` dan kode berbeda selama H0–H4**: dicatat di commit message tiap fase; H5 menutup.
+7. **Urutan CSS setelah dipecah**: cascade bergantung urutan impor `main.js`; salah urut = tampilan berubah. Mitigasi: satu file CSS per topik dengan urutan tetap (base → layout → components → pages) dan screenshot 1280/390 di H6.
+8. **Pemecahan test bisa menyembunyikan test yang hilang**: jumlah `func Test` sebelum/sesudah dicatat di commit message H1/H2 (`grep -c '^func Test'`).
 
 ### 8.6 Keputusan yang mengikat (bagian ini)
 
 1. **Layer penuh**: `domain` (entity+port), `usecase`, adapter (`api`, `store`, `face`).
-2. **Satu topik = satu file** di `api`, `usecase`, `store`, `dto`; target ≤ ~400 baris per file (kecuali `migration.go` dan test).
-3. **Dikerjakan setelah G10 dan sebelum F0 CCTV**; fase bernama **H0–H5**.
+2. **Satu topik = satu file** di `api`, `usecase`, `store`, `dto`, `web/src`; target ≤ ~400 baris per file (kecuali `migration.go`; test juga dipecah per topik).
+3. **Dikerjakan setelah G10 dan sebelum F0 CCTV**; fase bernama **H0–H6**.
+3a. **`stream.go` dipisah**: transport (pion/ffmpeg/IVF) tetap di `internal/api`, logika match/review/log di `internal/usecase/stream.go`.
+3b. **Test ikut dipecah per topik**; `api_test.go` 1346 baris tidak dipertahankan.
+3c. **Frontend ikut dipecah (H6)**: `app.css` → `css/*.css`, `legacy.js` → per topik; urutan impor di `main.js` menentukan cascade CSS.
 4. **Tanpa mengubah** `.golangci.yml`, skema DB, route, DTO JSON, atau teks UI — murni struktur.
 5. **`domain` tidak mengimpor package `internal/` lain**; dijaga test AST, bukan lint config baru.
 6. **H5 wajib memperbarui `AGENTS.md`** bagian Arsitektur supaya cocok dengan struktur yang benar-benar ada.

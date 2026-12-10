@@ -1109,3 +1109,12 @@ func (s *Store) PersonDistances(personID string) ([]VectorPair, error) {
 	}
 	return out, rows.Err()
 }
+
+// Snapshot menulis salinan konsisten DB ke dest (VACUUM INTO, dest belum ada).
+func (s *Store) Snapshot(dest string) error {
+	_, err := s.db.Exec(`VACUUM INTO '` + strings.ReplaceAll(dest, "'", "''") + `'`)
+	return err
+}
+
+// SchemaVersion mengembalikan versi skema yang didukung binary ini.
+func SchemaVersion() int { return schemaVersion }

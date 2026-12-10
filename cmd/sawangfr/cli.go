@@ -1,15 +1,20 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"sawang-face-recognition/internal/config"
 	"sawang-face-recognition/internal/face"
 	"sawang-face-recognition/internal/store"
 )
@@ -142,3 +147,131 @@ func cmdTest(rec *face.Recognizer, st *store.Store, dir string) error {
 }
 
 type storageDirs struct{ photos, models string }
+
+// backup copies face.db + photos/ into a timestamped folder (models/ is embedded).
+func cmdBackup(cfg *config.Config, args []string) error {
+	dir := filepath.Join(cfg.StorageDir, "backup", time.Now().Format("2006-01-02T15-04-05"))
+	if len(args) > 0 && args[0] != "" {
+		dir = args[0]
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // path dari argumen CLI
+		return err
+	}
+	st, err := store.Open(cfg.DatabasePath(), cfg.PhotosDir(), cfg.ModelsDir())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	dbDest := filepath.Join(dir, "face.db")
+	_ = os.Remove(dbDest) //nolint:gosec // path backup dari admin
+	if err := st.Snapshot(dbDest); err != nil {
+		return err
+	}
+	if err := copyTree(cfg.PhotosDir(), filepath.Join(dir, "photos")); err != nil {
+		return err
+	}
+	fmt.Printf("backup: %s\n", dir)
+	return nil
+}
+
+// restore replaces storage/ with a backup; refuses while the server runs.
+func cmdRestore(cfg *config.Config, args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: sawangfr restore <dir> [--force]")
+	}
+	src := args[1]
+	force := false
+	for _, a := range args[2:] {
+		if a == "--force" {
+			force = true
+		}
+	}
+	if serverUp(cfg.Port) {
+		return errors.New("server is running on port " + cfg.Port + "; stop it before restore")
+	}
+	if entries, err := os.ReadDir(cfg.StorageDir); err == nil && len(entries) > 0 && !force {
+		return errors.New("storage is not empty; use --force to overwrite")
+	}
+	srcDB := filepath.Join(src, "face.db")
+	version, err := dbUserVersion(srcDB)
+	if err != nil {
+		return fmt.Errorf("backup face.db tidak valid: %w", err)
+	}
+	if version > store.SchemaVersion() {
+		return fmt.Errorf("backup schema v%d lebih baru dari binary (v%d)", version, store.SchemaVersion())
+	}
+	destDB := cfg.DatabasePath()
+	for _, p := range []string{destDB, destDB + "-wal", destDB + "-shm"} {
+		_ = os.Remove(p)
+	}
+	if err := os.MkdirAll(filepath.Dir(destDB), 0o750); err != nil {
+		return err
+	}
+	if err := copyFile(srcDB, destDB); err != nil {
+		return err
+	}
+	srcPhotos := filepath.Join(src, "photos")
+	if _, err := os.Stat(srcPhotos); err == nil { //nolint:gosec // path backup dari admin
+		if err := os.RemoveAll(cfg.PhotosDir()); err != nil {
+			return err
+		}
+		if err := copyTree(srcPhotos, cfg.PhotosDir()); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("restore: %s -> %s (schema v%d)\n", src, cfg.StorageDir, version)
+	return nil
+}
+
+func serverUp(port string) bool {
+	client := &http.Client{Timeout: time.Second}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/api/v1/health")
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func dbUserVersion(path string) (int, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }()
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src) //nolint:gosec // path dari argumen CLI backup
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.Create(dst) //nolint:gosec // path dibuat server
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func copyTree(src, dst string) error {
+	if _, err := os.Stat(src); err != nil { //nolint:gosec // path backup dari admin
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o750); err != nil { //nolint:gosec // path dibuat server
+		return err
+	}
+	return os.CopyFS(dst, os.DirFS(src))
+}

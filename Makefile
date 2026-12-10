@@ -17,7 +17,7 @@ test:
 	go test ./...
 	cd web && ([ -d node_modules ] || deno install) && node node_modules/vitest/vitest.mjs run
 
-.PHONY: models test build dev lint check trigger web e2e swagger verify
+.PHONY: models test build dev lint check trigger web e2e swagger verify backup restore
 
 # dev: hot reload via air; .air.toml sudah ada dan TIDAK boleh diubah
 build:
@@ -43,6 +43,12 @@ swagger:
 	swag init -g cmd/sawangfr/main.go -o docs --parseInternal
 
 verify: test e2e
+
+backup: build
+	./bin/sawangfr backup $(DIR)
+
+restore: build
+	./bin/sawangfr restore $(DIR) $(if $(FORCE),--force,)
 
 # trigger: sentuh file pemicu supaya air restart backend
 trigger:

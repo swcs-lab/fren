@@ -66,6 +66,13 @@ func run() error {
 		return errors.New("test mode disabled in container")
 	}
 
+	if len(args) > 0 && args[0] == "backup" {
+		return cmdBackup(cfg, args[1:])
+	}
+	if len(args) > 0 && args[0] == "restore" {
+		return cmdRestore(cfg, args)
+	}
+
 	if len(args) == 0 || args[0] == "serve" {
 		printBanner(cfg)
 	}
@@ -104,7 +111,7 @@ func run() error {
 	case args[0] == "test" && len(args) == 2:
 		return cmdTest(rec, st, args[1])
 	default:
-		return errors.New("usage: sawangfr [serve|healthcheck|vector <img>|learn <dir>|test <dir>]")
+		return errors.New("usage: sawangfr [serve|healthcheck|vector <img>|learn <dir>|test <dir>|backup [dir]|restore <dir> [--force]]")
 	}
 }
 

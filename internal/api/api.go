@@ -572,12 +572,43 @@ func splitCSV(s string) []string {
 	return out
 }
 
-func clientIP(r *http.Request) string {
+func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func ipTrusted(ip net.IP, nets []*net.IPNet) bool {
+	for _, n := range nets {
+		if ip != nil && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP memakai X-Forwarded-For hanya bila peer adalah proxy tepercaya;
+// ditelusuri dari kanan dan berhenti di hop pertama yang tidak tepercaya.
+func (s *Server) clientIP(r *http.Request) string {
+	remote := remoteIP(r)
+	ip := net.ParseIP(remote)
+	if ip == nil || !ipTrusted(ip, s.cfg.TrustedProxyNets) {
+		return remote
+	}
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		cip := net.ParseIP(candidate)
+		if cip == nil {
+			continue
+		}
+		if !ipTrusted(cip, s.cfg.TrustedProxyNets) {
+			return candidate
+		}
+	}
+	return remote
 }
 
 func readUpload(w http.ResponseWriter, r *http.Request, field string) ([]byte, error) {
@@ -930,7 +961,7 @@ func faceDistance(a, b [128]float32) float64 {
 // @Security ApiKeyAuth
 // @Router /verify [post]
 func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.allow("id:"+clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
+	if !s.limiter.allow("id:"+s.clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
 		w.Header().Set("Retry-After", "60")
 		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 		return
@@ -1021,7 +1052,7 @@ type identifyDTO = dto.Identify
 func (s *Server) identify(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	defer func() { s.metrics.observe(time.Since(start)) }()
-	if !s.limiter.allow("id:"+clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
+	if !s.limiter.allow("id:"+s.clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
 		s.metrics.inc("identify_rate_limited_total")
 		w.Header().Set("Retry-After", "60")
 		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
@@ -1067,7 +1098,7 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) {
 func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	defer func() { s.metrics.observe(time.Since(start)) }()
-	if !s.limiter.allow("id:"+clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
+	if !s.limiter.allow("id:"+s.clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
 		w.Header().Set("Retry-After", "60")
 		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 		return

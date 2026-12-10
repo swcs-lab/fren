@@ -11,6 +11,7 @@ import (
 	"image/jpeg"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -1723,4 +1724,56 @@ func TestPlaygroundMaxPixels(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "image+is+too+large") {
 		t.Fatalf("playground >40MP = %d %q", resp.StatusCode, loc)
 	}
+}
+
+func TestClientIPTrustedProxy(t *testing.T) {
+	_, _, _, app := testServer(t)
+	_, proxyNet, err := net.ParseCIDR("127.0.0.1/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(remote, xff string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+
+	// Tanpa proxy tepercaya: XFF diabaikan.
+	if got := app.clientIP(mk("127.0.0.1:1234", "203.0.113.9")); got != "127.0.0.1" {
+		t.Fatalf("tanpa trusted proxy = %q", got)
+	}
+
+	app.cfg.TrustedProxyNets = []*net.IPNet{proxyNet}
+	if got := app.clientIP(mk("127.0.0.1:1234", "203.0.113.9")); got != "203.0.113.9" {
+		t.Fatalf("proxy tepercaya = %q", got)
+	}
+	// Rantai: hop kanan tidak tepercaya menang; entri invalid dilewati.
+	if got := app.clientIP(mk("127.0.0.1:1234", "198.51.100.7, 203.0.113.9, invalid")); got != "203.0.113.9" {
+		t.Fatalf("rantai XFF = %q", got)
+	}
+	// Remote tidak tepercaya: XFF tidak dipakai (anti spoof).
+	if got := app.clientIP(mk("10.0.0.5:1234", "203.0.113.9")); got != "10.0.0.5" {
+		t.Fatalf("remote tidak tepercaya = %q", got)
+	}
+	// Semua hop tepercaya: pakai remote.
+	app.cfg.TrustedProxyNets = append(app.cfg.TrustedProxyNets, mustCIDR(t, "203.0.113.0/24"))
+	if got := app.clientIP(mk("127.0.0.1:1234", "203.0.113.9")); got != "127.0.0.1" {
+		t.Fatalf("semua hop tepercaya = %q", got)
+	}
+	// Tanpa XFF.
+	if got := app.clientIP(mk("127.0.0.1:1234", "")); got != "127.0.0.1" {
+		t.Fatalf("tanpa XFF = %q", got)
+	}
+}
+
+func mustCIDR(t *testing.T, cidr string) *net.IPNet {
+	t.Helper()
+	_, n, err := net.ParseCIDR(cidr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

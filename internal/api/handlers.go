@@ -153,7 +153,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 		return
 	}
-	if !s.limiter.allow("login:"+clientIP(r), s.intSetting("login_rate_limit_per_min", 5)) {
+	if !s.limiter.allow("login:"+s.clientIP(r), s.intSetting("login_rate_limit_per_min", 5)) {
 		s.renderStandalone(w, "login.html", map[string]any{"Error": "too many attempts, try again later", "Help": "", "DefaultPassword": s.passwordHash() == "", "AppName": AppName})
 		return
 	}

@@ -293,7 +293,7 @@ erDiagram
 
 Catatan migrasi:
 - `schemaVersion` 4 → **5**.
-- DB baru: `createSchema()` memuat **keempat** tabel (`cctv_servers`, `cameras`, `cctv_callbacks`, `audit_log`) (`cctv_servers`, `cameras`, `cctv_callbacks`) + index (konstanta skema diperluas; isinya menjadi definisi v5).
+- DB baru: `createSchema()` memuat **empat** tabel baru (`cctv_servers`, `cameras`, `cctv_callbacks`, `audit_log`) + index-nya (konstanta skema diperluas; isinya menjadi definisi v5).
 - DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras/cctv_callbacks/audit_log` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
 - **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras`/`cctv_callbacks` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
 - **Backfill `key`** (bagian dari migrasi v5): untuk `persons` (ALTER + unique index), dan untuk baris lama `cctv_servers`/`cameras` bila ada (tabel baru, jadi biasanya kosong). Aturan slug: lowercase, non-`[a-z0-9]` → `-`, buang `-` di ujung, maks 64; bentrok → `-2`, `-3`, dst. Bila slug kosong → `key-<8 char id>`.
@@ -420,7 +420,7 @@ Catatan migrasi:
   - baca server; bila `callback_url` kosong → return nil.
   - potong `matches` sampai `stream_max_faces` wajah (bila lebih, catat log).
   - bangun **objek** `{server_id, server_key, server_name, camera_id, camera_key, camera_name, photo, faces:[…]}` tanpa kredensial; `faces` selalu array (walau 1), tiap elemen membawa `captured_at` asli; `photo` = satu foto penuh frame.
-  - tulis frame JPEG ke `storage/photos/cctv/<callback-id>.jpg` (q85, ukuran `cctv_detect_resolution`), lalu `EnqueueCCTCallback(serverID, cameraID, payload)` dengan `photo_path` relatif (`photos/cctv/<id>.jpg`) — **tidak ada HTTP di sini**; payload dibekukan sehingga retry mengirim timestamp yang sama.
+  - tulis frame JPEG ke `storage/photos/cctv/<callback-id>.jpg` (q85, ukuran `cctv_detect_resolution`) — direktori dibuat **saat boot** (bukan lazy per request) — lalu `EnqueueCCTCallback(serverID, cameraID, payload)` dengan `photo_path` relatif (`photos/cctv/<id>.jpg`) — **tidak ada HTTP di sini**; payload dibekukan sehingga retry mengirim timestamp yang sama.
   - bila penulisan file gagal, tetap enqueue tanpa `photo_path` (`photo_dropped: true` di body nanti) dan log error.
   - error hanya di-log (`cctv: enqueue failed …`), tidak memblokir pemanggil.
 
@@ -743,6 +743,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5o11. **Worker mengirim paralel maksimal 4** baris terklaim per tick (timeout 5s per percobaan tetap).
 5o12. **Masking URL ikut menyamarkan query string** (`?***`) selain userinfo, termasuk di pesan error ffprobe.
 5o13. **ffmpeg/ffprobe dicek saat boot** dengan `exec.LookPath` dan hasilnya di-log sebagai peringatan; aplikasi tetap jalan, error detail muncul di Test/Start.
+5o16. **`storage/photos/cctv/` dibuat saat boot**: `store.Open` (atau wiring) menambahkan direktori itu bersama `database/`, `photos/`, `models/`; dispatcher tidak bergantung pada `MkdirAll` per kejadian.
 5r. **Stream bertingkat**: tab luar `Identify | Stream`; di dalam `Stream` ada `WebRTC | CCTV`.
 5s. **CCTV diputar lewat WebRTC passthrough H264** (`ffmpeg -c:v copy` → pion), bukan transcode; codec non-H264 ditolak dengan pesan.
 5t. **CCTV tetap dideteksi**: box/nama digambar di canvas, MATCH memicu `notifyCCTV`, dan `identify_logs` dicatat `source='cctv'` (1 baris/sesi).
@@ -849,7 +850,7 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 **G2 — `POST /api/v1/verify` + `verify_threshold`.** Handler menerima multipart `image1` + `image2`, masing-masing wajib tepat satu wajah (422), menghitung jarak euclidean dua descriptor, membandingkan dengan ambang dari `settings.verify_threshold` (default `0.45`, validasi `0.1 < v ≤ 1` seperti `saveSetting` master). **Rate limit memakai limiter identify yang sudah ada**: `s.limiter.allow("id:"+clientIP(r), identify_rate_limit_per_min)` (`api.go:829,867`), tanpa setting baru. Response DTO baru `Verify{match, distance, threshold}` (200). **Stateless**: tidak menulis `identify_logs`, `identify_reviews`, foto, atau file. Tidak butuh model (master tidak punya model). Field setting baru di `/setting` (`Threshold` sudah ada di `handlers.go:977`, tambah baris `VerifyThreshold`).
 
-**G3 — semaphore + batas piksel seragam.** `config.MaxConcurrentID` (`config.go:42`) saat ini tidak dipakai; tambahkan `sem chan struct{}` di `Server`, `acquire(ctx)` blocking terhadap `r.Context()` (bukan 429; rate limit tetap alat anti-abuse), no-op bila `<= 0`. Dipasang di `identify` (`api.go:826`), `identifyFaces` (`api.go:864`), dan `verify`. Jalur upload (`readUpload`) diberi satu helper validasi yang menegakkan `maxPixels` 40 MP (`api.go:44`): sekarang hanya `embedUpload` (`api.go:702`) yang memeriksanya, sedangkan `identify`, `identifyFaces`, dan `playgroundSubmit` (`handlers.go:1187`) tidak → gambar >40 MP ditolak **400** `image is too large` sebelum `face.Detect*`.
+**G3 — semaphore + batas piksel seragam.** `config.MaxConcurrentID` (`config.go:42`) saat ini tidak dipakai; tambahkan `sem chan struct{}` di `Server`, `acquire(ctx)` blocking terhadap `r.Context()` (bukan 429; rate limit tetap alat anti-abuse), no-op bila `<= 0`. **Dipanggil setelah auth + rate limit tetapi sebelum `readUpload`** (body 10 MiB tidak menumpuk saat deteksi lambat). Dipasang di `identify` (`api.go:826`), `identifyFaces` (`api.go:864`), dan `verify`. Jalur upload (`readUpload`) diberi satu helper validasi yang menegakkan `maxPixels` 40 MP (`api.go:44`): sekarang hanya `embedUpload` (`api.go:702`) yang memeriksanya, sedangkan `identify`, `identifyFaces`, dan `playgroundSubmit` (`handlers.go:1187`) tidak → gambar >40 MP ditolak **400** `image is too large` sebelum `face.Detect*`.
 
 **G4 — `TRUSTED_PROXIES` benar-benar dipakai.** `clientIP` (`api.go:564`) hanya `RemoteAddr`. Ubah: bila `RemoteAddr` ada di `cfg.TrustedProxyNets`, telusuri `X-Forwarded-For` dari **kanan** dan berhenti di hop pertama yang tidak tepercaya; kosong = perilaku sekarang. Ini yang membuat rate limit login/identify benar di belakang reverse proxy (sekarang semua klien berbagi satu IP proxy).
 
@@ -874,7 +875,7 @@ Verifikasi akhir: `make build`, `make test`, `./test.sh` 9/9, `make e2e` dari `s
 - [ ] G0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (G10).
 - [ ] G1 — `getPerson` + `patchPerson` (PATCH `name` dan/atau `key`) + swagger; test `httptest`: 401, 404, 409 (nama/key duplikat), 422 (kosong/`>64`/JSON rusak/key bukan slug), 200 detail, 200 rename lalu `GET` menampilkan nama baru, 200 ganti key lalu `GET` menampilkan key baru.
 - [ ] G2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; limiter identify dipakai ulang; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
-- [ ] G3 — `sem` + `acquire` di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
+- [ ] G3 — `sem` + `acquire` (sebelum `readUpload`) di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
 - [ ] G4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
 - [ ] G5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
 - [ ] G6 — pindahkan `style="..."` di `playground.html` ke JS, lalu middleware security header + test (CSP global `style-src 'self'`, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS). **Revisi snapshot**: klaim "CSP ketat" di `WALKTHROUGHS.md` §7.2 baru benar setelah fase ini (sebelumnya tidak ada header sama sekali di kode).

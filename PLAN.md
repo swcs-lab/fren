@@ -638,9 +638,9 @@ Rencana pemisahan:
 
 ## 4. Fase
 
-**Urutan lintas bagian: §7 (G0–G10) dikerjakan lebih dulu, baru fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV. **Satu fase = satu commit** (`feat(api): G3 ...`, `feat(cctv): F4 ...`).
+**Urutan lintas bagian: §7 (G0–G10) → §8 (H0–H5, refactor SOLID) → fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV; §8 menyiapkan struktur file sebelum CCTV menambah file baru. **Satu fase = satu commit** (`feat(api): G3 ...`, `refactor(api): H2 ...`, `feat(cctv): F4 ...`).
 
-- [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
+- [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; **hapus direktori kosong `internal/dashboard/{static,templates}`**; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
 - [ ] F1 — Skema v5 (+ `key` pada persons/server/cameras, `audit_log`, backfill slug) + settings `cctv_detect_resolution`: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5` + `TestPersonKeyBackfill`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `key` di CreatePerson/UpdatePerson & CRUD CCTV (wajib, unik), `audit bool` di method yang mencatat audit, `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, `DeleteCallbacksByCamera` + `RetryCCTCallback`, cascade delete (server → kamera + callbacks; kamera → callback `pending`/`failed` + file), test
@@ -930,10 +930,109 @@ flowchart TD
 12. **`make swagger` adalah prasyarat build** selama `docs/` masih gitignored; dicatat di README/AGENTS bila belum.
 13. **Package `models/` tetap** (aset dlib `go-face`), bukan bagian sistem model yang dibongkar.
 14. **Tidak ada pekerjaan `time.Sleep`**: master sudah bersih dari `time.Sleep` di test; aturan "jangan pakai time.Sleep" cukup dijaga.
-15. **Urutan & penomoran**: §7 dikerjakan **lebih dulu** daripada §4 (CCTV) dan fasenya bernama **G0–G10**; F0–F8 khusus CCTV. Perintah eksekusi menyebut huruf fasenya (`kerjakan G3 PLAN.md`) sehingga tidak ambigu.
+15. **Urutan & penomoran**: §7 (G0–G10) → §8 (H0–H5) → §4 CCTV (F0–F8). Perintah eksekusi menyebut huruf fasenya (`kerjakan G3 PLAN.md`, `kerjakan H2 PLAN.md`).
 16. **`/verify` memakai limiter identify** (`id:` + `clientIP`, `identify_rate_limit_per_min`), bukan setting rate limit baru.
 17. **Vektor lama tidak dinormalisasi ulang** setelah EXIF: hanya jalur baru (enroll/identify/review) yang memakai `Normalize`; vektor lama dibiarkan, re-enroll manual bila perlu.
 18. **Satu fase = satu commit** untuk §4 maupun §7; jangan menggabungkan beberapa fase dalam satu commit.
 19. **Kredensial CCTV hanya disimpan bila `JWT_SECRET` ≠ `DefaultJWTSecret`** — dev tanpa env menolak `use_credentials=true`; server tanpa kredensial tetap boleh.
 20. **`PATCH /api/v1/person/{id}` menerima `name` dan/atau `key`** (minimal satu), dengan validasi & 409/422 yang sama seperti create.
 21. **Password RTSP terlihat di `ps`**: diterima sebagai batasan (host single-user/container), dicatat di README/`/documentation`; tidak ada mekanisme menyembunyikan argv.
+
+## 8. Refactor arsitektur SOLID (satu topik = satu file)
+
+Bagian ini **tidak mengubah perilaku** dan **tidak menyentuh skema** (`schemaVersion` tetap seperti hasil §4 F1). Tujuannya hanya struktur: layer nyata + file per topik. Dikerjakan **setelah §7 (G0–G10)**, **sebelum §4 CCTV (F0–F8)**, supaya file baru CCTV langsung lahir di struktur baru.
+
+### 8.1 Konteks
+
+- Kondisi sekarang: `internal/api/handlers.go` **1600 baris / 70 func**, `internal/api/api.go` **938 / 53**, `internal/store/store.go` **1058 / 44**. Tidak ada `internal/domain` maupun `internal/usecase` (dikonfirmasi `WALKTHROUGHS.md` §2.2), padahal `AGENTS.md` bagian "Arsitektur (SOLID)" menggambarkannya.
+- Handler saat ini memanggil `store`/`face` langsung; DTO di `internal/api/dto`.
+- Tidak ada import cycle yang menghalangi: `api` sudah hanya bergantung ke `store`, `face`, `auth`, `config`, `web`.
+
+### 8.2 Tujuan
+
+1. `internal/domain` = entity + port (interface). **Tidak** mengimpor package `internal/` lain.
+2. `internal/usecase` = orkestrasi per topik; hanya bergantung pada port (tidak tahu HTTP/SQLite).
+3. `internal/api`, `internal/store`, `internal/face` = adapter tipis: parse/validasi bentuk, SQL, cgo.
+4. Satu topik = satu file di setiap layer; tidak ada file > ~400 baris kecuali `migration.go` (skema) dan `api_test.go` (test).
+5. Nol perubahan perilaku: `make test`, `./test.sh` 9/9, `make e2e` tetap hijau di setiap fase.
+
+### 8.3 Perubahan (rencana teknis)
+
+**Struktur target**
+
+```
+internal/domain/      person.go vector.go review.go log.go settings.go cctv.go audit.go backup.go errors.go ports.go
+internal/usecase/     identify.go dataset.go training.go settings.go cctv.go audit.go backup.go
+internal/api/         server.go routes.go middleware.go metrics.go respond.go
+                      dataset.go training.go playground.go evaluate.go api_keys.go origins.go setting.go media.go
+                      stream.go ws.go ivf.go cctv.go cctv_worker.go audit.go documentation.go
+                      dto/dto.go (dipecah: person.go face.go cctv.go audit.go)
+internal/store/       store.go (Open/Close/tx) migration.go person.go vector.go review.go log.go
+                      settings.go distances.go cctv.go callback.go audit.go backup.go
+internal/face/        face.go (adapter domain.FaceEngine)
+internal/media/       exif.go normalize.go (dari G5)
+cmd/sawangfr/         main.go cli.go scheduler.go wiring.go (composition root)
+```
+
+**Port minimal di `internal/domain/ports.go`** (hanya yang benar-benar dipakai lintas layer):
+
+| Port | Method inti |
+|---|---|
+| `PersonStore` | `CreatePerson`, `GetPerson`, `ListPersons`, `PersonByName`, `RenamePerson`, `UpdatePersonKey`, `DeletePerson` |
+| `VectorStore` | `InsertVector(s)`, `ListVectors`, `DeleteVector`, `Nearest`, `PersonDistances` |
+| `ReviewStore` | `InsertReview`, `NextReview`, `ListReviews`, `DecideReview`, `PruneReviews` |
+| `LogStore` | `InsertIdentifyLog`, `ListLogs`, `PruneLogs` |
+| `SettingsStore` | `Get`, `SetSetting`, `SetSettings` |
+| `CCTVStore` | CRUD server/kamera/callback (yang sudah ada di §3.3) |
+| `AuditStore` | `Audit`, `ListAudit`, `PruneAudit` |
+| `FaceEngine` | `DetectAll`, `DetectSingle`, `DecodeBytes`, `DecodeFile` |
+| `Clock` | `Now()` — hanya untuk test yang butuh waktu tetap |
+
+**Aturan pemecahan** (mekanis, tanpa menulis ulang logika):
+
+1. Pindahkan fungsi apa adanya (cut/paste + import), bukan menulis ulang. Nama fungsi/route tidak berubah.
+2. Satu file = satu topik; isi `handlers.go` habis dibagi ke `dataset.go`, `training.go`, `setting.go`, `api_keys.go`, `origins.go`, `playground.go`, `evaluate.go`, `media.go`.
+3. `api.go` dipecah jadi `server.go` (struct + `New`), `routes.go` (semua `mux.Handle`), `middleware.go` (`require*`, `clientIP`, `sameOrigin`, `recoverer`), `metrics.go`, `respond.go` (`notFound`, `renderError`, `buildDT`).
+4. `store.go` tinggal `Open`/`Close`/transaksi + `schemaVersion`; sisanya per topik.
+5. `domain` tidak boleh mengimpor `internal/api`, `internal/store`, `internal/face` (dicek `golangci-lint` depguard? **tidak** — `.golangci.yml` dilarang diubah; cukup test `TestDomainNoInternalImports` yang membaca AST).
+6. `internal/dashboard/{static,templates}` yang kosong dihapus di **F0** (sudah diputuskan, bukan di bagian ini).
+
+### 8.4 Fase
+
+- [ ] H0 — `internal/domain`: pindahkan entity (`Person`, `Vector`, `Review`, `IdentifyLog`, `Settings`, `CCTCServer`, `Camera`, `CCTCallback`, `AuditEntry`, `ErrNotFound`) dari `store` + tulis `ports.go`; `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
+- [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`); `store.go` tinggal `Open`/`Close`/tx; test store lama tetap lulus tanpa diubah
+- [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `media.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
+- [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `cctv.go` (URL builder + test + notify), `audit.go`, `backup.go`; handler tinggal parse/validate/render
+- [ ] H4 — wiring: `cmd/sawangfr/wiring.go` mengonstruksi `domain.*Store` → usecase → `api.New`; hapus akses store langsung dari handler; test `httptest` lama tetap lulus
+- [ ] H5 — dokumen & verifikasi: `AGENTS.md` bagian Arsitektur diganti struktur nyata (domain/usecase/adapter + aturan satu topik satu file), `WALKTHROUGHS.md` §2.2 diperbarui, `make build`, `make test`, `./test.sh` 9/9, `make e2e`
+
+```mermaid
+flowchart TD
+  H0["H0 domain: entity + ports"] --> H1["H1 pecah store per topik"]
+  H0 --> H2["H2 pecah api per topik"]
+  H1 --> H3["H3 usecase per topik"]
+  H2 --> H3
+  H3 --> H4["H4 wiring di cmd (composition root)"]
+  H4 --> H5["H5 AGENTS + WALKTHROUGHS + verifikasi penuh"]
+  H5 --> F0["F0 CCTV: pisah migration.go"]
+  classDef todo fill:#eef7ff,stroke:#2f6bff,color:#14314b
+  class H0,H1,H2,H3,H4,H5 todo
+```
+
+### 8.5 Risiko
+
+1. **Diff besar tanpa perubahan perilaku**: sulit di-review. Mitigasi: H1/H2 murni pemindahan (nama fungsi & SQL identik), satu fase satu commit, `make test` setelah tiap fase.
+2. **Interface terlalu gemuk**: port diambil dari pemakaian nyata, bukan cita-cita; jangan buat port yang hanya punya satu pemanggil (kecuali `FaceEngine` untuk test).
+3. **Import cycle** `domain ← usecase ← api`: dijaga H0 (`TestDomainNoInternalImports`) dan urutan fase.
+4. **Test churn**: test yang memanggil `store`/`api` langsung tidak diubah di H1/H2; di H3 hanya `api_test.go` yang memanggil usecase.
+5. **SOLID jadi birokrasi**: tidak menambah layer untuk CRUD 1 tabel; handler boleh memanggil port langsung bila tidak ada aturan lintas-entitas.
+6. **`AGENTS.md` dan kode berbeda selama H0–H4**: dicatat di commit message tiap fase; H5 menutup.
+
+### 8.6 Keputusan yang mengikat (bagian ini)
+
+1. **Layer penuh**: `domain` (entity+port), `usecase`, adapter (`api`, `store`, `face`).
+2. **Satu topik = satu file** di `api`, `usecase`, `store`, `dto`; target ≤ ~400 baris per file (kecuali `migration.go` dan test).
+3. **Dikerjakan setelah G10 dan sebelum F0 CCTV**; fase bernama **H0–H5**.
+4. **Tanpa mengubah** `.golangci.yml`, skema DB, route, DTO JSON, atau teks UI — murni struktur.
+5. **`domain` tidak mengimpor package `internal/` lain**; dijaga test AST, bukan lint config baru.
+6. **H5 wajib memperbarui `AGENTS.md`** bagian Arsitektur supaya cocok dengan struktur yang benar-benar ada.

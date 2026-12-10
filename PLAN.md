@@ -625,7 +625,7 @@ Rencana pemisahan:
 
 ## 4. Fase
 
-**Urutan lintas bagian: §7 (G0–G10) dikerjakan lebih dulu, baru fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV.
+**Urutan lintas bagian: §7 (G0–G10) dikerjakan lebih dulu, baru fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV. **Satu fase = satu commit** (`feat(api): G3 ...`, `feat(cctv): F4 ...`).
 
 - [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
 - [ ] F1 — Skema v5 (+ `key` pada persons/server/cameras, `audit_log`, backfill slug) + settings `cctv_detect_resolution`: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5` + `TestPersonKeyBackfill`
@@ -649,7 +649,7 @@ Rencana pemisahan:
 4. **Migrasi**: menambah jalur aditif harus **tidak** memicu `migrateLegacy()` untuk DB v4; kalau salah, data bisa ter-rebuild. Ditutup `TestMigrateV4ToV5`.
 4a. **`migrateLegacy()` daftar rename tetap**: tabel baru (`cctv_servers`, `cameras`) harus ikut di drop/rename atau dibuat setelah rename, kalau tidak DB v1/v3 akan berakhir dengan tabel `*__v4` dan aplikasi error. Ditutup `TestMigrateV3ToV5` (data lama utuh + tabel CCTV ada).
 5. **Cascade**: hapus server menghapus kamera **dan semua baris `cctv_callbacks`** (termasuk `pending`). Dialog konfirmasi menyebut jumlah kamera + jumlah callback yang ikut terhapus.
-6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan tiap baris berhenti setelah 3 percobaan; dispatcher hanya dipanggil bila pipeline CCTV aktif (belum di PLAN ini). Bila nanti aktif, tambahkan throttle per kamera.
+6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan tiap baris berhenti setelah 3 percobaan; dispatcher baru aktif di **F10** (stream CCTV). Throttle per kamera **belum** ada — tambahkan bila F10 mulai membanjiri target.
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
 6o3. **Audit menambah tulis per operasi**: satu baris `audit_log` per create/update/delete; `last_data` menyimpan snapshot JSON (bisa memuat data pribadi). Mitigasi: hanya tabel master, retensi 90 hari, dan **disanitasi**: `password_enc`, `callback_secret`, serta `dashboard_password_hash` diganti `***`.
@@ -816,15 +816,15 @@ Tidak ada perubahan skema di bagian ini (ambang `verify_threshold` hidup di tabe
 
 **G1 — detail + rename person di API.** `GET /api/v1/person/{id}` → `getPerson` (DTO `dto.Person` yang sudah ada, 404 via `store.ErrNotFound`). `PATCH /api/v1/person/{id}` body JSON `{"name": "..."}` → `renamePerson` memakai `store.RenamePerson` (`store.go:467`); validasi sama dengan dashboard (`trim`, 1..64); cek `PersonByName` dulu → 409, kecuali hasilnya person yang sama (rename kapitalisasi); pelanggaran `UNIQUE COLLATE NOCASE` dipetakan ke 409, bukan 500. `PATCH` dipilih karena CORS master sudah memuat `PATCH` (`api.go:492`) dan `PATCH /api-keys/{id}` sudah jadi konvensi. Swagger: `@Router /person/{id} [get]` + `[patch]`.
 
-**G2 — `POST /api/v1/verify` + `verify_threshold`.** Handler menerima multipart `image1` + `image2`, masing-masing wajib tepat satu wajah (422), menghitung jarak euclidean dua descriptor, membandingkan dengan ambang dari `settings.verify_threshold` (default `0.45`, validasi `0.1 < v ≤ 1` seperti `saveSetting` master). Response DTO baru `Verify{match, distance, threshold}`. **Stateless**: tidak menulis `identify_logs`, `identify_reviews`, foto, atau file. Tidak butuh model (master tidak punya model). Field setting baru di `/setting` (`Threshold` sudah ada di `handlers.go:977`, tambah baris `VerifyThreshold`).
+**G2 — `POST /api/v1/verify` + `verify_threshold`.** Handler menerima multipart `image1` + `image2`, masing-masing wajib tepat satu wajah (422), menghitung jarak euclidean dua descriptor, membandingkan dengan ambang dari `settings.verify_threshold` (default `0.45`, validasi `0.1 < v ≤ 1` seperti `saveSetting` master). **Rate limit memakai limiter identify yang sudah ada**: `s.limiter.allow("id:"+clientIP(r), identify_rate_limit_per_min)` (`api.go:829,867`), tanpa setting baru. Response DTO baru `Verify{match, distance, threshold}`. **Stateless**: tidak menulis `identify_logs`, `identify_reviews`, foto, atau file. Tidak butuh model (master tidak punya model). Field setting baru di `/setting` (`Threshold` sudah ada di `handlers.go:977`, tambah baris `VerifyThreshold`).
 
 **G3 — semaphore + batas piksel seragam.** `config.MaxConcurrentID` (`config.go:42`) saat ini tidak dipakai; tambahkan `sem chan struct{}` di `Server`, `acquire(ctx)` blocking terhadap `r.Context()` (bukan 429; rate limit tetap alat anti-abuse), no-op bila `<= 0`. Dipasang di `identify` (`api.go:826`), `identifyFaces` (`api.go:864`), dan `verify`. Jalur upload (`readUpload`) diberi satu helper validasi yang menegakkan `maxPixels` 40 MP (`api.go:44`): sekarang hanya `embedUpload` (`api.go:702`) yang memeriksanya, sedangkan `identify`, `identifyFaces`, dan `playgroundSubmit` (`handlers.go:1187`) tidak → gambar >40 MP ditolak **400** `image is too large` sebelum `face.Detect*`.
 
 **G4 — `TRUSTED_PROXIES` benar-benar dipakai.** `clientIP` (`api.go:564`) hanya `RemoteAddr`. Ubah: bila `RemoteAddr` ada di `cfg.TrustedProxyNets`, telusuri `X-Forwarded-For` dari **kanan** dan berhenti di hop pertama yang tidak tepercaya; kosong = perilaku sekarang. Ini yang membuat rate limit login/identify benar di belakang reverse proxy (sekarang semua klien berbagi satu IP proxy).
 
-**G5 — EXIF auto-orient.** Master tidak menangani EXIF (`grep Exif|Orientation` kosong) padahal `box` dijanjikan dalam piksel gambar asli. Tambah `internal/media` (pure Go, parse APP1/IFD0 manual tanpa dependency baru) + `Normalize(raw) (jpeg, w, h, err)` yang memutar 90/180/270; `face.DecodeBytes`/`DecodeFile`, `identify`, `identifyFaces`, dan `captureReviews`/`normalizedJPEGs` memakai hasil normalisasi supaya `width`/`height`/`box` konsisten. Foto & vektor lama tidak diubah; dataset ber-EXIF bisa menghasilkan vektor berbeda → jalankan `./learn.sh` + `./test.sh` dan laporkan hasilnya (target 9/9).
+**G5 — EXIF auto-orient.** Master tidak menangani EXIF (`grep Exif|Orientation` kosong) padahal `box` dijanjikan dalam piksel gambar asli. Tambah `internal/media` (pure Go, parse APP1/IFD0 manual tanpa dependency baru) + `Normalize(raw) (jpeg, w, h, err)` yang memutar 90/180/270; `face.DecodeBytes`/`DecodeFile`, `identify`, `identifyFaces`, dan `captureReviews`/`normalizedJPEGs` memakai hasil normalisasi supaya `width`/`height`/`box` konsisten. Foto & vektor lama **tidak** dinormalisasi ulang (vektor immutable) — dicatat sebagai risiko: foto ber-EXIF yang di-enroll sebelum G5 bisa tidak cocok lagi dan harus di-enroll ulang manual. Dataset ber-EXIF bisa menghasilkan vektor berbeda → jalankan `./learn.sh` + `./test.sh` dan laporkan hasilnya (target 9/9).
 
-**G6 — security header.** Belum ada CSP/nosniff/Referrer-Policy/HSTS (grep kosong) padahal aturan `AGENTS.md` no. 11. Tambah middleware global: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` saat HTTPS. `/swagger/` diberi CSP longgar per-path (Swagger UI butuh inline style); halaman lain tetap ketat.
+**G6 — security header.** Belum ada CSP/nosniff/Referrer-Policy/HSTS (grep kosong) padahal aturan `AGENTS.md` no. 11. Tambah middleware global: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` saat HTTPS. `/swagger/` diberi CSP longgar per-path (Swagger UI butuh inline style); halaman lain tetap ketat. **Prasyarat: dua atribut `style="..."` di `web/public/templates/views/app/playground.html:35,38`** (rasio foto + koordinat face box) harus dipindah ke JS (`data-x/y/w/h`, lalu `el.style.left = …`) karena atribut inline diblokir `style-src 'self'`. Setelah itu grep `style="` di `web/public/templates` harus kosong.
 
 **G7 — metrics lengkap.** `/metrics` sekarang hanya memuat counter ad-hoc (`api_auth_failed_total`, `login_failed_total`, `person_enrolled_total`, `identify_rate_limited_total`, `identify_total`, `identify_status_*`). Tambah `http_requests_total{method,route,code}` di middleware logging (route dari `r.Pattern`, fallback `other` supaya tidak meledak kardinalitas oleh ID), `identify_faces_total`, dan `db_errors_total` pada titik error store. Tetap tanpa library baru.
 
@@ -842,11 +842,11 @@ Verifikasi akhir: `make build`, `make test`, `./test.sh` 9/9, `make e2e` dari `s
 
 - [ ] G0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (G10).
 - [ ] G1 — `getPerson` + `renamePerson` (PATCH) + swagger; test `httptest`: 401, 404, 409, 422 (nama kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
-- [ ] G2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
+- [ ] G2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; limiter identify dipakai ulang; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
 - [ ] G3 — `sem` + `acquire` di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
 - [ ] G4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
 - [ ] G5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
-- [ ] G6 — middleware security header + test (CSP global, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS).
+- [ ] G6 — pindahkan `style="..."` di `playground.html` ke JS, lalu middleware security header + test (CSP global `style-src 'self'`, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS).
 - [ ] G7 — `http_requests_total` + `identify_faces_total` + `db_errors_total`; test `/metrics` memuat ketiganya dan tidak memuat nama person.
 - [ ] G8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); test DB hasil backup bisa dibuka & berisi data, `_embedded` tidak ikut, guard `--force` menolak storage berisi, `backup`/`restore` diizinkan di container.
 - [ ] G9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
@@ -873,7 +873,7 @@ flowchart TD
 
 1. **`maxPixels` di identify = perubahan perilaku**: klien yang selama ini mengirim gambar >40 MP akan mendapat 400. Dicatat di rilis note; pesan error dibuat jelas.
 2. **Semaphore blocking** menahan request saat deteksi lambat. Mitigasi: binding `r.Context()`, dan `MAX_CONCURRENT_IDENTIFY` kosong/`0` = tanpa batas (perilaku sekarang, tanpa regresi).
-3. **EXIF mengubah vektor dataset**: foto ber-orientasi menghasilkan embedding berbeda. Mitigasi: G5 mewajibkan `./learn.sh` + `./test.sh`; kalau 9/9 turun, G5 ditahan dan dilaporkan sebelum lanjut.
+3. **EXIF mengubah vektor dataset**: foto ber-orientasi menghasilkan embedding berbeda. Mitigasi: G5 mewajibkan `./learn.sh` + `./test.sh`; kalau 9/9 turun, G5 ditahan dan dilaporkan sebelum lanjut. **Vektor lama tidak dinormalisasi ulang** (vektor immutable) — foto ber-EXIF yang di-enroll sebelum G5 bisa gagal cocok dan harus di-enroll ulang manual.
 4. **`TRUSTED_PROXIES` salah konfigurasi** membuat IP klien bisa dipalsukan via `X-Forwarded-For` (rate limit bisa diakali). Mitigasi: default kosong, hanya hop tepercaya dipercaya, entri invalid diabaikan.
 5. **CSP bisa merusak UI** bila ada inline style/script baru. Mitigasi: hanya `/swagger/` yang dilonggarkan, halaman lain `'self'`; e2e + screenshot 1280px/390px sebagai bukti.
 6. **`VACUUM INTO` butuh ruang disk** sebesar DB dan bisa gagal saat disk penuh; error harus jelas, bukan sukses palsu.
@@ -892,7 +892,7 @@ flowchart TD
 5. **Gambar >40 MP ditolak 400** di semua jalur upload (enroll, identify, identifyFaces, playground, verify).
 6. **EXIF mirror (tag 2/4/5/7) diperlakukan sebagai rotasi setara** (`shortcut:` comment di kode; upgrade kalau ada keluhan).
 7. **Backup default `storage/backup/<RFC3339>/`**, tanpa `models/_embedded`; restore memakai `--force` dan dijalankan sebelum `store.Open`.
-8. **Security header global, pengecualian hanya `/swagger/`**.
+8. **Security header global, pengecualian hanya `/swagger/`**; CSP `style-src 'self'` dipertahankan sehingga overlay box Playground dipindah ke JS (tanpa `'unsafe-inline'`).
 9. **`http_requests_total` memakai `r.Pattern`**, bukan path mentah (hindari kardinalitas).
 10. **Login equalisasi memakai bcrypt dummy**, bukan `time.Sleep`.
 11. **Tidak ada tabel `comparisons` / komparasi manual**: Training tetap berbasis review. Item itu dari PLAN lama yang sudah digantikan.
@@ -900,3 +900,6 @@ flowchart TD
 13. **Package `models/` tetap** (aset dlib `go-face`), bukan bagian sistem model yang dibongkar.
 14. **Tidak ada pekerjaan `time.Sleep`**: master sudah bersih dari `time.Sleep` di test; aturan "jangan pakai time.Sleep" cukup dijaga.
 15. **Urutan & penomoran**: §7 dikerjakan **lebih dulu** daripada §4 (CCTV) dan fasenya bernama **G0–G10**; F0–F8 khusus CCTV. Perintah eksekusi menyebut huruf fasenya (`kerjakan G3 PLAN.md`) sehingga tidak ambigu.
+16. **`/verify` memakai limiter identify** (`id:` + `clientIP`, `identify_rate_limit_per_min`), bukan setting rate limit baru.
+17. **Vektor lama tidak dinormalisasi ulang** setelah EXIF: hanya jalur baru (enroll/identify/review) yang memakai `Normalize`; vektor lama dibiarkan, re-enroll manual bila perlu.
+18. **Satu fase = satu commit** untuk §4 maupun §7; jangan menggabungkan beberapa fase dalam satu commit.

@@ -977,7 +977,7 @@ Bagian ini **tidak mengubah perilaku** dan **tidak menyentuh skema** (`schemaVer
 1. `internal/domain` = entity + port (interface). **Tidak** mengimpor package `internal/` lain.
 2. `internal/usecase` = orkestrasi per topik; hanya bergantung pada port (tidak tahu HTTP/SQLite).
 3. `internal/api`, `internal/store`, `internal/face` = adapter tipis: parse/validasi bentuk, SQL, cgo.
-4. Satu topik = satu file di setiap layer; tidak ada file > ~400 baris kecuali `migration.go` (skema) dan `api_test.go` (test).
+4. Satu topik = satu file di setiap layer; tidak ada file > ~400 baris kecuali `migration.go` (skema). Test juga dipecah per topik (lihat H1/H2), bukan satu `api_test.go`.
 5. Nol perubahan perilaku: `make test`, `./test.sh` 9/9, `make e2e` tetap hijau di setiap fase.
 
 ### 8.3 Perubahan (rencana teknis)
@@ -985,22 +985,31 @@ Bagian ini **tidak mengubah perilaku** dan **tidak menyentuh skema** (`schemaVer
 **Struktur target**
 
 ```
-internal/domain/      person.go vector.go review.go log.go cctv.go audit.go backup.go errors.go ports.go
-internal/usecase/     identify.go dataset.go training.go settings.go cctv.go stream.go audit.go backup.go
+internal/domain/      person.go vector.go review.go log.go errors.go ports.go
+                      cctv.go audit.go            ← dibuat di F1/F3/F8a (setelah H)
+internal/usecase/     identify.go dataset.go training.go settings.go stream.go
+                      cctv.go audit.go            ← dibuat di F4/F5/F8a (setelah H)
 internal/api/         server.go routes.go middleware.go metrics.go respond.go
                       dataset.go training.go playground.go evaluate.go api_keys.go origins.go setting.go photos.go
-                      stream.go (transport pion/ffmpeg/IVF) ws.go ivf.go cctv.go cctv_worker.go audit.go documentation.go
-                      dto/person.go dto/face.go dto/cctv.go dto/audit.go
+                      stream.go (transport pion/ffmpeg/IVF) ws.go ivf.go
+                      cctv.go cctv_worker.go audit.go documentation.go   ← dibuat di F4/F5/F7a/F8a
+                      dto/person.go dto/face.go
+                      dto/cctv.go dto/audit.go     ← dibuat di F4/F8a
                       *_test.go per topik (dataset_test.go, training_test.go, setting_test.go, cctv_test.go, ...)
 internal/store/       store.go (Open/Close/tx) migration.go person.go vector.go review.go log.go
-                      settings.go distances.go cctv.go callback.go audit.go backup.go
+                      settings.go distances.go backup.go
+                      cctv.go callback.go audit.go  ← dibuat di F3/F5/F8a
 internal/face/        face.go (adapter domain.FaceEngine)
 internal/media/       exif.go normalize.go (dari G5)
 cmd/sawangfr/         main.go cli.go scheduler.go wiring.go (composition root)
-web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream.js
+web/src/              main.js ui.js photo-input.js stream.js
+                      tabs.js                     ← dibuat di F9
+                      cctv-stream.js              ← dibuat di F10
                       dialog.js toast.js datatable.js theme.js api-keys.js
                       css/base.css css/layout.css css/components.css css/pages.css
 ```
+
+**Urutan penting**: H berjalan **sebelum** fase CCTV/audit. Semua file bertanda "← dibuat di …" **belum ada saat H** dan harus lahir langsung di struktur baru pada fase pemiliknya — jangan dibuat di H lalu dipindah lagi.
 
 **Port minimal di `internal/domain/ports.go`** (hanya yang benar-benar dipakai lintas layer):
 
@@ -1010,9 +1019,9 @@ web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream
 | `VectorStore` | `InsertVector(s)`, `ListVectors`, `DeleteVector`, `Nearest`, `PersonDistances` |
 | `ReviewStore` | `InsertReview`, `NextReview`, `ListReviews`, `DecideReview`, `PruneReviews` |
 | `LogStore` | `InsertIdentifyLog`, `ListLogs`, `PruneLogs` |
-| `SettingsStore` | `Get`, `SetSetting`, `SetSettings` |
-| `CCTVStore` | CRUD server/kamera/callback (yang sudah ada di §3.3) |
-| `AuditStore` | `Audit`, `ListAudit`, `PruneAudit` |
+| `SettingsStore` | `Get`, `SetSetting`, `SetSettings(values map[string]string, audit bool)` |
+| `CCTVStore` | CRUD server/kamera/callback (dibuat di F3/F5) |
+| `AuditStore` | `Audit`, `ListAudit`, `PruneAudit` (dibuat di F8a) |
 | `FaceEngine` | `DetectAll`, `DetectSingle`, `DecodeBytes`, `DecodeFile` |
 | `Metrics` | `Inc(name string)`, `Observe(name string, v float64)` |
 
@@ -1027,10 +1036,10 @@ web/src/              main.js ui.js tabs.js photo-input.js stream.js cctv-stream
 
 ### 8.4 Fase
 
-- [ ] H0 — `internal/domain`: pindahkan entity (`Person`, `Vector`, `Review`, `IdentifyLog`, `CCTCServer`, `Camera`, `CCTCallback`, `AuditEntry`, `ErrNotFound`) dari `store` + tulis `ports.go`; **tidak ada entity `Settings`** (cukup port key/value) dan **tidak ada port `Clock`** (pakai `time.Now`); `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
+- [ ] H0 — `internal/domain`: pindahkan entity yang **sudah ada** (`Person`, `Vector`, `Review`, `IdentifyLog`, `ErrNotFound`) dari `store` + tulis `ports.go`; entity `CCTCServer`/`Camera`/`CCTCallback`/`AuditEntry` dibuat langsung di `domain` oleh F1/F3/F8a, bukan di sini; **tidak ada entity `Settings`** (cukup port key/value) dan **tidak ada port `Clock`** (pakai `time.Now`); `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
 - [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`) + test per topik (`person_test.go`, `vector_test.go`, `settings_test.go`, `distances_test.go`; migrasi tetap `migration_test.go`); `store.go` tinggal `Open`/`Close`/tx
 - [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `photos.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
-- [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `cctv.go` (URL builder + test + notify), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http), `audit.go`, `backup.go`; handler tinggal parse/validate/render
+- [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http); `cctv.go` dibuat F4/F5 dan `audit.go` dibuat F8a di struktur baru; handler tinggal parse/validate/render
 - [ ] H4 — wiring: `cmd/sawangfr/wiring.go` mengonstruksi `domain.*Store` → usecase → `api.New`; hapus akses store langsung dari handler; test `httptest` lama tetap lulus
 - [ ] H6 — frontend: `app.css` → `css/base.css` (token/reset/typography), `css/layout.css` (sidebar/topbar/grid), `css/components.css` (button/input/table/dialog/toast/tabs), `css/pages.css` (dataset/training/playground/evaluate/setting); `legacy.js` → `dialog.js`, `toast.js`, `datatable.js`, `theme.js`, `api-keys.js`; `main.js` mengimpor berurutan; `make web` + screenshot 1280/390
 - [ ] H5 — dokumen & verifikasi: `AGENTS.md` bagian Arsitektur diganti struktur nyata (domain/usecase/adapter + aturan satu topik satu file), `WALKTHROUGHS.md` §2.2 diperbarui, `make build`, `make test`, `./test.sh` 9/9, `make e2e`

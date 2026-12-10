@@ -938,6 +938,19 @@ flowchart TD
 20. **`PATCH /api/v1/person/{id}` menerima `name` dan/atau `key`** (minimal satu), dengan validasi & 409/422 yang sama seperti create.
 21. **Password RTSP terlihat di `ps`**: diterima sebagai batasan (host single-user/container), dicatat di README/`/documentation`; tidak ada mekanisme menyembunyikan argv.
 
+### 7.7 Revisi `WALKTHROUGHS.md` yang tertunda (JANGAN diedit manual)
+
+`WALKTHROUGHS.md` hanya direvisi oleh fase yang mengeksekusi pekerjaannya, bukan oleh prompt revisi PLAN. Empat ketidakcocokan yang ditemukan saat audit PLAN dicatat di sini dan wajib dibereskan pada fase terkait:
+
+| Klaim sekarang (salah) | Kenyataan repo | Dibereskan di |
+|---|---|---|
+| `internal/media/` disebut sebagai helper path foto (§2.2 diagram, §6.9) | Paket itu **tidak ada** (baru akan dibuat G5) | G5 (buat paket) + H5 (revisi §2.2/§6.9) |
+| `internal/api/` berisi `static/` dan `templates/` (§6.9) | Keduanya **tidak ada**; template & aset asli di `web/public/` | H5 (revisi §6.9) |
+| `docs/` = “hasil swag init (di-commit)” (§6.9) | `/docs` ada di `.gitignore`, **0 file terlacak**; dibuat dengan `make swagger` | G10 (revisi §6.9) |
+| “Security default aman: … CSP ketat …” (§7.2) | **Tidak ada** header CSP/nosniff/HSTS di kode | G6 (revisi §7.2) |
+
+Aturan: revisi tetap memakai bentuk snapshot poin 1–7, tanpa entri bertanggal, dan wajib lolos R1–R5.
+
 ## 8. Refactor arsitektur SOLID (satu topik = satu file)
 
 Bagian ini **tidak mengubah perilaku** dan **tidak menyentuh skema** (`schemaVersion` tetap seperti hasil §4 F1). Tujuannya hanya struktur: layer nyata + file per topik. Dikerjakan **setelah §7 (G0–G10)**, **sebelum §4 CCTV (F0–F8)**, supaya file baru CCTV langsung lahir di struktur baru.
@@ -1047,3 +1060,5 @@ flowchart TD
 4. **Tanpa mengubah** `.golangci.yml`, skema DB, route, DTO JSON, atau teks UI — murni struktur.
 5. **`domain` tidak mengimpor package `internal/` lain**; dijaga test AST, bukan lint config baru.
 6. **H5 wajib memperbarui `AGENTS.md`** bagian Arsitektur supaya cocok dengan struktur yang benar-benar ada.
+7. **Metrics lewat port `domain.Metrics`** (`Inc(name string)`, `Observe(name string, v float64)`) diimplementasikan `internal/api/metrics.go` dan disuntikkan ke usecase; usecase tidak mengimpor `internal/api`.
+8. **Usecase = struct per topik** dengan dependensi sempit (`Dataset{persons, vectors, media}`, `Training{reviews, vectors, persons}`, `Identify{faces, persons, vectors, reviews, logs, metrics}`, `CCTV{servers, cameras, callbacks, metrics}`, dst.), bukan satu `Service` global.

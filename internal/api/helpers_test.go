@@ -22,6 +22,7 @@ import (
 	"sawang-face-recognition/internal/config"
 	"sawang-face-recognition/internal/face"
 	"sawang-face-recognition/internal/store"
+	"sawang-face-recognition/internal/usecase"
 	"sawang-face-recognition/models"
 )
 
@@ -47,7 +48,7 @@ func testServer(t *testing.T) (*httptest.Server, *store.Store, string, *Server) 
 		t.Fatal(err)
 	}
 	t.Cleanup(rec.Close)
-	app := New(cfg, st, rec)
+	app := New(cfg, st, rec, usecase.New(usecase.Deps{Persons: st, Vectors: st, Reviews: st, Logs: st, Settings: st}))
 	srv := httptest.NewServer(app.Routes())
 	t.Cleanup(srv.Close)
 	return srv, st, key, app

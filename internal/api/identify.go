@@ -8,7 +8,6 @@ import (
 
 	"sawang-face-recognition/internal/api/dto"
 	"sawang-face-recognition/internal/face"
-	"sawang-face-recognition/internal/store"
 )
 
 func faceDistance(a, b [128]float32) float64 {
@@ -211,20 +210,7 @@ func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) matchFace(desc []float32, _ string, requestID string) identifyDTO {
-	emb, _ := store.EncodeEmbedding(desc)
-	m, err := s.st.Nearest(emb)
-	status := "UNKNOWN"
-	match := ""
-	dist := 0.0
-	pid := ""
-	logPID := ""
-	if err == nil {
-		dist = m.Distance
-		logPID = m.PersonID // kandidat terdekat tetap dicatat untuk statistik validasi
-		if m.Distance <= s.threshold() {
-			status, match, pid = "MATCH", m.Name, m.PersonID
-		}
-	}
-	s.metrics.inc("identify_status_" + status)
-	return identifyDTO{CandidateID: logPID, Match: match, PersonID: pid, Distance: dist, Status: status, RequestID: requestID}
+	m := s.uc.Match(desc, s.threshold())
+	s.metrics.inc("identify_status_" + m.Status)
+	return identifyDTO{CandidateID: m.CandidateID, Match: m.Match, PersonID: m.PersonID, Distance: m.Distance, Status: m.Status, RequestID: requestID}
 }

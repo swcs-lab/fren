@@ -43,7 +43,7 @@ func (s *Server) captureReviews(dets []face.Detection, results []identifyDTO, jp
 			continue
 		}
 		box := fmt.Sprintf(`{"x":%d,"y":%d,"w":%d,"h":%d}`, dets[i].Box.X, dets[i].Box.Y, dets[i].Box.W, dets[i].Box.H)
-		id, created, err := s.st.TryCreateReview(personID, res.Distance, path, box, emb, gap)
+		id, created, err := s.uc.CreateReview(personID, res.Distance, path, box, emb, gap)
 		if err != nil || !created {
 			s.removePhoto(path)
 			continue
@@ -60,7 +60,7 @@ func (s *Server) auditIdentify(r *http.Request, source, reviewID string, res ide
 		"api_key_id": apiKeyID(r), "request_id": reqID(r),
 	})
 	responseJSON, _ := json.Marshal(response)
-	_ = s.st.InsertIdentifyLogEntry(store.IdentifyLog{
+	_ = s.uc.Audit(store.IdentifyLog{
 		PersonID: res.CandidateID, APIKeyID: apiKeyID(r), ReviewID: reviewID,
 		Distance: res.Distance, Status: res.Status, Source: source,
 		RequestID: reqID(r), Request: string(requestJSON), Response: string(responseJSON),
@@ -160,7 +160,7 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, err = s.st.DecideReview(id, decision, r.FormValue("person_id"), r.FormValue("name"), newPhoto)
+	_, err = s.uc.DecideReview(id, decision, r.FormValue("person_id"), r.FormValue("name"), newPhoto)
 	if errors.Is(err, store.ErrInvalidReview) {
 		if newPhoto != "" {
 			_ = os.Rename(newPhoto, oldPhoto)

@@ -12,6 +12,7 @@ import (
 	"sawang-face-recognition/internal/config"
 	"sawang-face-recognition/internal/face"
 	"sawang-face-recognition/internal/store"
+	"sawang-face-recognition/internal/usecase"
 )
 
 const AppName = "Sawang Face Recognition"
@@ -33,9 +34,10 @@ type Server struct {
 	hub     *wsHub
 	streams *streamSessions
 	sem     chan struct{}
+	uc      *usecase.App
 }
 
-func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
+func New(cfg *config.Config, st *store.Store, rec *face.Recognizer, uc *usecase.App) *Server {
 	s := &Server{
 		cfg:      cfg,
 		st:       st,
@@ -45,6 +47,7 @@ func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
 		limiter:  newRateLimiter(),
 		hub:      newWSHub(),
 		streams:  newStreamSessions(),
+		uc:       uc,
 	}
 	s.metrics.dbErrors = st.DBErrors
 	if cfg.MaxConcurrentID > 0 {

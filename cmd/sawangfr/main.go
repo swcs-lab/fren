@@ -120,7 +120,7 @@ func serve(cfg *config.Config, st *store.Store, rec *face.Recognizer) error {
 	defer cancel()
 	go startScheduler(ctx, st, cfg.PhotosDir(), retentionDays(st))
 
-	srv := api.New(cfg, st, rec)
+	srv := api.New(cfg, st, rec, newUseCase(st))
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Routes(),

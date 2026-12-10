@@ -16,7 +16,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 - **Integrasi lintas aplikasi** butuh penanda stabil: `id` (UUIDv7) berubah tiap instalasi, `name` bisa di-rename. Karena itu ditambahkan `key` (slug unik, diisi admin) pada **person**, **server CCTV**, dan **kamera**, dan dikirim di body callback.
 - Belum ada halaman dokumentasi. Diminta tombol **Documentation** di atas **Logout** pada sidebar, berisi panduan memakai aplikasi.
 - Pola CRUD yang ada (Origins, Dataset) memakai `buildDT` + `confirmForm`, jadi halaman CCTV mengikuti pola yang sama.
-- `schemaVersion` saat ini **4** (`internal/store/store.go:18`). Dua tabel baru → migrasi aditif ke **5**.
+- `schemaVersion` saat ini **4** (`internal/store/store.go:18`). Empat tabel baru (`cctv_servers`, `cctv_cameras`, `cctv_callbacks`, `audit_log`) → migrasi aditif ke **5**.
 - Sidebar masih memakai `.nav-group-start` (`app.css:45` → `margin-top:12px`) yang membuat celah setelah **Evaluate** dan **Origins**. Diminta dihapus agar semua item berjarak sama.
 
 ## 2. Tujuan
@@ -110,7 +110,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
 10. **Halaman CCTV Callback** (`GET /cctv/servers/{id}/callbacks`): datatable read-only berisi `Created`, `Status`, `Attempts`, `Next attempt`, `Last error`, `Payload` (ringkas: jumlah wajah + nama orang), aksi **View** untuk melihat payload JSON lengkap (dialog/`<details>`), dan **Retry** per baris `failed`. Di halaman ini juga ada tombol `Retry failed` untuk server tersebut.
 11. **Audit log terpusat**: satu tabel `audit_log` mencatat create/update/delete untuk **data master**: `persons`, `cctv_servers`, `cctv_cameras`, `api_keys`, `settings`. Tabel operasional (`identify_logs`, `identify_reviews`, `cctv_callbacks`, `vectors`) **tidak** dicatat.
     - Kolom: `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON snapshot), `record_at`.
-    - Retensi **90 hari**, dipangkas scheduler harian 04:00.
+    - Retensi **90 hari**, dipangkas saat boot dan scheduler harian 04:00.
     - Halaman **`/audit`** (sesi): datatable read-only dengan filter `table_name` + `action`, kolom `Recorded`, `Table`, `Action`, `Record`, `Data` (View JSON).
 12. **Tombol Documentation** di sidebar, tepat **di atas Logout**, membuka `/documentation`: satu halaman statis berisi cara memakai aplikasi (login, dataset, training review, playground, evaluate, API keys, origins, settings, CCTV server+kamera+callback, contoh `curl` API, troubleshooting). Tanpa tabel database; isi diperbarui manual saat fitur berubah.
 
@@ -320,7 +320,7 @@ Catatan migrasi:
 - `type Camera struct{ ID, Key, ServerID, ServerName, Name, Format, Path, URLOverride string; CreatedAt time.Time }`
 - `CreateCCTCServerWithCamera(server CCTCServer, camera Camera) (serverID string, err error)` (keduanya wajib `key`) — satu transaksi; rollback bila kamera gagal (mis. nama duplikat).
 - CRUD: `CreateCCTCServer`, `UpdateCCTCServer(id, key, name, host string, port int, useCredentials bool, username, passwordEnc, callbackURL, callbackSecretEnc string)`, `ListCCTCServers(page,size,q)`, `DeleteCCTCServer(id, audit bool)` (kumpulkan `photo_path` semua callback sebelum delete, lalu hapus file setelah commit), `CCTCServerByID(id)`, `CamerasByServer(serverID)`.
-- `CreateCamera`, `UpdateCamera(id, key, serverID, name, format, path, urlOverride string)`, `ListCameras(serverID string, page, size int, q string)` (join nama server, **wajib difilter server**), `CameraByID`, `DeleteCamera`.
+- `CreateCamera(camera Camera, audit bool)`, `UpdateCamera(id, key, serverID, name, format, path, urlOverride string, audit bool)`, `ListCameras(serverID string, page, size int, q string)` (join nama server, **wajib difilter server**), `CameraByID`, `DeleteCamera(id string, audit bool)`.
 - `SetSettings(values map[string]string, audit bool) error` — baca nilai lama dalam transaksi, **hanya key yang berubah** yang di-`UPSERT` + dicatat audit (satu baris per key yang berubah, `table_id` = key); klik Save tanpa perubahan tidak menghasilkan audit.
 
 **Audit** (`internal/store/audit.go`):
@@ -337,7 +337,7 @@ Catatan migrasi:
 - `type CCTCallback struct{ ID, ServerID, CameraID, Payload, Status, LastError string; Attempts int; NextAttemptAt, CreatedAt, UpdatedAt time.Time }`
 - `EnqueueCCTCallback(serverID, cameraID, payload string) (string, error)` — status `pending`, `attempts=0`, `next_attempt_at=CURRENT_TIMESTAMP`; `payload` memuat `photo_path` internal (bukan base64).
 - `DueCCTCallbacks(now time.Time, limit int) ([]CCTCallback, error)` — `status='pending' AND next_attempt_at <= now ORDER BY next_attempt_at LIMIT ?`.
-- `MarkCCTCallbackSent(id, photoPath string) error` — `status='sent'`, `updated_at=CURRENT_TIMESTAMP`, **`payload` ditulis ulang tanpa `photo_path`** + `"photo_dropped": true` di level atas (bukan per elemen `faces`), lalu file `photoPath` dihapus (gagal hapus hanya di-log).
+- `MarkCCTCallbackSent(id string) error` — `status='sent'`, `updated_at=CURRENT_TIMESTAMP`, **`payload` ditulis ulang tanpa `photo_path`** + `"photo_dropped": true` di level atas (bukan per elemen `faces`). **Tidak menyentuh filesystem**: worker menghapus file setelah commit.
 - `ClaimCCTCallback(id string, now time.Time) (bool, error)` — `UPDATE cctv_callbacks SET status='sending', updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'`; return `rowsAffected == 1`.
 - `ResetStaleCCTCallbacks(olderThan time.Duration) (int64, error)` — `sending` dengan `updated_at < cutoff` → `pending`.
 - `MarkCCTCallbackRetry(id string, attempts int, nextAttempt time.Time, lastErr string) error` — `status='pending', attempts=?, next_attempt_at=?, last_error=?, updated_at=CURRENT_TIMESTAMP`.
@@ -371,7 +371,7 @@ Catatan migrasi:
 | POST | `/cctv/servers` | sesi + origin | form server + kamera pertama (name, host, port, **use_credentials**, username, password, callback_url, callback_secret, camera_name, camera_format, **camera_path**, camera_url_override) → server+kamera dalam satu transaksi |
 | GET | `/cctv/servers/{id}/edit` | sesi | form edit server (password & secret tidak ditampilkan; checkbox `Clear callback secret`, `has_password`/`has_secret`) |
 | POST | `/cctv/servers/{id}/edit` | sesi + origin | simpan perubahan; password/secret kosong = tidak diubah; `use_credentials` dimatikan → kredensial dikosongkan; `clear_secret=on` → `callback_secret_enc` dikosongkan |
-| POST | `/cctv/servers/{id}/delete` | sesi + origin | hapus server (cascade kamera) |
+| POST | `/cctv/servers/{id}/delete` | sesi + origin | hentikan sesi CCTV server itu, lalu hapus server (cascade kamera + callbacks + file foto) |
 | POST | `/cctv/servers/{id}/test` | sesi + origin | ffprobe ke kamera pertama server; tanpa kamera → toast `No cameras to test for this server` (tombol juga disabled) |
 | GET | `/ws/stream/cctv?camera=<id>` | sesi **atau** API key (WebSocket) | streaming CCTV passthrough H264 + hasil deteksi; kamera divalidasi sebelum `answer` |
 | GET | `/cctv/servers/{id}/callbacks` | sesi | halaman tabel callback server tsb (`?format=json` untuk refresh) |
@@ -389,6 +389,7 @@ Catatan migrasi:
 
 - Validasi → redirect `?error=name|format|url|port|duplicate|key|server|credentials|secret` (`secret` = kredensial ditolak karena `JWT_SECRET` masih default).
 - **Key duplikat selalu ditolak** (tidak auto-akhiran): dashboard `?error=key`, API `409 {"error":"key already exists"}`, CLI `learn` gagal dengan daftar key bentrok.
+- Test kamera: `ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name,width,height -of default=nw=1 <url>` lewat `exec.CommandContext` dengan timeout **5 detik**; sukses → toast `Camera OK: h264 1280x720`; gagal → `Camera unreachable: <stderr ringkas>`; `ffprobe` tidak ada → `ffprobe not installed on server`.
 - `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`, `menuDescriptions["documentation"] = "How to use Sawang Face Recognition."`, `menuDescriptions["audit"] = "Changes to master data and settings."`
 
 ### 3.5a Halaman dokumentasi (`/documentation`)
@@ -405,9 +406,7 @@ Catatan migrasi:
   7. **API** — `X-API-Key` lewat menu API Keys, contoh `curl` untuk `/api/v1/identify` dan `/api/v1/identify/faces`, bentuk respons.
   7a. **Audit** — apa yang dicatat (`persons`, `cctv_servers`, `cctv_cameras`, `api_keys`, `settings`), retensi 90 hari, dan cara memfilter `table`/`action` di `/audit`.
   8. **Troubleshooting** — `Camera unreachable` (cek host/port/path), `ffprobe not installed`, `credentials unreadable` (JWT_SECRET berubah).
-- Tanpa JS khusus; cukup htmx nav seperti halaman lain.`
-- `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`
-- Test: `ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name,width,height -of default=nw=1 <url>` lewat `exec.CommandContext` dengan timeout **5 detik**; sukses → toast `Camera OK: h264 1280x720`; gagal → `Camera unreachable: <stderr ringkas>`; `ffprobe` tidak ada → `ffprobe not installed on server`.
+- Tanpa JS khusus; cukup htmx nav seperti halaman lain.
 
 ### 3.6 Callback: dispatcher (enqueue) + worker (retry 3x)
 
@@ -419,7 +418,7 @@ Catatan migrasi:
   - bila **tidak ada** satu pun `matches[i].Status == "MATCH"` → return nil (tidak ada baris outbox).
   - baca server; bila `callback_url` kosong → return nil.
   - potong `matches` sampai `stream_max_faces` wajah (bila lebih, catat log).
-  - bangun **objek** `{server_id, server_key, server_name, camera_id, camera_key, camera_name, photo, faces:[…]}` tanpa kredensial; `faces` selalu array (walau 1), tiap elemen membawa `captured_at` asli; `photo` = satu foto penuh frame.
+  - bangun **payload** `{server_id, server_key, server_name, camera_id, camera_key, camera_name, photo_path, faces:[…]}` tanpa kredensial; `faces` selalu array (walau 1), tiap elemen membawa `captured_at` asli; base64 `photo` baru dibentuk worker saat mengirim.
   - tulis frame JPEG ke `storage/photos/cctv/<callback-id>.jpg` (q85, ukuran `cctv_detect_resolution`) — direktori dibuat **saat boot** (bukan lazy per request) — lalu `EnqueueCCTCallback(serverID, cameraID, payload)` dengan `photo_path` relatif (`photos/cctv/<id>.jpg`) — **tidak ada HTTP di sini**; payload dibekukan sehingga retry mengirim timestamp yang sama.
   - bila penulisan file gagal, tetap enqueue tanpa `photo_path` (`photo_dropped: true` di body nanti) dan log error.
   - error hanya di-log (`cctv: enqueue failed …`), tidak memblokir pemanggil.
@@ -477,8 +476,8 @@ Setelah berhasil terkirim (status `sent`), payload di DB berubah menjadi:
 
 ```json
 {
-  "server_id": "…", "server_name": "DVR Office",
-  "camera_id": "…", "camera_name": "Front Door",
+  "server_id": "…", "server_key": "dvr-office", "server_name": "DVR Office",
+  "camera_id": "…", "camera_key": "front-door", "camera_name": "Front Door",
   "photo_dropped": true,
   "faces": [ { "person_id": "…", "person_name": "…", "distance": 0.312, "status": "MATCH", "captured_at": "…", "box": { "x": 421, "y": 180, "w": 190, "h": 190 } } ]
 }
@@ -511,8 +510,8 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - Sebelum mengirim, **klaim** baris: `ClaimCCTCallback(id, now)` → bila `false` (sudah diambil worker lain) lewati.
 - Per baris terklaim: baca server dan baca file `photo_path` → `photo` base64 (bila file hilang: kirim tanpa `photo`, tambah `photo_dropped: true`); bila `callback_url` kosong → `MarkCCTCallbackFailed(id, attempts, "callback url empty")` (attempts tidak dinaikkan), log `cctv: callback skipped, url empty`, lanjut baris berikutnya.
 - Bila ada URL: dekripsi `callback_secret_enc`; bila gagal → `MarkCCTCallbackFailed(id, attempts, "callback secret unreadable")` tanpa mengirim. `POST server.callback_url` dengan `http.Client{Timeout: 5s}`; HMAC bila secret diisi.
-  - **2xx** → `MarkCCTCallbackSent(id, photoPath)` (payload tanpa `photo_path`, file dihapus).
-  - **selain 2xx** (termasuk 4xx), timeout, atau error jaringan → `attempts+1`; bila `attempts < 3` → `MarkCCTCallbackRetry(attempts, now+5s, err)`; bila `attempts >= 3` → `MarkCCTCallbackFailed(attempts, err)`.
+  - **2xx** → `MarkCCTCallbackSent(id)`, lalu worker menghapus file `photoPath` (gagal hapus hanya di-log).
+  - **selain 2xx** (termasuk 4xx), timeout, atau error jaringan → `attempts+1`; bila `attempts < 3` → `MarkCCTCallbackRetry(id, attempts, now+5s, err)`; bila `attempts >= 3` → `MarkCCTCallbackFailed(id, attempts, err)`.
 - Setiap tick juga memanggil `ResetStaleCCTCallbacks(1 * time.Minute)` agar baris `sending` dari proses yang mati tidak menggantung.
 - Log ringkas tiap kegagalan (`cctv: callback failed id=… attempts=… err=…`) dan tiap sukses hanya bila recovery (`cctv: callback sent after N attempts`).
 - **Tidak ada retry keempat**: `attempts` berhenti di 3, status `failed`.
@@ -520,9 +519,9 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 
 **Retensi**: jalur boot (`cmd/sawangfr` saat start, sama seperti log/review) dan scheduler harian 04:00 (`cmd/sawangfr/scheduler.go`) sama-sama memanggil `PruneCCTCallbacks(7*24h)` (hapus `sent`/`failed` > 7 hari beserta filenya; `pending` tidak pernah dipangkas) **dan** `PruneAudit(90*24h)` (hapus audit > 90 hari).
 
-**Belum dipanggil pipeline**: integrasi CCTV → deteksi → `notifyCCTV` tetap pekerjaan terpisah. Pada PLAN ini dispatcher + worker diuji dengan `httptest.Server`.
+**Dipanggil pipeline di F10**: stream CCTV → deteksi → `matchFace` → `notifyCCTV` (cooldown) → outbox. Dispatcher + worker tetap diuji terpisah dengan `httptest.Server` sebelum wiring.
 
-### 3.7 UI
+### 3.7 UI — komponen tab & Playground
 
 **3.7a Komponen tab bergaya browser**
 - `web/src/app.css`: satu set `.tabs`/`.tab` (gaya browser) menggantikan gaya garis bawah sekarang, dan **hapus** `.review-tabs`/`.review-tab`.
@@ -567,8 +566,8 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
   </section>
   ```
 - `web/src/cctv-stream.js` (baru):
-  - Saat `data-cctv-server` berubah → `fetch('/cctv/servers/'+id+'/cameras?format=json')` → isi dropdown kamera (kosongkan & disable bila server tanpa kamera).
-  - `Start` → buka `WS /ws/stream?camera_id=…` (lihat 3.8), kirim offer/ICE seperti mode WebRTC, terima `answer`/`ready`, pasang `srcObject` ke `<video>`, gambar box dari data channel `results` ke `<canvas>`.
+  - Saat `data-cctv-server` berubah → `fetch('/cctv/servers/'+id+'/cameras')` → isi dropdown kamera (kosongkan & disable bila server tanpa kamera).
+  - `Start` → buka `WS /ws/stream/cctv?camera=<id>` (lihat §3.7c), kirim offer/ICE seperti mode WebRTC, terima `answer`/`ready`, pasang `srcObject` ke `<video>`, gambar box dari data channel `results` ke `<canvas>`.
   - `Stop` → tutup WS/pc + sembunyikan video.
   - Status teks: `Select a server`, `Select a camera`, `Connecting…`, `Streaming`, `Stream stopped`, `Camera unreachable`, `Stop the current stream first`.
   - **Auto-stop**: `hide`/`htmx:beforeSwap` pada panel Stream memanggil `stop()`; `pagehide` juga. Berlaku untuk kedua sumber (WebRTC & CCTV).
@@ -578,7 +577,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - Endpoint baru: `GET /ws/stream/cctv?camera=<id>` (WebSocket, sesi atau API key). Klien hanya mengirim `offer`/`ice` seperti stream browser; server memvalidasi `camera` **sebelum** mengirim `answer`, dan error (`camera not found`, `Camera unreachable`) dikirim sebagai pesan `error` di WS yang sama.
 - Alur:
   1. Ambil kamera + server; bangun URL RTSP lewat `cameraURL(server, camera)`.
-  2. `ffmpeg -rtsp_transport tcp -i <url> -an -c:v copy -f rtp rtp://127.0.0.1:<port>` **atau** pipe ke `pion` lewat `ffmpeg … -f rtp -` sesuai keputusan passthrough.
+  2. `ffmpeg -rtsp_transport tcp -i <url> -an -c:v copy -f rtp rtp://127.0.0.1:<port>`: ffmpeg melakukan RTP payloading ke UDP loopback (port ephemeral per sesi); server membaca socket itu dan meneruskan paket apa adanya ke `TrackLocalStaticRTP` — tanpa parsing SDP, tanpa re-packetize. Socket ditutup saat Stop.
   3. Teruskan paket RTP H264 ke `TrackLocalStaticRTP` milik peer (browser menerima video langsung, tanpa decode di server).
   4. **Deteksi**: jalankan ffmpeg kedua untuk frame (decode → `scale=<cctv_detect_resolution>` → rgb24, fps `stream_fps`, maks `stream_max_faces`) → `matchFace` → data channel `results` (sama seperti kamera) → `notifyCCTV` bila ada MATCH → catat **1 baris** `identify_logs` per sesi (`source='cctv'`, `status` = status wajah pertama, `request_id` = id sesi).
   5. Sesi unik per identitas (sama seperti WebRTC); `Stop` menutup proses ffmpeg.
@@ -586,7 +585,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - **Kamera mati/tidak bisa dijangkau saat Start** → WS `{"type":"error","message":"Camera unreachable"}`, sesi ditutup, UI menampilkan pesan dan tombol Start kembali. **Tanpa auto-retry**; pengguna klik Start lagi setelah kamera hidup.
 - Dockerfile: `ffmpeg` sudah ada; tambah `libx264`? tidak perlu untuk passthrough.
 
-### 3.8 UI
+### 3.8 UI — halaman CCTV, Audit, Dokumentasi
 - `views/app/cctv.html` (servers): **ringkasan antrean callback** di atas tabel (`Pending: n · Failed: n`) + tombol **`Retry failed`** (POST `/cctv/callbacks/retry`), dari `CountCCTCallbacks()`, form `name`, **`key`**, `host`, `port`, checkbox **`Use credentials`** (di atas `username`, **default tidak dicentang**), `username`, `password`, `callback URL`, `callback secret`, lalu blok **First camera** (`camera_name`, `camera_format`, `camera_path`, `camera_url_override`) + datatable (`Name`, `Key`, `Host`, `Cameras`, `Callback`, `Added`, aksi **Callbacks**/Edit/Test/Delete).
   - JS kecil (`web/src/cctv.js`): checkbox `Use credentials` men-toggle `disabled` pada `username` + `password`; format kamera men-toggle `required` pada `path` vs `url_override`.
 - `views/app/cctv-callbacks.html`: judul + nama server, ringkasan `Pending/Failed`, tombol `Retry failed`, **pencarian teks + dropdown status** (`All`/`Pending`/`Sent`/`Failed` → `?status=`) di toolbar datatable, datatable (`Created`, `Status`, `Attempts`, `Next attempt`, `Last error`, `Payload`, aksi `View`/`Retry`), tautan kembali ke `/cctv`.
@@ -598,8 +597,8 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - Sidebar: item **CCTV** setelah Dataset; tombol **Documentation** di atas Logout.
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
 
-### 3.8 Test
-- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTVCredentialsRequireSecret` (`use_credentials=true` + `JWTSecret == DefaultJWTSecret` → 422/`?error=secret`, tanpa kredensial tetap 200), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLMasking` (userinfo **dan** query `?token=…` tersamarkan; error ffprobe disanitasi), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/**host** ketat/port/url/duplikat + **key** slug/duplikat), `TestCCTCServerSecretEncrypted` (`callback_secret` disimpan sebagai ciphertext, `has_secret` benar, kosong saat edit = tidak berubah), `TestSlugify` (lowercase, spasi→`-`, simbol dibuang, bentrok `-2`), `TestCameraKeyPerServer` (key sama di dua server diterima, di server yang sama ditolak), `TestPersonKeyBackfill` (migrasi v5 mengisi key dari nama, bentrok diberi akhiran), `TestPersonKeyRename` (ganti nama tidak mengubah key), `TestPersonKeyDuplicate` (API 409 `key already exists`, dashboard `?error=key`), `TestPromoteRequiresKey` (promote tanpa key → 422/redirect error, dengan key → person punya key), `TestAuditOnCRUD` (create/update/delete person, termasuk origin `allowed_origins`, server, kamera, api key, setting menghasilkan baris audit dengan action & last_data benar), `TestAuditSkipsCLI` (learn tidak menulis audit), `TestCamerasJSONRoute` (`/cctv/servers/{id}/cameras` mengembalikan id/key/name/format), `TestAuditNoOperationalTables` (identify_logs/identify_reviews/cctv_callbacks/vectors tidak menghasilkan audit), `TestAuditFilter` (filter table/action), `TestAuditPrune` (> 90 hari dihapus), `TestAuditSanitized` (`password_enc`, `callback_secret_enc`, `dashboard_password_hash`, `api_keys.hash` menjadi `***` di `last_data`), `TestLearnKeyOptional` (`learn` tanpa `--key` → key dari `slug(name)`, bentrok diberi akhiran; `--key` menimpa hasil otomatis), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto = frame deteksi ditulis ke `storage/photos/cctv/`, body keluar berisi `photo` data URI, `photo_path` tidak pernah muncul di body), `TestCCTVCallbackPhotoFileMissing` (`photo_path` ada tapi file hilang → body tanpa `photo` + `photo_dropped: true`, tidak gagal), `TestCCTVCallbackPhotoServed` (`GET /cctv/callbacks/{id}/photo` mengembalikan JPEG; 404 setelah `sent`), `TestCCTVCallbackSentDeletesFile` (`MarkCCTCallbackSent` menghapus file + payload tanpa `photo_path`), `TestCCTVCallbackPruneDeletesFiles` (prune menghapus baris dan filenya), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON per id memuat `photo_url` dan **tidak** memuat base64/`photo_path`), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa key `photo` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackCameraDelete` (hapus kamera menghapus callback `pending`/`failed` miliknya, baris `sent` kamera itu tetap ada), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestCCTVPageRequiresServer` (tanpa `?server=` tidak ada tabel; dengan server hanya kamera server itu), `TestDatasetShowsKeyColumn` (kolom Key muncul di datatable Dataset), `TestCCTVDetectResolutionSetting` (validasi dropdown `320x240|640x480|1280x720`, default 640x480), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar, `role=tab`/`tabpanel` + `aria-controls`), `TestTabsKeyboard` (ArrowLeft/Right/Home/End memindah fokus + panel; Vitest/jsdom), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak dengan `Stop the current stream first`), `TestCCTVStreamLogOnce` (satu baris `identify_logs` per sesi, `source='cctv'`, `request_id` = id sesi), `TestCCTVStreamUnreachable` (kamera mati → `Camera unreachable`, tanpa retry), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackCooldown` (wajah sama 3 frame beruntun → 1 baris; 2 orang berbeda → 2 baris; setelah 10s wajah sama boleh lagi), `TestCCTVCallbackWorkerParallel` (4 target lambat diproses bersamaan: total waktu < 4x timeout), `TestCCTVCallbackBoxScaled` (box = koordinat pada frame deteksi/photo, bukan koordinat frame asli kamera), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
+### 3.9 Test
+- Go: `TestSecretEncryptDecrypt` (roundtrip + salah kunci gagal), `TestCCTVCredentialsRequireSecret` (`use_credentials=true` + `JWTSecret == DefaultJWTSecret` → 422/`?error=secret`, tanpa kredensial tetap 200), `TestCCTCServerCRUD` (termasuk update, password kosong = tidak berubah, `use_credentials` dimatikan mengosongkan kredensial), `TestCameraCRUD` (+ cascade, duplikat per server), `TestCameraURLMasking` (userinfo **dan** query `?token=…` tersamarkan; error ffprobe disanitasi), `TestCameraURLBuilder` (path `cctv1` tanpa kredensial, Hikvision dengan kredensial, escaping password, override, path invalid), `TestCameraURLNoCredentials` (server `use_credentials=false` → URL tanpa `@`), `TestCCTVValidation` (nama/format/**host** ketat/port/url/duplikat + **key** slug/duplikat), `TestCCTCServerSecretEncrypted` (`callback_secret` disimpan sebagai ciphertext, `has_secret` benar, kosong saat edit = tidak berubah), `TestSlugify` (lowercase, spasi→`-`, simbol dibuang, bentrok `-2`), `TestCameraKeyPerServer` (key sama di dua server diterima, di server yang sama ditolak), `TestPersonKeyBackfill` (migrasi v5 mengisi key dari nama, bentrok diberi akhiran), `TestPersonKeyRename` (ganti nama tidak mengubah key), `TestPersonKeyDuplicate` (API 409 `key already exists`, dashboard `?error=key`), `TestPromoteRequiresKey` (promote tanpa key → 422/redirect error, dengan key → person punya key), `TestAuditOnCRUD` (create/update/delete person, termasuk origin `allowed_origins`, server, kamera, api key, setting menghasilkan baris audit dengan action & last_data benar), `TestAuditSkipsCLI` (learn tidak menulis audit), `TestCamerasJSONRoute` (`/cctv/servers/{id}/cameras` mengembalikan id/key/name/format), `TestAuditNoOperationalTables` (identify_logs/identify_reviews/cctv_callbacks/vectors tidak menghasilkan audit), `TestAuditFilter` (filter table/action), `TestAuditPrune` (> 90 hari dihapus), `TestAuditSanitized` (`password_enc`, `callback_secret_enc`, `dashboard_password_hash`, `api_keys.hash` menjadi `***` di `last_data`), `TestLearnKeyOptional` (`learn` tanpa `--key` → key dari `slug(name)`, bentrok diberi akhiran; `--key` menimpa hasil otomatis), `TestCCTVCallback` (enqueue menghasilkan baris pending, body objek dengan `faces` array, signature benar, tanpa callback_url tidak membuat baris), `TestCCTVWorkerRetry` (gagal 2x lalu sukses pada percobaan ke-3 → status `sent`, attempts 3), `TestCCTVWorkerFailed` (gagal 3x → status `failed`, tidak ada percobaan ke-4), `TestCCTVCallbackPrune` (sent/failed > 7 hari dihapus, pending tetap), `TestCCTVCallbackClaim` (dua klaim berurutan: yang kedua gagal / rowsAffected 0), `TestCCTVCallbackStaleSending` (baris `sending` > 1 menit kembali ke `pending`), `TestCCTVCallbackRetryOn4xx` (400 tetap diulang sampai 3x), `TestCCTVCallbackEmptyURL` (URL kosong → `failed`, attempts tetap 0), `TestCCTVCallbackRetryFailed` (failed → pending, attempts 0, payload/`captured_at` tidak berubah), `TestCCTVCallbackPayloadCap` (matches > `stream_max_faces` dipotong), `TestCCTVCallbackPhoto` (foto = frame deteksi ditulis ke `storage/photos/cctv/`, body keluar berisi `photo` data URI, `photo_path` tidak pernah muncul di body), `TestCCTVCallbackPhotoFileMissing` (`photo_path` ada tapi file hilang → body tanpa `photo` + `photo_dropped: true`, tidak gagal), `TestCCTVCallbackPhotoServed` (`GET /cctv/callbacks/{id}/photo` mengembalikan JPEG; 404 setelah `sent`), `TestCCTVCallbackSentByWorker` (`MarkCCTCallbackSent` mengubah payload tanpa `photo_path`; worker menghapus file setelah commit, gagal hapus hanya di-log), `TestCCTVCallbackPruneDeletesFiles` (prune menghapus baris dan filenya), `TestCCTVCallbackList` (halaman per server hanya memuat baris server itu; filter status; payload ringkas), `TestCCTVCallbackView` (JSON per id memuat `photo_url` dan **tidak** memuat base64/`photo_path`), `TestCCTVCallbackRetryOne` (satu baris failed → pending), `TestCCTVCallbackPhotoDropped` (setelah `sent`, payload tanpa `photo_path` dan `photo_dropped: true` di level atas), `TestCCTVCallbackServerCascade` (hapus server menghapus kamera + callbacks termasuk pending), `TestCCTVCallbackCameraDelete` (hapus kamera menghapus callback `pending`/`failed` miliknya, baris `sent` kamera itu tetap ada), `TestCCTVCallbackFilterStatus` (filter `?status=` hanya mengembalikan status itu), `TestCCTVPageRequiresServer` (tanpa `?server=` tidak ada tabel; dengan server hanya kamera server itu), `TestDatasetShowsKeyColumn` (kolom Key muncul di datatable Dataset), `TestCCTVDetectResolutionSetting` (validasi dropdown `320x240|640x480|1280x720`, default 640x480), `TestTabsRender` (markup tab memakai `data-tabs`/`data-panel`, `aria-selected` benar, `role=tab`/`tabpanel` + `aria-controls`), `TestTabsKeyboard` (ArrowLeft/Right/Home/End memindah fokus + panel; Vitest/jsdom), `TestCCTVStreamURLBuilder` (URL RTSP dari camera+server dipakai untuk ffmpeg), `TestCCTVStreamCodecGuard` (kodec non-H264 → pesan error, tanpa transcode), `TestCCTVStreamSessionLimit` (sesi kedua ditolak dengan `Stop the current stream first`), `TestCCTVStreamLogOnce` (satu baris `identify_logs` per sesi, `source='cctv'`, `request_id` = id sesi), `TestCCTVStreamUnreachable` (kamera mati → `Camera unreachable`, tanpa retry), `TestCCTVCallbackRequiresMatch` (frame hanya UNKNOWN → tidak ada baris outbox; frame MATCH+UNKNOWN → 1 baris dengan 2 `faces`), `TestCCTVCallbackCooldown` (wajah sama 3 frame beruntun → 1 baris; 2 orang berbeda → 2 baris; setelah 10s wajah sama boleh lagi), `TestCCTVCallbackWorkerParallel` (4 target lambat diproses bersamaan: total waktu < 4x timeout), `TestCCTVCallbackBoxScaled` (box = koordinat pada frame deteksi/photo, bukan koordinat frame asli kamera), `TestMigrateV4ToV5` dan `TestMigrateV3ToV5` (tabel lama utuh, tabel CCTV ada dan tidak bersufiks `__v4`, `user_version=5`).
 - E2E: `/cctv` aksi `Callbacks` membuka `/cctv/servers/{id}/callbacks` dan hanya memuat baris server itu; klik `View` menampilkan JSON payload; `/documentation` terbuka dari sidebar dan memuat judul bagian utama; sidebar memuat CCTV; `/cctv` tambah server, `/cctv/cameras` tambah kamera; URL tersamarkan (tidak ada password di HTML); Test menghasilkan toast (OK/unreachable keduanya diterima); Delete kamera & server; assert tidak ada `nav-group-start` dan `marginTop` semua item = 0.
 
 ```mermaid
@@ -616,6 +615,10 @@ flowchart TD
     F7a --> F9["F9 — Tab gaya browser"]
     F8a["F8a — Audit log + /audit"]
     F8b["F8b — CLI learn --key"]
+    F1 --> F8a
+    F3 --> F8b
+    F8a --> F8
+    F8b --> F8
     F9 --> F10["F10 — Playground CCTV stream"]
     F10 --> F8
 
@@ -623,9 +626,9 @@ flowchart TD
     class F0,F1,F2,F3,F4,F5,F6,F7,F7a,F8a,F8b,F9,F10,F8 todo
 ```
 
-## 3.9 Pekerjaan pendukung: pisahkan kode migrasi ke `internal/store/migration.go`
+### 3.10 Pekerjaan pendukung: pisahkan kode migrasi ke `internal/store/migration.go`
 
-- Saat ini seluruh kode skema+migrasi berada di `internal/store/store.go`: `schemaVersion` (baris 18), `schemaV4` (124–340), `migrate()`, `createSchema()`, `migrateLegacy()` (104–341) — bercampur dengan CRUD (persons, vectors, reviews, api_keys, logs, settings, 375–1058).
+- Saat ini seluruh kode skema+migrasi berada di `internal/store/store.go`: `schemaVersion` (baris 18), `schemaV4` (124–180), `migrate()` (106–122), `createSchema()` (182–195), `migrateLegacy()` (197–340) — bercampur dengan CRUD (persons, vectors, reviews, api_keys, logs, settings, 342–1058).
 - Pekerjaan CCTV (F1) akan mengubah **tepat** bagian itu (schemaVersion 5, tabel baru, daftar rename di `migrateLegacy`). Memisahkan dulu membuat perubahan itu terkonsentrasi di satu file.
 
 Rencana pemisahan:
@@ -665,7 +668,7 @@ Rencana pemisahan:
 6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan mengirimnya paralel (maks 4); dispatcher memakai **cooldown 10 detik per `(camera, person)`** sehingga orang yang berdiri lama tidak menghasilkan puluhan callback. Throttle per kamera global belum ada — tambahkan bila masih terlalu ramai.
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
 6b. **Dua worker paralel**: diklaim dengan CAS (`pending` → `sending`). Baris `sending` yang menggantung > 1 menit dikembalikan ke `pending`; risiko sisa: callback bisa terkirim dua kali bila proses mati tepat setelah POST berhasil (at-least-once) → penerima sebaiknya idempoten.
-6o3. **Audit menambah tulis per operasi**: satu baris `audit_log` per create/update/delete; `last_data` menyimpan snapshot JSON (bisa memuat data pribadi). Mitigasi: hanya tabel master, retensi 90 hari, dan **disanitasi**: `password_enc`, `callback_secret`, `dashboard_password_hash`, serta `api_keys.hash` diganti `***`.
+6o3. **Audit menambah tulis per operasi**: satu baris `audit_log` per create/update/delete; `last_data` menyimpan snapshot JSON (bisa memuat data pribadi). Mitigasi: hanya tabel master, retensi 90 hari, dan **disanitasi**: `password_enc`, `callback_secret_enc`, `dashboard_password_hash`, serta `api_keys.hash` diganti `***`.
 6o3a. **Tanpa kolom `actor`**: audit tidak bisa membedakan perubahan dari dashboard, API, atau CLI. Diterima demi menyimpan signature store tetap sederhana. Bila nanti perlu, tambahkan kolom `actor` + parameter context.
 6o5. **Operator harus mengingat key**: key wajib di dashboard, API, dan promote sehingga alur cepat jadi lebih lambat; **CLI `learn` dikecualikan** (key otomatis dari slug). Diterima karena integrasi butuh penanda stabil.
 6o4. **CLI `--key` opsional**: `learn` tanpa flag tetap jalan dengan key otomatis dari `slug(name)` (bentrok `-2`, slug kosong `key-<8 char id>`); `--key name=slug` menimpa. Tidak ada breaking untuk `learn.sh` maupun skrip pihak ketiga. Konsekuensi: key hasil learn bisa berbeda dari yang diinginkan dan **tidak** bisa diubah massal — perbaikan lewat form edit/API per person.
@@ -744,6 +747,9 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5o12. **Masking URL ikut menyamarkan query string** (`?***`) selain userinfo, termasuk di pesan error ffprobe.
 5o13. **ffmpeg/ffprobe dicek saat boot** dengan `exec.LookPath` dan hasilnya di-log sebagai peringatan; aplikasi tetap jalan, error detail muncul di Test/Start.
 5o17. **`/ws/stream/cctv?camera=<id>`**: kamera dipilih lewat query param; klien mengirim `offer`/`ice` seperti stream browser, server memvalidasi kamera sebelum `answer`.
+5o18. **Passthrough H264 memakai UDP loopback**: ffmpeg `-f rtp rtp://127.0.0.1:<port>` → server baca socket → `TrackLocalStaticRTP`; tanpa parsing SDP/re-packetize, socket ditutup saat Stop.
+5o19. **Callback aktif di F10** (bukan PLAN terpisah): deteksi CCTV yang MATCH memanggil `notifyCCTV`.
+5o20. **Store tidak menghapus file**: `MarkCCTCallbackSent(id)` hanya DB; worker menghapus `photo_path` setelah commit (konsisten dengan `PruneCCTCallbacks`).
 5o16. **`storage/photos/cctv/` dibuat saat boot**: `store.Open` (atau wiring) menambahkan direktori itu bersama `database/`, `photos/`, `models/`; dispatcher tidak bergantung pada `MkdirAll` per kejadian.
 5r. **Stream bertingkat**: tab luar `Identify | Stream`; di dalam `Stream` ada `WebRTC | CCTV`.
 5s. **CCTV diputar lewat WebRTC passthrough H264** (`ffmpeg -c:v copy` → pion), bukan transcode; codec non-H264 ditolak dengan pesan.
@@ -782,7 +788,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 6. **Kredensial tidak pernah keluar**: tidak ada di DTO/JSON/HTML/log; kolom URL di tabel disamarkan (`rtsp://***:***@host:554/...`).
 7. **Edit tersedia** untuk server dan kamera. Pada form edit server, `password` kosong berarti **tidak diubah** (form tidak pernah menampilkan nilai lama).
 8. **Nama kamera unik per server** (`UNIQUE (server_id, name)`), bukan unik global; nama server tetap unik global.
-9. **Callback pada PLAN ini hanya dispatcher + test**, belum dipanggil pipeline. Wiring ingest RTSP → deteksi → `notifyCCTV` dibuat pada PLAN terpisah.
+9. **Callback aktif di F10**: stream CCTV → deteksi → `matchFace` → `notifyCCTV` (cooldown 10s per kamera+person) → outbox. Dispatcher + worker diuji `httptest` sebelum wiring.
 10. **Dua halaman terpisah**: `/cctv` (servers) dan `/cctv/cameras` (cameras). Tidak ada dua datatable dalam satu halaman, sehingga `page`/`per_page`/`q`/`format=json` tetap standar.
 11. **URL non-RTSP wajib `url_override`**: RTMP/HTTP/HLS tidak dibangun otomatis; menyimpan tanpa override ditolak `?error=url`.
 12. **Password bisa dikosongkan**: lewat `Use credentials` yang dimatikan (lihat #16); password kosong tanpa mematikan checkbox berarti tidak diubah.
@@ -932,7 +938,7 @@ flowchart TD
 12. **`make swagger` adalah prasyarat build** selama `docs/` masih gitignored; dicatat di README/AGENTS bila belum.
 13. **Package `models/` tetap** (aset dlib `go-face`), bukan bagian sistem model yang dibongkar.
 14. **Tidak ada pekerjaan `time.Sleep`**: master sudah bersih dari `time.Sleep` di test; aturan "jangan pakai time.Sleep" cukup dijaga.
-15. **Urutan & penomoran**: §7 (G0–G10) → §8 (H0–H5) → §4 CCTV (F0–F8). Perintah eksekusi menyebut huruf fasenya (`kerjakan G3 PLAN.md`, `kerjakan H2 PLAN.md`).
+15. **Urutan & penomoran**: §7 (G0–G10) → §8 (H0–H6) → §4 CCTV (F0–F8). Perintah eksekusi menyebut huruf fasenya (`kerjakan G3 PLAN.md`, `kerjakan H2 PLAN.md`).
 16. **`/verify` memakai limiter identify** (`id:` + `clientIP`, `identify_rate_limit_per_min`), bukan setting rate limit baru.
 17. **Vektor lama tidak dinormalisasi ulang** setelah EXIF: hanya jalur baru (enroll/identify/review) yang memakai `Normalize`; vektor lama dibiarkan, re-enroll manual bila perlu.
 18. **Satu fase = satu commit** untuk §4 maupun §7; jangan menggabungkan beberapa fase dalam satu commit.
@@ -950,6 +956,9 @@ flowchart TD
 | `internal/api/` berisi `static/` dan `templates/` (§6.9) | Keduanya **tidak ada**; template & aset asli di `web/public/` | H5 (revisi §6.9) |
 | `docs/` = “hasil swag init (di-commit)” (§6.9) | `/docs` ada di `.gitignore`, **0 file terlacak**; dibuat dengan `make swagger` | G10 (revisi §6.9) |
 | “Security default aman: … CSP ketat …” (§7.2) | **Tidak ada** header CSP/nosniff/HSTS di kode | G6 (revisi §7.2) |
+| `identify_logs.source` = `api \| dashboard \| playground` (§3 ERD) | Kode juga menulis `source='stream'` (`internal/api/stream.go:546`) | F10 (tambah `cctv`) + H5 (revisi §3) |
+| “Jumlah test saat ini: **48 fungsi** Go” (§6.8) | **59 fungsi** (`grep -c '^func Test'` atas 10 file test), dan rincian 48 itu sendiri berjumlah 50 | H5 (revisi §6.8; rincian per fase dicatat H1/H2) |
+| “Tanpa person → pesan ‘Belum ada person’” (§6.5b) | UI berbahasa Inggris: tombol `Add person` (`web/public/templates/views/app/evaluate.html:7`) | H5 (revisi §6.5b) |
 
 Aturan: revisi tetap memakai bentuk snapshot poin 1–7, tanpa entri bertanggal, dan wajib lolos R1–R5.
 

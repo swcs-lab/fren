@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,9 +75,59 @@ type Stats struct {
 	Unknown7d int
 }
 
-type Store struct {
-	db *sql.DB
+// countedDB menghitung error DB untuk metrik db_errors_total.
+type countedDB struct {
+	*sql.DB
+	errs atomic.Int64
 }
+
+type countedRow struct {
+	*sql.Row
+	errs *atomic.Int64
+}
+
+func (r *countedRow) Scan(dest ...any) error {
+	err := r.Row.Scan(dest...)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		r.errs.Add(1)
+	}
+	return err
+}
+
+func (d *countedDB) Query(query string, args ...any) (*sql.Rows, error) {
+	rows, err := d.DB.Query(query, args...)
+	if err != nil {
+		d.errs.Add(1)
+	}
+	return rows, err
+}
+
+func (d *countedDB) QueryRow(query string, args ...any) *countedRow {
+	return &countedRow{Row: d.DB.QueryRow(query, args...), errs: &d.errs}
+}
+
+func (d *countedDB) Exec(query string, args ...any) (sql.Result, error) {
+	res, err := d.DB.Exec(query, args...)
+	if err != nil {
+		d.errs.Add(1)
+	}
+	return res, err
+}
+
+func (d *countedDB) Begin() (*sql.Tx, error) {
+	tx, err := d.DB.Begin()
+	if err != nil {
+		d.errs.Add(1)
+	}
+	return tx, err
+}
+
+type Store struct {
+	db *countedDB
+}
+
+// DBErrors mengembalikan jumlah error DB sejak proses start.
+func (s *Store) DBErrors() int64 { return s.db.errs.Load() }
 
 // Open membuka DB, membuat folder, dan menjalankan migrasi.
 func Open(dbPath, photosDir, modelsDir string) (*Store, error) {
@@ -93,7 +144,7 @@ func Open(dbPath, photosDir, modelsDir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: &countedDB{DB: db}}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err

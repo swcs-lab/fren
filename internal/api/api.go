@@ -70,6 +70,7 @@ func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
 		hub:      newWSHub(),
 		streams:  newStreamSessions(),
 	}
+	s.metrics.dbErrors = st.DBErrors
 	if cfg.MaxConcurrentID > 0 {
 		s.sem = make(chan struct{}, cfg.MaxConcurrentID)
 	}
@@ -221,11 +222,12 @@ func (l *rateLimiter) allow(key string, limit int) bool {
 }
 
 type metrics struct {
-	mu      sync.Mutex
-	m       map[string]int64
-	buckets []int64
-	count   int64
-	sum     float64
+	mu       sync.Mutex
+	m        map[string]int64
+	buckets  []int64
+	count    int64
+	sum      float64
+	dbErrors func() int64
 }
 
 var durationBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}
@@ -259,6 +261,9 @@ func (m *metrics) handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	for k, v := range m.m {
 		_, _ = fmt.Fprintf(w, "# TYPE %s counter\n%s %d\n", strings.Split(k, "{")[0], k, v)
+	}
+	if m.dbErrors != nil {
+		_, _ = fmt.Fprintf(w, "# TYPE db_errors_total counter\ndb_errors_total %d\n", m.dbErrors())
 	}
 	_, _ = fmt.Fprintf(w, "# TYPE identify_duration_seconds histogram\n")
 	for i, le := range durationBuckets {
@@ -336,14 +341,14 @@ func (s *Server) Routes() http.Handler {
 	return s.recoverer(s.requestID(s.securityHeaders(s.cors(s.logging(mux)))))
 }
 
-func (s *Server) logging(next http.Handler) http.Handler {
+func (s *Server) logging(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		reqBody := &countingBody{rc: r.Body}
 		r.Body = reqBody
 		rw := &statusWriter{ResponseWriter: w}
 
-		next.ServeHTTP(rw, r)
+		mux.ServeHTTP(rw, r)
 
 		if strings.HasPrefix(r.URL.Path, "/static/") {
 			return
@@ -352,6 +357,14 @@ func (s *Server) logging(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
+		route := "other"
+		if _, pattern := mux.Handler(r); pattern != "" {
+			if i := strings.LastIndex(pattern, " "); i >= 0 {
+				pattern = pattern[i+1:]
+			}
+			route = pattern
+		}
+		s.metrics.inc(fmt.Sprintf("http_requests_total{method=%q,route=%q,code=%q}", r.Method, route, strconv.Itoa(status)))
 
 		// GET
 		// PUT
@@ -1143,6 +1156,7 @@ func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 	out := make([]dto.Face, 0, len(dets))
 	results := make([]identifyDTO, 0, len(dets))
 	for _, d := range dets {
+		s.metrics.inc("identify_faces_total")
 		res := s.matchFace(d.Descriptor[:], "api", reqID(r))
 		results = append(results, res)
 		out = append(out, dto.Face{

@@ -108,7 +108,7 @@ Dokumen kerja (draft diskusi). Keadaan repo sekarang ada di `WALKTHROUGHS.md` (s
    - Ikut dikirim di body callback sebagai `person_key`, `server_key`, `camera_key`.
    - **Kolom `Key` tampil di datatable**: Dataset (setelah Name), CCTV servers, dan Cameras — supaya bisa diaudit tanpa membuka form edit.
 10. **Halaman CCTV Callback** (`GET /cctv/servers/{id}/callbacks`): datatable read-only berisi `Created`, `Status`, `Attempts`, `Next attempt`, `Last error`, `Payload` (ringkas: jumlah wajah + nama orang), aksi **View** untuk melihat payload JSON lengkap (dialog/`<details>`), dan **Retry** per baris `failed`. Di halaman ini juga ada tombol `Retry failed` untuk server tersebut.
-11. **Audit log terpusat**: satu tabel `audit_log` mencatat create/update/delete untuk **data master**: `persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`. Tabel operasional (`identify_logs`, `identify_reviews`, `cctv_callbacks`, `vectors`) **tidak** dicatat.
+11. **Audit log terpusat**: satu tabel `audit_log` mencatat create/update/delete untuk **data master**: `persons`, `cctv_servers`, `cctv_cameras`, `api_keys`, `settings`. Tabel operasional (`identify_logs`, `identify_reviews`, `cctv_callbacks`, `vectors`) **tidak** dicatat.
     - Kolom: `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON snapshot), `record_at`.
     - Retensi **90 hari**, dipangkas scheduler harian 04:00.
     - Halaman **`/audit`** (sesi): datatable read-only dengan filter `table_name` + `action`, kolom `Recorded`, `Table`, `Action`, `Record`, `Data` (View JSON).
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS cctv_servers (
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS cameras (
+CREATE TABLE IF NOT EXISTS cctv_cameras (
   id            VARCHAR(36) PRIMARY KEY,              -- UUIDv7
   server_id     VARCHAR(36) NOT NULL REFERENCES cctv_servers(id) ON DELETE CASCADE,
   name          VARCHAR(64) NOT NULL,
@@ -167,20 +167,20 @@ CREATE TABLE IF NOT EXISTS cctv_callbacks (
 
 CREATE TABLE IF NOT EXISTS audit_log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  table_name  VARCHAR(32) NOT NULL,                   -- persons | cctv_servers | cameras | api_keys | settings
+  table_name  VARCHAR(32) NOT NULL,                   -- persons | cctv_servers | cctv_cameras | api_keys | settings
   table_id    VARCHAR(64) NOT NULL,                    -- id baris (settings: key)
   action      VARCHAR(16) NOT NULL,                    -- create | update | delete
   last_data   TEXT NOT NULL DEFAULT '',                -- JSON snapshot sesudah perubahan (delete: sebelum hapus)
   record_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS cameras_server ON cameras(server_id);
+CREATE INDEX IF NOT EXISTS cctv_cameras_server ON cctv_cameras(server_id);
 CREATE INDEX IF NOT EXISTS audit_log_record ON audit_log(record_at);
 CREATE INDEX IF NOT EXISTS audit_log_table ON audit_log(table_name, action);
 CREATE INDEX IF NOT EXISTS cctv_callbacks_due ON cctv_callbacks(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS cctv_callbacks_created ON cctv_callbacks(created_at);
 CREATE INDEX IF NOT EXISTS cctv_callbacks_camera ON cctv_callbacks(camera_id);
-CREATE INDEX IF NOT EXISTS cameras_created ON cameras(created_at);
+CREATE INDEX IF NOT EXISTS cctv_cameras_created ON cctv_cameras(created_at);
 CREATE INDEX IF NOT EXISTS cctv_servers_created ON cctv_servers(created_at);
 ```
 
@@ -191,7 +191,7 @@ erDiagram
     persons ||--o{ identify_logs : "logged"
     api_keys ||--o{ identify_logs : "dipakai"
     identify_reviews ||--o{ identify_logs : "melahirkan"
-    cctv_servers ||--o{ cameras : "memiliki"
+    cctv_servers ||--o{ cctv_cameras : "memiliki"
     cctv_servers ||--o{ cctv_callbacks : "antrean callback"
 
 
@@ -271,7 +271,7 @@ erDiagram
         DATETIME created_at
         DATETIME updated_at
     }
-    cameras {
+    cctv_cameras {
         VARCHAR(36) id PK
         VARCHAR(36) server_id FK "ON DELETE CASCADE"
         VARCHAR(64) name "UNIQUE(server_id, name), case-insensitive"
@@ -283,7 +283,7 @@ erDiagram
     }
     audit_log {
         INTEGER id PK
-        VARCHAR(32) table_name "persons | cctv_servers | cameras | api_keys | settings"
+        VARCHAR(32) table_name "persons | cctv_servers | cctv_cameras | api_keys | settings"
         VARCHAR(64) table_id "id baris; settings pakai key"
         VARCHAR(16) action "create | update | delete"
         TEXT last_data "snapshot JSON"
@@ -293,12 +293,12 @@ erDiagram
 
 Catatan migrasi:
 - `schemaVersion` 4 → **5**.
-- DB baru: `createSchema()` memuat **empat** tabel baru (`cctv_servers`, `cameras`, `cctv_callbacks`, `audit_log`) + index-nya (konstanta skema diperluas; isinya menjadi definisi v5).
-- DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cameras/cctv_callbacks/audit_log` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
-- **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cameras`/`cctv_callbacks` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
-- **Backfill `key`** (bagian dari migrasi v5): untuk `persons` (ALTER + unique index), dan untuk baris lama `cctv_servers`/`cameras` bila ada (tabel baru, jadi biasanya kosong). Aturan slug: lowercase, non-`[a-z0-9]` → `-`, buang `-` di ujung, maks 64; bentrok → `-2`, `-3`, dst. Bila slug kosong → `key-<8 char id>`.
+- DB baru: `createSchema()` memuat **empat** tabel baru (`cctv_servers`, `cctv_cameras`, `cctv_callbacks`, `audit_log`) + index-nya (konstanta skema diperluas; isinya menjadi definisi v5).
+- DB v4 yang ada: `migrate()` mendapat cabang baru — bila `v < 5` **dan** tabel `persons` sudah ada → `CREATE TABLE IF NOT EXISTS cctv_servers/cctv_cameras/cctv_callbacks/audit_log` + index, lalu `PRAGMA user_version = 5`. **Tanpa rebuild**, data lama tidak disentuh.
+- **Jebakan yang wajib ditangani**: `migrateLegacy()` (jalur v1/v3) membangun semua tabel dari konstanta skema dengan sufiks `__v4`, lalu me-rename **hanya** daftar tetap `persons, vectors, api_keys, identify_reviews, identify_logs, settings` (`store.go:308`). Kalau `schemaV5`/`createOnly` sudah memuat `cctv_servers`/`cctv_cameras`/`cctv_callbacks` tetapi daftar rename tidak diperbarui, tabel baru tertinggal sebagai `cctv_servers__v4` → aplikasi error "no such table". Wajib: masukkan kedua nama ke daftar drop/rename, **atau** buat kedua tabel baru setelah blok rename. Ditutup test migrasi dari DB v3.
+- **Backfill `key`** (bagian dari migrasi v5): untuk `persons` (ALTER + unique index), dan untuk baris lama `cctv_servers`/`cctv_cameras` bila ada (tabel baru, jadi biasanya kosong). Aturan slug: lowercase, non-`[a-z0-9]` → `-`, buang `-` di ujung, maks 64; bentrok → `-2`, `-3`, dst. Bila slug kosong → `key-<8 char id>`.
 - Batas ditegakkan di kode: `name` 1–64, `key` slug 1–64 (regex `^[a-z0-9]+(-[a-z0-9]+)*$`), `format` ∈ empat nilai, **`host` 1–255 tanpa skema/port/path** (hostname, IPv4, atau IPv6 tanpa bracket; tolak `://`, `/`, `@`, spasi, `?`, `#`; URL dibangun dengan `net.JoinHostPort`), `port` 1–65535, `path` ≤ 255 (tanpa `://`, tanpa garis miring di depan), `url_override` ≤ 512 dan skemanya cocok dengan `format`, `callback_url` hanya `http`/`https`.
-- **Hapus kamera**: `cctv_callbacks` tidak memakai FK ke `cameras` (supaya baris `sent` tetap jadi riwayat), jadi `DeleteCamera` **wajib** menghapus baris `pending`/`sending`/`failed` dengan `camera_id` itu dalam transaksi yang sama; baris `sent` dibiarkan.
+- **Hapus kamera**: `cctv_callbacks` tidak memakai FK ke `cctv_cameras` (supaya baris `sent` tetap jadi riwayat), jadi `DeleteCamera` **wajib** menghapus baris `pending`/`sending`/`failed` dengan `camera_id` itu dalam transaksi yang sama; baris `sent` dibiarkan.
 
 ### 3.1a Settings resolusi deteksi CCTV
 - Key baru di tabel `settings` (**bukan perubahan skema**, hanya baris):
@@ -403,7 +403,7 @@ Catatan migrasi:
   6. **CCTV** — buat server (name, **key**, host/port, `Use credentials` opsional — hanya bila `JWT_SECRET` disetel, callback URL + secret), tambah kamera, Test dengan ffprobe, arti pesan error; catatan bahwa selama sesi hidup password RTSP terlihat di daftar proses host (pakai host single-user/container).
   6a. **CCTV Callback** — format body (satu objek dengan array `faces`, field per wajah, `photo`), header `X-Sawang-Signature` beserta contoh verifikasi HMAC, retry 3x jeda 5 detik, halaman `/cctv/servers/{id}/callbacks` (View/Retry, filter status).
   7. **API** — `X-API-Key` lewat menu API Keys, contoh `curl` untuk `/api/v1/identify` dan `/api/v1/identify/faces`, bentuk respons.
-  7a. **Audit** — apa yang dicatat (`persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`), retensi 90 hari, dan cara memfilter `table`/`action` di `/audit`.
+  7a. **Audit** — apa yang dicatat (`persons`, `cctv_servers`, `cctv_cameras`, `api_keys`, `settings`), retensi 90 hari, dan cara memfilter `table`/`action` di `/audit`.
   8. **Troubleshooting** — `Camera unreachable` (cek host/port/path), `ffprobe not installed`, `credentials unreadable` (JWT_SECRET berubah).
 - Tanpa JS khusus; cukup htmx nav seperti halaman lain.`
 - `menuDescriptions["cctv"] = "Manage CCTV servers, their cameras, and match callbacks."`
@@ -593,7 +593,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 - `views/app/cctv-cameras.html`: **pemilih server** di atas (`?server=<id>`); tanpa server → pesan `Select a server to see its cameras` + tautan ke `/cctv`. Setelah server dipilih: form (`server` terisi, `name`, **`key`**, `format`, `path`, `URL override`) + datatable (`Name`, `Key`, `Format`, `URL (masked)`, `Added`, aksi Edit/Test/Delete).
 - `views/app/cctv-servers-edit.html` & `cctv-cameras-edit.html`: form edit (server tanpa kamera; kamera tanpa blok server).
 - `views/app/documentation.html`: halaman panduan (§3.5a).
-- `views/app/audit.html`: datatable (`Recorded`, `Table`, `Action`, `Record`, `Data` dengan aksi `View` → **pretty JSON read-only** di `<pre>`, tanpa editor), filter `table` (dropdown: all/persons/cctv_servers/cameras/api_keys/settings) dan `action` (all/create/update/delete), EmptyText `No audit entries yet.`
+- `views/app/audit.html`: datatable (`Recorded`, `Table`, `Action`, `Record`, `Data` dengan aksi `View` → **pretty JSON read-only** di `<pre>`, tanpa editor), filter `table` (dropdown: all/persons/cctv_servers/cctv_cameras/api_keys/settings) dan `action` (all/create/update/delete), EmptyText `No audit entries yet.`
 - Sidebar: item **Audit** setelah **Origins**, sebelum **Settings** (ikon list/clock).
 - Sidebar: item **CCTV** setelah Dataset; tombol **Documentation** di atas Logout.
 - CSS: hapus `.nav-group-start` beserta kelasnya di template.
@@ -604,7 +604,7 @@ ok = hmac.compare_digest(provided, "sha256=" + expected)
 
 ```mermaid
 flowchart TD
-    F0["F0 — Pisahkan migrasi ke migration.go"] --> F1["F1 — Skema v5: cctv_servers + cameras, migrasi aditif, test"]
+    F0["F0 — Pisahkan migrasi ke migration.go"] --> F1["F1 — Skema v5: cctv_servers + cctv_cameras, migrasi aditif, test"]
     F1 --> F2["F2 — auth: AES-GCM Encrypt/DecryptSecret + test"]
     F2 --> F3["F3 — Store CRUD server & kamera (cascade) + test"]
     F3 --> F4["F4 — Handler/route /cctv + URL builder + validasi"]
@@ -641,7 +641,7 @@ Rencana pemisahan:
 **Urutan lintas bagian: §7 (G0–G10) → §8 (H0–H6, refactor SOLID) → fase CCTV di bawah ini** — §7 tidak menyentuh skema, dan semaphore/EXIF yang ditambahkannya sudah dipakai jalur CCTV; §8 menyiapkan struktur file sebelum CCTV menambah file baru. **Satu fase = satu commit** (`feat(api): G3 ...`, `refactor(api): H2 ...`, `feat(cctv): F4 ...`).
 
 - [ ] F0 — Pisahkan kode migrasi ke `internal/store/migration.go` (`schemaVersion`, konstanta skema, `migrate`, `createSchema`, `migrateLegacy`); rename `migrate_v4_test.go` → `migration_test.go`; **hapus direktori kosong `internal/dashboard/{static,templates}`**; `store.go` tinggal tipe + `Open`/`Close` + CRUD; tanpa perubahan perilaku
-- [ ] F1 — Skema v5 (+ `key` pada persons/server/cameras, `audit_log`, backfill slug) + settings `cctv_detect_resolution`: `cctv_servers` + `cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5` + `TestPersonKeyBackfill`
+- [ ] F1 — Skema v5 (+ `key` pada persons/server/cameras, `audit_log`, backfill slug) + settings `cctv_detect_resolution`: `cctv_servers` + `cctv_cameras` + `cctv_callbacks` (FK cascade), migrasi aditif v4→v5, **perbaiki daftar drop/rename di `migrateLegacy()`**, index, `TestMigrateV4ToV5` + `TestMigrateV3ToV5` + `TestPersonKeyBackfill`
 - [ ] F2 — `internal/auth/secret.go`: AES-256-GCM `EncryptSecret`/`DecryptSecret` (kunci `sha256(JWT_SECRET)`), test roundtrip + kunci salah
 - [ ] F3 — Store: `key` di CreatePerson/UpdatePerson & CRUD CCTV (wajib, unik), `audit bool` di method yang mencatat audit, `CreateCCTCServerWithCamera` (transaksi), CRUD server & kamera termasuk **Update** (`UpdateCCTCServer`, `UpdateCamera`), `ListCameras` join nama server, `DeleteCallbacksByCamera` + `RetryCCTCallback`, cascade delete (server → kamera + callbacks; kamera → callback `pending`/`failed` + file), test
 - [ ] F4 — `api.go`/`handlers.go`: route `/cctv*` (list, create, edit, delete, test, **callbacks list/view/photo/retry**, cameras **wajib `?server=`**), validasi (`?error=…`), `menuDescriptions["cctv"]`, URL builder (`path`, kredensial opsional) + masking, auto-stop sesi CCTV saat kamera/server dihapus + test
@@ -660,7 +660,7 @@ Rencana pemisahan:
 2. **SSRF**: `callback_url` dan `host` diisi admin dan server melakukan request keluar. Mitigasi: hanya `http`/`https` untuk callback, hanya skema kamera yang dikenal, dashboard sesi tunggal, `127.0.0.1` sengaja diizinkan (dummy RTSP).
 3. **Test menggantung**: `exec.CommandContext` + timeout 5 detik, `Kill` saat timeout.
 4. **Migrasi**: menambah jalur aditif harus **tidak** memicu `migrateLegacy()` untuk DB v4; kalau salah, data bisa ter-rebuild. Ditutup `TestMigrateV4ToV5`.
-4a. **`migrateLegacy()` daftar rename tetap**: tabel baru (`cctv_servers`, `cameras`) harus ikut di drop/rename atau dibuat setelah rename, kalau tidak DB v1/v3 akan berakhir dengan tabel `*__v4` dan aplikasi error. Ditutup `TestMigrateV3ToV5` (data lama utuh + tabel CCTV ada).
+4a. **`migrateLegacy()` daftar rename tetap**: tabel baru (`cctv_servers`, `cctv_cameras`) harus ikut di drop/rename atau dibuat setelah rename, kalau tidak DB v1/v3 akan berakhir dengan tabel `*__v4` dan aplikasi error. Ditutup `TestMigrateV3ToV5` (data lama utuh + tabel CCTV ada).
 5. **Cascade**: hapus server menghapus kamera **dan semua baris `cctv_callbacks`** (termasuk `pending`). Dialog konfirmasi menyebut jumlah kamera + jumlah callback yang ikut terhapus.
 6. **Callback membanjiri target**: worker mengambil maksimal 10 baris per tick dan mengirimnya paralel (maks 4); dispatcher memakai **cooldown 10 detik per `(camera, person)`** sehingga orang yang berdiri lama tidak menghasilkan puluhan callback. Throttle per kamera global belum ada — tambahkan bila masih terlalu ramai.
 6a. **Outbox menumpuk**: bila backend tujuan mati permanen, baris `failed` tetap tersimpan hingga 7 hari. Mitigasi: prune harian + tampilkan jumlah `pending`/`failed` di halaman `/cctv` (opsional, ditunda bila tidak perlu).
@@ -752,7 +752,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5v. **Auto-stop**: pindah tab atau meninggalkan halaman menghentikan stream (WS/pc ditutup, ffmpeg dimatikan).
 5w. **Satu sesi stream total per identitas** (WebRTC atau CCTV); sumber kedua ditolak dengan `Stop the current stream first`.
 5y. **`key` (slug) pada person, server, kamera**: format `^[a-z0-9]+(-[a-z0-9]+)*$`, 1–64 char, **wajib diisi admin** di form tambah.
-5y0. **Uniqueness**: `persons.key` unik **global**; `cctv_servers.key` unik **global**; `cameras.key` unik **per server** (`UNIQUE(server_id, key)`) sehingga dua DVR boleh punya `front-door`. Penerima callback mencocokkan pasangan `(server_key, camera_key)`.
+5y0. **Uniqueness**: `persons.key` unik **global**; `cctv_servers.key` unik **global**; `cctv_cameras.key` unik **per server** (`UNIQUE(server_id, key)`) sehingga dua DVR boleh punya `front-door`. Penerima callback mencocokkan pasangan `(server_key, camera_key)`.
 5y3. **Wajib di kedua jalur**: dashboard dan `POST /api/v1/persons` (field `key`). Tanpa key → dashboard `?error=key`, API `400 key is required`.
 5y4. **Key bisa diubah** di form edit, dengan peringatan `Changing the key breaks existing integrations.`
 5z. **Rename `name` tidak mengubah `key`**; key hanya berubah bila admin mengubahnya sendiri di form edit.
@@ -761,7 +761,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5z12. **Key duplikat tidak pernah auto-akhiran**: dashboard `?error=key`, API `409 key already exists`, CLI gagal menyebut key bentrok.
 5z13. **Kartu review menampilkan `key` person** (bukan hanya nama).
 5z6. **CLI `learn` opsional `--key <name>=<slug>`** (berulang per person). Tanpa flag, key diturunkan dari `slug(name)` dengan aturan backfill 5z1; `--key` menimpa. `learn.sh` tidak diubah.
-5z7. **Satu tabel `audit_log` untuk semua data master** (`persons`, `cctv_servers`, `cameras`, `api_keys`, `settings`): kolom `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON snapshot **sesudah** perubahan; untuk `delete` = sebelum hapus), `record_at`. **Tidak ada `prev_data`** — halaman `/audit` menampilkan snapshot itu apa adanya (pretty JSON), tanpa diff. Tabel operasional tidak dicatat.
+5z7. **Satu tabel `audit_log` untuk semua data master** (`persons`, `cctv_servers`, `cctv_cameras`, `api_keys`, `settings`): kolom `table_name`, `table_id`, `action` (`create|update|delete`), `last_data` (JSON snapshot **sesudah** perubahan; untuk `delete` = sebelum hapus), `record_at`. **Tidak ada `prev_data`** — halaman `/audit` menampilkan snapshot itu apa adanya (pretty JSON), tanpa diff. Tabel operasional tidak dicatat.
 5z8. **Retensi audit 90 hari** + halaman `/audit` dengan filter `table` dan `action`; `last_data` disanitasi: `password_enc`, `callback_secret_enc`, `dashboard_password_hash`, dan `api_keys.hash` diganti `***`.
 5z9a. **Dua route kamera**: HTML `/cctv/cameras?server=<id>`, JSON dropdown `/cctv/servers/{id}/cameras`.
 5z9b. **CLI `learn` tidak menulis audit**; hanya dashboard & API.

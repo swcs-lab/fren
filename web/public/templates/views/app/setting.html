@@ -6,6 +6,7 @@
     <label class="row"><input type="checkbox" name="swagger" {{if .Swagger}}checked{{end}}> Swagger enabled</label>
     <label class="row"><input type="checkbox" name="auto_activate" {{if .AutoActivate}}checked{{end}}> Auto-activate new model after training</label>
     <label>Match threshold (0.1–1.0)<input name="threshold" value="{{.Threshold}}"></label>
+    <label>Verify threshold (0.1–1.0)<input name="verify_threshold" value="{{.VerifyThreshold}}"></label>
     <label>Login rate limit / minute<input name="login_limit" value="{{.LoginLimit}}"></label>
     <label>Identify rate limit / minute<input name="identify_limit" value="{{.IdentifyLimit}}"></label>
     <label>Log retention (days, 1–365)<input name="log_retention_days" value="{{.LogRetention}}"></label>

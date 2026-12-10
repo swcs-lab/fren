@@ -26,6 +26,12 @@ type Identify struct {
 	RequestID   string  `json:"request_id"`
 }
 
+type Verify struct {
+	Match     bool    `json:"match"`
+	Distance  float64 `json:"distance"`
+	Threshold float64 `json:"threshold"`
+}
+
 type Box struct {
 	X int `json:"x"`
 	Y int `json:"y"`

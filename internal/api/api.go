@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -277,6 +278,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("DELETE /api/v1/person/{id}", s.requireAPIKey(http.HandlerFunc(s.deletePerson)))
 	mux.Handle("GET /api/v1/person/{id}", s.requireAPIKey(http.HandlerFunc(s.getPerson)))
 	mux.Handle("PATCH /api/v1/person/{id}", s.requireAPIKey(http.HandlerFunc(s.patchPerson)))
+	mux.Handle("POST /api/v1/verify", s.requireAPIKey(http.HandlerFunc(s.verify)))
 	mux.Handle("POST /api/v1/person/{id}/images", s.requireAPIKey(http.HandlerFunc(s.addPersonImages)))
 	mux.Handle("POST /api/v1/identify", s.requireAPIKey(http.HandlerFunc(s.identify)))
 	mux.Handle("POST /api/v1/identify/faces", s.requireAPIKey(http.HandlerFunc(s.identifyFaces)))
@@ -896,6 +898,90 @@ func (s *Server) patchPerson(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toPersonDTO(p))
 }
 
+func faceDistance(a, b [128]float32) float64 {
+	var sum float64
+	for i := range a {
+		d := float64(a[i] - b[i])
+		sum += d * d
+	}
+	return math.Sqrt(sum)
+}
+
+// verify godoc
+// @Summary Verify two faces 1:1
+// @Description Compare two images, each with exactly one face, against verify_threshold.
+// @Tags identify
+// @Accept multipart/form-data
+// @Produce json
+// @Param image1 formData file true "first image (exactly one face)"
+// @Param image2 formData file true "second image (exactly one face)"
+// @Success 200 {object} dto.Verify
+// @Failure 400 {object} dto.Error
+// @Failure 401 {object} dto.Error
+// @Failure 422 {object} dto.Error
+// @Failure 429 {object} dto.Error
+// @Security ApiKeyAuth
+// @Router /verify [post]
+func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.allow("id:"+clientIP(r), s.intSetting("identify_rate_limit_per_min", 30)) {
+		w.Header().Set("Retry-After", "60")
+		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
+	img1, err := readUpload(w, r, "image1")
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, "invalid upload")
+		return
+	}
+	img2, err := readUpload(w, r, "image2")
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, "invalid upload")
+		return
+	}
+	desc1, err := s.verifyDescriptor(img1)
+	if err != nil {
+		s.fail(w, r, verifyErrorStatus(err), err.Error())
+		return
+	}
+	desc2, err := s.verifyDescriptor(img2)
+	if err != nil {
+		s.fail(w, r, verifyErrorStatus(err), err.Error())
+		return
+	}
+	distance := faceDistance(desc1, desc2)
+	threshold := s.thresholdVerify()
+	writeJSON(w, http.StatusOK, dto.Verify{Match: distance <= threshold, Distance: distance, Threshold: threshold})
+}
+
+var errImageTooLarge = errors.New("image is too large")
+
+func verifyErrorStatus(err error) int {
+	if errors.Is(err, errImageTooLarge) {
+		return http.StatusBadRequest
+	}
+	return http.StatusUnprocessableEntity
+}
+
+func (s *Server) verifyDescriptor(raw []byte) ([128]float32, error) {
+	var out [128]float32
+	w, h, err := imageSize(raw)
+	if err != nil {
+		return out, errors.New("file is not an image")
+	}
+	if w*h > maxPixels {
+		return out, errImageTooLarge
+	}
+	jpg, _, _, err := face.DecodeBytes(raw)
+	if err != nil {
+		return out, errors.New("file is not an image")
+	}
+	det, err := s.face.DetectSingle(jpg)
+	if err != nil {
+		return out, errors.New("exactly one face is required")
+	}
+	return det.Descriptor, nil
+}
+
 type identifyDTO = dto.Identify
 
 // identify godoc
@@ -1014,6 +1100,15 @@ func (s *Server) matchFace(desc []float32, _ string, requestID string) identifyD
 	}
 	s.metrics.inc("identify_status_" + status)
 	return identifyDTO{CandidateID: logPID, Match: match, PersonID: pid, Distance: dist, Status: status, RequestID: requestID}
+}
+
+func (s *Server) thresholdVerify() float64 {
+	v := s.settings.get("verify_threshold", "0.45")
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f <= 0.1 || f > 1 {
+		return 0.45
+	}
+	return f
 }
 
 func (s *Server) intSetting(key string, def int) int {

@@ -975,6 +975,7 @@ func (s *Server) pageSetting(w http.ResponseWriter, r *http.Request) {
 	data := s.base("Settings", "setting")
 	data["Swagger"] = s.swaggerEnabled()
 	data["Threshold"] = s.settings.get("match_threshold", "0.45")
+	data["VerifyThreshold"] = s.settings.get("verify_threshold", "0.45")
 	data["LoginLimit"] = s.settings.get("login_rate_limit_per_min", "5")
 	data["IdentifyLimit"] = s.settings.get("identify_rate_limit_per_min", "30")
 	data["PageSize"] = s.pageSize()
@@ -1017,6 +1018,12 @@ func (s *Server) saveSetting(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setting?error=threshold", http.StatusSeeOther)
 		return
 	}
+	verifyThreshold := r.FormValue("verify_threshold")
+	vf, err0 := strconv.ParseFloat(verifyThreshold, 64)
+	if err0 != nil || vf <= 0.1 || vf > 1 {
+		http.Redirect(w, r, "/setting?error=threshold", http.StatusSeeOther)
+		return
+	}
 	loginLimit, err1 := strconv.Atoi(r.FormValue("login_limit"))
 	idLimit, err2 := strconv.Atoi(r.FormValue("identify_limit"))
 	retention, err3 := strconv.Atoi(r.FormValue("log_retention_days"))
@@ -1051,7 +1058,7 @@ func (s *Server) saveSetting(w http.ResponseWriter, r *http.Request) {
 		auto = "true"
 	}
 	for k, v := range map[string]string{
-		"match_threshold": threshold, "login_rate_limit_per_min": strconv.Itoa(loginLimit),
+		"match_threshold": threshold, "verify_threshold": verifyThreshold, "login_rate_limit_per_min": strconv.Itoa(loginLimit),
 		"identify_rate_limit_per_min": strconv.Itoa(idLimit), "swagger_enabled": swagger,
 		"auto_activate_training": auto, "log_retention_days": strconv.Itoa(retention),
 		"stream_resolution": resolution, "stream_fps": strconv.Itoa(streamFPS),

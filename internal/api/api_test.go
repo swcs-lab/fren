@@ -2,7 +2,12 @@ package api
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
+	"image"
+	"image/draw"
+	"image/jpeg"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -1145,7 +1150,7 @@ func TestStreamSettingsValidation(t *testing.T) {
 	}
 
 	base := url.Values{
-		"threshold": {"0.45"}, "login_limit": {"5"}, "identify_limit": {"30"},
+		"threshold": {"0.45"}, "verify_threshold": {"0.45"}, "login_limit": {"5"}, "identify_limit": {"30"},
 		"log_retention_days": {"30"}, "stream_resolution": {"640x480"},
 		"stream_fps": {"5"}, "stream_max_faces": {"3"},
 	}
@@ -1419,5 +1424,219 @@ func TestPersonDetailAndPatch(t *testing.T) {
 	}
 	if p, err := st.GetPerson(aliceID); err != nil || p.Name != "ALICIA" {
 		t.Fatalf("nama akhir = %q %v", p.Name, err)
+	}
+}
+
+func multipartPairs(t *testing.T, a, b []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for name, data := range map[string][]byte{"image1": a, "image2": b} {
+		fw, err := mw.CreateFormFile(name, name+".img")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write(data)
+	}
+	_ = mw.Close()
+	return &buf, mw.FormDataContentType()
+}
+
+func sideBySideJPEG(t *testing.T, paths ...string) []byte {
+	t.Helper()
+	imgs := make([]image.Image, 0, len(paths))
+	width, height := 0, 0
+	for _, p := range paths {
+		f, err := os.Open(p) //nolint:gosec // fixture test
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, _, err := image.Decode(f)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		imgs = append(imgs, img)
+		width += img.Bounds().Dx()
+		if img.Bounds().Dy() > height {
+			height = img.Bounds().Dy()
+		}
+	}
+	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
+	x := 0
+	for _, img := range imgs {
+		draw.Draw(canvas, image.Rect(x, 0, x+img.Bounds().Dx(), img.Bounds().Dy()), img, image.Point{}, draw.Src)
+		x += img.Bounds().Dx()
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, canvas, &jpeg.Options{Quality: 92}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func blankJPEG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 200, 200)), &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// oversizedPNG membuat header PNG valid berukuran 10000x5000 (50 MP) tanpa data piksel.
+func oversizedPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], 10000)
+	binary.BigEndian.PutUint32(ihdr[4:], 5000)
+	ihdr[8], ihdr[9] = 8, 2 // bit depth 8, truecolor
+	writeChunk := func(typ string, data []byte) {
+		var length [4]byte
+		binary.BigEndian.PutUint32(length[:], uint32(len(data))) //nolint:gosec // chunk pendek
+		buf.Write(length[:])
+		buf.WriteString(typ)
+		buf.Write(data)
+		crc := crc32.NewIEEE()
+		_, _ = crc.Write([]byte(typ))
+		_, _ = crc.Write(data)
+		var sum [4]byte
+		binary.BigEndian.PutUint32(sum[:], crc.Sum32())
+		buf.Write(sum[:])
+	}
+	writeChunk("IHDR", ihdr)
+	writeChunk("IEND", nil)
+	return buf.Bytes()
+}
+
+func TestVerifyEndpoint(t *testing.T) {
+	srv, _, key, app := testServer(t)
+	post := func(a, b []byte, apiKey string) (int, string) {
+		t.Helper()
+		body, ct := multipartPairs(t, a, b)
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/verify", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", ct)
+		if apiKey != "" {
+			req.Header.Set("X-API-Key", apiKey)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(out)
+	}
+	load := func(p string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, p)) //nolint:gosec // fixture test
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	raffi1 := load("dataset/raffi-ahmad-1.png")
+	raffi3 := load("uji/raffi-ahmad-3.jpg")
+	maudy1 := load("dataset/maudy-ayunda-1.jpg")
+
+	if code, body := post(raffi1, raffi3, key); code != http.StatusOK || !strings.Contains(body, `"match":true`) {
+		t.Fatalf("verify match = %d %s", code, body)
+	}
+	if code, body := post(raffi1, maudy1, key); code != http.StatusOK || !strings.Contains(body, `"match":false`) {
+		t.Fatalf("verify no-match = %d %s", code, body)
+	}
+	if code, _ := post(raffi1, raffi3, ""); code != http.StatusUnauthorized {
+		t.Fatalf("verify tanpa key = %d", code)
+	}
+	if code, _ := post(blankJPEG(t), raffi1, key); code != http.StatusUnprocessableEntity {
+		t.Fatalf("verify 0 wajah = %d", code)
+	}
+	if code, _ := post(sideBySideJPEG(t, filepath.Join(root, "dataset", "raffi-ahmad-1.png"), filepath.Join(root, "dataset", "maudy-ayunda-1.jpg")), raffi1, key); code != http.StatusUnprocessableEntity {
+		t.Fatalf("verify 2 wajah = %d", code)
+	}
+	if code, _ := post(oversizedPNG(t), raffi1, key); code != http.StatusBadRequest {
+		t.Fatalf("verify >40MP = %d", code)
+	}
+	if code, _ := post([]byte("not an image"), raffi1, key); code != http.StatusUnprocessableEntity {
+		t.Fatalf("verify bukan gambar = %d", code)
+	}
+
+	_ = app
+}
+
+func TestVerifyRateLimit(t *testing.T) {
+	srv, _, key, app := testServer(t)
+	if err := app.settings.set("identify_rate_limit_per_min", "1"); err != nil {
+		t.Fatal(err)
+	}
+	raffi1, err := os.ReadFile(filepath.Join(root, "dataset", "raffi-ahmad-1.png")) //nolint:gosec // fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	raffi3, err := os.ReadFile(filepath.Join(root, "uji", "raffi-ahmad-3.jpg")) //nolint:gosec // fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func() int {
+		t.Helper()
+		body, ct := multipartPairs(t, raffi1, raffi3)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/verify", body)
+		req.Header.Set("Content-Type", ct)
+		req.Header.Set("X-API-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+	if code := post(); code != http.StatusOK {
+		t.Fatalf("verify limit pertama = %d", code)
+	}
+	if code := post(); code != http.StatusTooManyRequests {
+		t.Fatalf("verify limit kedua = %d", code)
+	}
+}
+
+func TestVerifyThresholdSetting(t *testing.T) {
+	srv, _, _, app := testServer(t)
+	if got := app.thresholdVerify(); got != 0.45 {
+		t.Fatalf("default verify threshold = %v", got)
+	}
+	client := loginSession(t, srv)
+	save := func(value string) (int, string) {
+		t.Helper()
+		form := url.Values{
+			"threshold": {"0.45"}, "verify_threshold": {value},
+			"login_limit": {"5"}, "identify_limit": {"30"}, "log_retention_days": {"30"},
+			"stream_resolution": {"640x480"}, "stream_fps": {"5"}, "stream_max_faces": {"3"},
+		}
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/setting", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode, resp.Header.Get("Location")
+	}
+	if code, loc := save("0.6"); code != http.StatusSeeOther || !strings.Contains(loc, "saved=1") {
+		t.Fatalf("simpan valid = %d %q", code, loc)
+	}
+	if got := app.thresholdVerify(); got != 0.6 {
+		t.Fatalf("verify threshold tersimpan = %v", got)
+	}
+	if code, loc := save("0.05"); code != http.StatusSeeOther || !strings.Contains(loc, "error=threshold") {
+		t.Fatalf("simpan invalid = %d %q", code, loc)
+	}
+	if got := app.thresholdVerify(); got != 0.6 {
+		t.Fatalf("nilai invalid mengubah setting = %v", got)
 	}
 }

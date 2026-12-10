@@ -78,16 +78,24 @@ make web           # deno install + vendor htmx + vite build -> web/dist (go:emb
 make swagger       # generate docs/ ; UI di /swagger/ (bisa dimatikan di Setting)
 ```
 
-## Backup
+## Backup & restore
 
-SQLite berjalan dengan WAL; jangan copy file mentah saat server hidup. Hentikan container/server lalu:
+Backup memakai `VACUUM INTO` (aman saat server hidup) dan **hanya** menyalin
+`face.db` + `photos/`; `models/` sudah di-`go:embed` di binary.
 
 ```bash
-sqlite3 storage/database/face.db "VACUUM INTO 'storage/database/backup.db'"
-# atau sqlite3 storage/database/face.db ".backup storage/database/backup.db"
+make backup                     # -> storage/backup/<RFC3339>/
+make backup DIR=/path/backup    # folder sendiri
 ```
 
-Sertakan juga `storage/photos/` dan `storage/models/` (satu folder `storage/` = satu volume backup).
+Restore **menolak** berjalan saat server masih hidup (cek `/api/v1/health`),
+menolak bila `storage/` tidak kosong tanpa `--force`, dan menolak backup dengan
+`schemaVersion` lebih baru dari binary:
+
+```bash
+make restore DIR=/path/backup FORCE=1
+# atau langsung: ./bin/sawangfr restore /path/backup --force
+```
 
 ## Rilis
 

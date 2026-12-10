@@ -12,7 +12,7 @@ Aturan kerja untuk siapa pun (manusia atau agen) yang mengubah repo ini. Baca `P
 - Frontend: sumber di `web/` (Vite), hasil build `web/dist/` (di-`go:embed` lewat `web/embed.go`). `dist/` jangan diedit manual.
 - Aset UI di-`go:embed` (`templates/`, `static/`), tanpa CDN dan tanpa font eksternal.
 - Dataset contoh: `dataset/` (10 foto/orang), uji: `uji/` (3 foto/orang).
-- API developer: prefix **`/api/v1/*`**, collection plural (`/persons`), item singular (`/person/{id}`). Health: `/api/v1/health` (+ alias `/healthz`).
+- API developer: prefix **`/api/v1/*`**, collection plural (`/persons`), item singular (`/person/{id}`) — termasuk `GET` detail dan `PATCH` (`name`/`key`). Verifikasi 1:1: `POST /api/v1/verify` (ambang `verify_threshold`). Health: `/api/v1/health` (+ alias `/healthz`).
 - Training berbasis review: semua wajah dengan `distance > 0` (MATCH & UNKNOWN) masuk `identify_reviews` (throttle 1 menit per person via `persons.last_insert_review_at`); dashboard `/training` memutuskan approve/reject/assign/promote. Tidak ada model versioning/head.
 - Env backend: `PORT` (default **5000**), `JWT_SECRET`, `MAX_CONCURRENT_IDENTIFY`, `CORS_ORIGINS`, `TRUSTED_PROXIES` (dipisah koma), plus `NO_BANNER`/`BANNER_COLOR` untuk startup. `IS_DOCKER` sudah dihapus: guard container hanya dari ldflags `main.dockerBuild`. Konfigurasi lain di tabel `settings`.
 - `APP_ENV` dan `API_KEY` **tidak** disetup di `.env`; keduanya env proses saja (deploy/CI/E2E). Kosong = `APP_ENV=development`, tanpa bootstrap API key (buat key dari dashboard menu **API Keys**).
@@ -213,6 +213,8 @@ make web          # deno install && deno task build -> web/dist (di-embed)
 make e2e          # Playwright (reset storage, port 5051)
 make swagger      # swag init -> docs/ (/swagger/)
 make verify       # make test && make e2e
+make backup       # VACUUM INTO face.db + photos/ ke storage/backup/<waktu>/
+make restore      # pulihkan dari DIR=... (FORCE=1 untuk menimpa)
 .agents/scripts/archive_plan.sh   # validasi PLAN selesai + reset PLAN (snapshot direvisi manual)
 docker compose up --build   # app di :5000, volume ./storage
 ./learn.sh        # rebuild storage/ dari dataset/ (mode test)

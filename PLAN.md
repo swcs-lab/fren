@@ -647,7 +647,7 @@ Tidak ada; semua pertanyaan sudah dijawab dan keputusannya tercatat di §2, §3,
 5e. **Jumlah wajah per callback dibatasi `settings.stream_max_faces`** (1–20, default 3), bukan angka baru.
 5f. **`callback_url` kosong saat pengiriman** → langsung `failed` (`last_error='callback url empty'`), `attempts` tidak dinaikkan.
 5g. **Retry manual** mengembalikan semua `failed` → `pending` (attempts=0) tanpa mengubah payload.
-5h. **Body callback = satu objek**: `server_id`, `server_name`, `camera_id`, `camera_name`, `photo` (foto **penuh**, JPEG q85, sisi maks 1280 px), `faces[]`. Bukan array di level atas.
+5h. **Body callback = satu objek**: `server_key`/`server_id`/`server_name`, `camera_key`/`camera_id`/`camera_name`, `photo` (foto **penuh** = frame deteksi, JPEG q85), `faces[]`. Bukan array di level atas.
 5h1. **`faces[]`** berisi `person_id`, `person_name`, `distance`, `status`, `captured_at`, `box`; maksimal `stream_max_faces`; `""` (bukan `null`) untuk UNKNOWN.
 5h2. **Pemicu callback: minimal satu MATCH.** Frame yang hanya berisi UNKNOWN tidak dikirim; UNKNOWN hanya ikut sebagai pelengkap pada frame yang punya MATCH.
 5h3. **`box` mengacu ke `photo` terkirim** (bukan frame asli), supaya penerima bisa menggambar langsung. `photo` adalah **frame penuh**, bukan crop.

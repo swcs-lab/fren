@@ -12,39 +12,28 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"sawang-face-recognition/internal/domain"
+
 	"github.com/viant/sqlite-vec/engine"
 	"github.com/viant/sqlite-vec/vector"
 )
 
+type (
+	Person         = domain.Person
+	Vector         = domain.Vector
+	Review         = domain.Review
+	IdentifyLog    = domain.IdentifyLog
+	Match          = domain.Match
+	Stats          = domain.Stats
+	VectorPair     = domain.VectorPair
+	RecentIdentify = domain.RecentIdentify
+	Activity       = domain.Activity
+)
+
 const schemaVersion = 4
-
-type Person struct {
-	ID        string
-	Name      string
-	Photo     string
-	Vectors   int
-	Matches   int
-	CreatedAt time.Time
-}
-
-type Vector struct {
-	ID        string
-	PersonID  string
-	Embedding []byte
-}
 
 // Review adalah kandidat training: satu wajah MATCH beserta fotonya.
 // Baris dihapus setelah diputuskan Ya/Tidak (bukan ditandai).
-type Review struct {
-	ID        string
-	PersonID  string
-	Person    string
-	Distance  float64
-	PhotoPath string
-	BoxJSON   string
-	Embedding []byte
-	CreatedAt time.Time
-}
 
 type APIKey struct {
 	ID         string
@@ -55,24 +44,6 @@ type APIKey struct {
 	CreatedAt  time.Time
 	LastUsedAt sql.NullTime
 	RevokedAt  sql.NullTime
-}
-
-type Match struct {
-	PersonID string
-	Name     string
-	Distance float64
-}
-
-type Stats struct {
-	Persons    int
-	Vectors    int
-	Identifies int
-	PerPerson  []struct {
-		Name    string
-		Vectors int
-	}
-	Match7d   int
-	Unknown7d int
 }
 
 // countedDB menghitung error DB untuk metrik db_errors_total.
@@ -906,18 +877,6 @@ func (s *Store) ConsumeReview(id string, approve bool) (string, error) {
 
 // ---------- logs & stats ----------
 
-type IdentifyLog struct {
-	PersonID  string
-	APIKeyID  string
-	ReviewID  string
-	Distance  float64
-	Status    string
-	Source    string
-	RequestID string
-	Request   string
-	Response  string
-}
-
 func (s *Store) InsertIdentifyLogEntry(e IdentifyLog) error {
 	var pid, key, review any
 	if e.PersonID != "" {
@@ -937,14 +896,6 @@ func (s *Store) InsertIdentifyLogEntry(e IdentifyLog) error {
 func (s *Store) PurgeOldLogs(days int) error {
 	_, err := s.db.Exec(`DELETE FROM identify_logs WHERE created_at < datetime('now', ?)`, fmt.Sprintf("-%d days", days))
 	return err
-}
-
-type RecentIdentify struct {
-	Name     string
-	Status   string
-	Source   string
-	Distance float64
-	Created  time.Time
 }
 
 // RecentIdentifies mengembalikan log terbaru (terbaru dulu).
@@ -968,12 +919,6 @@ func (s *Store) RecentIdentifies(limit int) ([]RecentIdentify, error) {
 }
 
 // IdentifyTrend menghitung jumlah identify per hari (lama → baru), panjang = days.
-type Activity struct {
-	PersonID string
-	Name     string
-	Count    int
-	Last     time.Time
-}
 
 // RecentActivityLastHour mengelompokkan MATCH per person dalam 1 jam terakhir.
 func (s *Store) RecentActivityLastHour(limit int) ([]Activity, error) {
@@ -1059,7 +1004,7 @@ func (s *Store) Stats() (Stats, error) {
 	return st, rows.Err()
 }
 
-var ErrNotFound = errors.New("not found")
+var ErrNotFound = domain.ErrNotFound
 
 func EncodeEmbedding(d []float32) ([]byte, error) { return vector.EncodeEmbedding(d) }
 
@@ -1080,11 +1025,6 @@ func (s *Store) BootstrapKey(name, key, hash, prefix, suffix string) error {
 }
 
 // VectorPair adalah satu pasangan vektor person yang sama beserta jaraknya.
-type VectorPair struct {
-	A        string
-	B        string
-	Distance float64
-}
 
 // PersonDistances menghitung jarak antar vektor milik satu person (intra-person).
 // Pasangan unik (a.id < b.id) dan pasangan dengan jarak 0 diabaikan.

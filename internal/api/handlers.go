@@ -1192,16 +1192,20 @@ func (s *Server) deleteOrigin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) playgroundSubmit(w http.ResponseWriter, r *http.Request) {
-	data, err := readUpload(w, r, "image")
+	data, err := readUploadImage(w, r, "image")
+	if errors.Is(err, errImageTooLarge) {
+		http.Redirect(w, r, "/playground?error="+url.QueryEscape("image is too large"), http.StatusSeeOther)
+		return
+	}
+	if errors.Is(err, errNotImage) {
+		http.Redirect(w, r, "/playground?error="+url.QueryEscape("file is not an image"), http.StatusSeeOther)
+		return
+	}
 	if err != nil {
 		http.Redirect(w, r, "/playground?error="+url.QueryEscape("image is required"), http.StatusSeeOther)
 		return
 	}
-	wpx, hpx, err := imageSize(data)
-	if err != nil {
-		http.Redirect(w, r, "/playground?error="+url.QueryEscape("file is not an image"), http.StatusSeeOther)
-		return
-	}
+	wpx, hpx, _ := imageSize(data)
 	dets, err := s.face.DetectAll(data)
 	if err != nil || len(dets) == 0 {
 		http.Redirect(w, r, "/playground?error="+url.QueryEscape("no face detected"), http.StatusSeeOther)

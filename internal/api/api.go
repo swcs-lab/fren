@@ -56,6 +56,7 @@ type Server struct {
 
 	hub     *wsHub
 	streams *streamSessions
+	sem     chan struct{}
 }
 
 func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
@@ -68,6 +69,12 @@ func New(cfg *config.Config, st *store.Store, rec *face.Recognizer) *Server {
 		limiter:  newRateLimiter(),
 		hub:      newWSHub(),
 		streams:  newStreamSessions(),
+	}
+	if cfg.MaxConcurrentID > 0 {
+		s.sem = make(chan struct{}, cfg.MaxConcurrentID)
+	}
+	if cfg.MaxConcurrentID > 0 {
+		s.sem = make(chan struct{}, cfg.MaxConcurrentID)
 	}
 	return s
 }
@@ -928,14 +935,18 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	}
-	img1, err := readUpload(w, r, "image1")
-	if err != nil {
-		s.fail(w, r, http.StatusBadRequest, "invalid upload")
+	if !s.acquire(r.Context()) {
 		return
 	}
-	img2, err := readUpload(w, r, "image2")
+	defer s.release()
+	img1, err := readUploadImage(w, r, "image1")
 	if err != nil {
-		s.fail(w, r, http.StatusBadRequest, "invalid upload")
+		s.fail(w, r, verifyErrorStatus(err), err.Error())
+		return
+	}
+	img2, err := readUploadImage(w, r, "image2")
+	if err != nil {
+		s.fail(w, r, verifyErrorStatus(err), err.Error())
 		return
 	}
 	desc1, err := s.verifyDescriptor(img1)
@@ -955,6 +966,24 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 
 var errImageTooLarge = errors.New("image is too large")
 
+var errNotImage = errors.New("file is not an image")
+
+// readUploadImage membaca upload dan menolak gambar > 40 MP sebelum deteksi.
+func readUploadImage(w http.ResponseWriter, r *http.Request, field string) ([]byte, error) {
+	data, err := readUpload(w, r, field)
+	if err != nil {
+		return nil, err
+	}
+	wpx, hpx, err := imageSize(data)
+	if err != nil {
+		return nil, errNotImage
+	}
+	if wpx*hpx > maxPixels {
+		return nil, errImageTooLarge
+	}
+	return data, nil
+}
+
 func verifyErrorStatus(err error) int {
 	if errors.Is(err, errImageTooLarge) {
 		return http.StatusBadRequest
@@ -964,13 +993,6 @@ func verifyErrorStatus(err error) int {
 
 func (s *Server) verifyDescriptor(raw []byte) ([128]float32, error) {
 	var out [128]float32
-	w, h, err := imageSize(raw)
-	if err != nil {
-		return out, errors.New("file is not an image")
-	}
-	if w*h > maxPixels {
-		return out, errImageTooLarge
-	}
 	jpg, _, _, err := face.DecodeBytes(raw)
 	if err != nil {
 		return out, errors.New("file is not an image")
@@ -1005,7 +1027,15 @@ func (s *Server) identify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	}
-	data, err := readUpload(w, r, "image")
+	if !s.acquire(r.Context()) {
+		return
+	}
+	defer s.release()
+	data, err := readUploadImage(w, r, "image")
+	if errors.Is(err, errImageTooLarge) {
+		s.fail(w, r, http.StatusBadRequest, "image is too large")
+		return
+	}
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, "image is required")
 		return
@@ -1042,16 +1072,24 @@ func (s *Server) identifyFaces(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	}
-	data, err := readUpload(w, r, "image")
+	if !s.acquire(r.Context()) {
+		return
+	}
+	defer s.release()
+	data, err := readUploadImage(w, r, "image")
+	if errors.Is(err, errImageTooLarge) {
+		s.fail(w, r, http.StatusBadRequest, "image is too large")
+		return
+	}
+	if errors.Is(err, errNotImage) {
+		s.fail(w, r, http.StatusBadRequest, "file is not an image")
+		return
+	}
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, "image is required")
 		return
 	}
-	wpx, hpx, err := imageSize(data)
-	if err != nil {
-		s.fail(w, r, http.StatusBadRequest, "file is not an image")
-		return
-	}
+	wpx, hpx, _ := imageSize(data)
 	dets, err := s.face.DetectAll(data)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "failed to detect faces")
@@ -1100,6 +1138,25 @@ func (s *Server) matchFace(desc []float32, _ string, requestID string) identifyD
 	}
 	s.metrics.inc("identify_status_" + status)
 	return identifyDTO{CandidateID: logPID, Match: match, PersonID: pid, Distance: dist, Status: status, RequestID: requestID}
+}
+
+// acquire membatasi deteksi bersamaan; tanpa batas bila MAX_CONCURRENT_IDENTIFY<=0.
+func (s *Server) acquire(ctx context.Context) bool {
+	if s.sem == nil {
+		return true
+	}
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (s *Server) release() {
+	if s.sem != nil {
+		<-s.sem
+	}
 }
 
 func (s *Server) thresholdVerify() float64 {

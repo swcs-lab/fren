@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"hash/crc32"
@@ -1638,5 +1639,88 @@ func TestVerifyThresholdSetting(t *testing.T) {
 	}
 	if got := app.thresholdVerify(); got != 0.6 {
 		t.Fatalf("nilai invalid mengubah setting = %v", got)
+	}
+}
+
+func TestSemaphoreLimit(t *testing.T) {
+	_, _, _, app := testServer(t)
+	if app.sem != nil {
+		t.Fatal("sem harus nil saat MAX_CONCURRENT_IDENTIFY=0")
+	}
+	app.sem = make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !app.acquire(ctx) {
+		t.Fatal("acquire pertama harus berhasil")
+	}
+	cancel()
+	if app.acquire(ctx) {
+		t.Fatal("acquire harus gagal saat context cancelled dan slot penuh")
+	}
+	app.release()
+	if cap(app.sem) != 1 {
+		t.Fatalf("kapasitas sem = %d", cap(app.sem))
+	}
+}
+
+func TestMaxPixelsUpload(t *testing.T) {
+	srv, _, key, _ := testServer(t)
+	big := oversizedPNG(t)
+
+	post := func(path, field string, apiKey string) (int, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, err := mw.CreateFormFile(field, "big.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write(big)
+		_ = mw.Close()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		if apiKey != "" {
+			req.Header.Set("X-API-Key", apiKey)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	if code, body := post("/api/v1/identify", "image", key); code != http.StatusBadRequest || !strings.Contains(body, "image is too large") {
+		t.Fatalf("identify >40MP = %d %s", code, body)
+	}
+	if code, body := post("/api/v1/identify/faces", "image", key); code != http.StatusBadRequest || !strings.Contains(body, "image is too large") {
+		t.Fatalf("identify/faces >40MP = %d %s", code, body)
+	}
+}
+
+func TestPlaygroundMaxPixels(t *testing.T) {
+	srv, _, _, _ := testServer(t)
+	client := loginSession(t, srv)
+	big := oversizedPNG(t)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("image", "big.png")
+	_, _ = fw.Write(big)
+	_ = mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/playground", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", srv.URL)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "image+is+too+large") {
+		t.Fatalf("playground >40MP = %d %q", resp.StatusCode, loc)
 	}
 }

@@ -879,17 +879,17 @@ Verifikasi akhir: `make build`, `make test`, `./test.sh` 9/9, `make e2e` dari `s
 
 ### 7.4 Fase
 
-- [ ] G0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (G10).
-- [ ] G1 — `getPerson` + `patchPerson` (PATCH `name`; `key` dipindah ke F3 karena kolomnya baru ada di F1) + swagger; test `httptest`: 401, 404, 409 (nama duplikat), 422 (kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
-- [ ] G2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; limiter identify dipakai ulang; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
-- [ ] G3 — `sem` + `acquire` (sebelum `readUpload`) di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
-- [ ] G4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
-- [ ] G5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
-- [ ] G6 — pindahkan `style="..."` di `playground.html` ke JS, lalu middleware security header + test (CSP global `style-src 'self'`, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS). **Revisi snapshot**: klaim "CSP ketat" di `WALKTHROUGHS.md` §7.2 baru benar setelah fase ini (sebelumnya tidak ada header sama sekali di kode).
-- [ ] G7 — `http_requests_total` (middleware) + `identify_faces_total` + `db_errors_total` (di-increment di package store); test `/metrics` memuat ketiganya dan tidak memuat nama person.
-- [ ] G8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); isi backup **hanya** `face.db` + `photos/` (`models/` dilewati seluruhnya); test DB hasil backup bisa dibuka & berisi data, `models/` tidak ikut, guard `--force` menolak storage berisi, `restore` ditolak saat `/healthz` di `PORT` merespons, `restore` menolak DB dengan `user_version` > `schemaVersion`, `backup`/`restore` diizinkan di container.
-- [ ] G9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
-- [ ] G10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.
+- [x] G0 — jalankan `make swagger` (docs/ gitignored) supaya `make build`/`make test` bisa jalan; regenerasi sebelum commit akhir (G10).
+- [x] G1 — `getPerson` + `patchPerson` (PATCH `name`; `key` dipindah ke F3 karena kolomnya baru ada di F1) + swagger; test `httptest`: 401, 404, 409 (nama duplikat), 422 (kosong/`>64`/JSON rusak), 200 detail, 200 rename lalu `GET` menampilkan nama baru.
+- [x] G2 — `dto.Verify` + `thresholdVerify` + handler + route + swagger; limiter identify dipakai ulang; test: MATCH, NO_MATCH, 422 (0/2 wajah), 400 (>40 MP), 401, 429 (setting limit = 1). Field `verify_threshold` di `/setting` + test simpan valid/invalid.
+- [x] G3 — `sem` + `acquire` (sebelum `readUpload`) di 3 handler (test `MaxConcurrentID=1` dengan channel, tanpa `time.Sleep`) + helper upload bersama (`maxPixels` di identify/identifyFaces/playground) + test 400.
+- [x] G4 — `clientIP` XFF (kanan→kiri, hanya dari `TrustedProxyNets`) + unit test: tanpa env, remote tepercaya, remote tidak tepercaya.
+- [x] G5 — `internal/media` (EXIF + orient) + unit test orientasi 1/3/6/8; `face.DecodeBytes`/`DecodeFile` + identify/identifyFaces/review memakai `Normalize`; test konsistensi `width`/`height`/`box`; `./learn.sh` + `./test.sh` dilaporkan (9/9).
+- [x] G6 — pindahkan `style="..."` di `playground.html` ke JS, lalu middleware security header + test (CSP global `style-src 'self'`, CSP longgar hanya `/swagger/`, HSTS hanya HTTPS). **Revisi snapshot**: klaim "CSP ketat" di `WALKTHROUGHS.md` §7.2 baru benar setelah fase ini (sebelumnya tidak ada header sama sekali di kode).
+- [x] G7 — `http_requests_total` (middleware) + `identify_faces_total` + `db_errors_total` (di-increment di package store); test `/metrics` memuat ketiganya dan tidak memuat nama person.
+- [x] G8 — `Snapshot` + `backup`/`restore` + `make backup`/`make restore` (depend `build`); isi backup **hanya** `face.db` + `photos/` (`models/` dilewati seluruhnya); test DB hasil backup bisa dibuka & berisi data, `models/` tidak ikut, guard `--force` menolak storage berisi, `restore` ditolak saat `/healthz` di `PORT` merespons, `restore` menolak DB dengan `user_version` > `schemaVersion`, `backup`/`restore` diizinkan di container.
+- [x] G9 — dummy bcrypt di jalur gagal + test dua jalur gagal berdurasi sebanding.
+- [x] G10 — `AGENTS.md`/`README.md`/swagger/e2e diperbarui; `make build`, `make test`, `./test.sh` 9/9, `make e2e` hijau; commit `feat(api): ...` dengan stage eksplisit.
 
 ```mermaid
 flowchart TD
@@ -1037,7 +1037,7 @@ web/src/              main.js ui.js photo-input.js stream.js
 
 ### 8.4 Fase
 
-- [ ] H0 — `internal/domain`: pindahkan entity yang **sudah ada** (`Person`, `Vector`, `Review`, `IdentifyLog`, `ErrNotFound`) dari `store` + tulis `ports.go`; entity `CCTCServer`/`Camera`/`CCTCallback`/`AuditEntry` dibuat langsung di `domain` oleh F1/F3/F8a, bukan di sini; **tidak ada entity `Settings`** (cukup port key/value) dan **tidak ada port `Clock`** (pakai `time.Now`); `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
+- [x] H0 — `internal/domain`: pindahkan entity yang **sudah ada** (`Person`, `Vector`, `Review`, `IdentifyLog`, `ErrNotFound`) dari `store` + tulis `ports.go`; entity `CCTCServer`/`Camera`/`CCTCallback`/`AuditEntry` dibuat langsung di `domain` oleh F1/F3/F8a, bukan di sini; **tidak ada entity `Settings`** (cukup port key/value) dan **tidak ada port `Clock`** (pakai `time.Now`); `store`/`api` tetap memakai tipe itu (alias sementara bila perlu); `TestDomainNoInternalImports`; tanpa perubahan perilaku
 - [ ] H1 — pecah `internal/store` per topik (`person.go`, `vector.go`, `review.go`, `log.go`, `settings.go`, `distances.go`) + test per topik (`person_test.go`, `vector_test.go`, `settings_test.go`, `distances_test.go`; migrasi tetap `migration_test.go`); `store.go` tinggal `Open`/`Close`/tx
 - [ ] H2 — pecah `internal/api` per topik (`server.go`, `routes.go`, `middleware.go`, `respond.go`, `metrics.go`, `dataset.go`, `training.go`, `playground.go`, `evaluate.go`, `api_keys.go`, `origins.go`, `setting.go`, `photos.go`, `documentation.go`); `handlers.go`/`api.go` hilang; diff murni pemindahan
 - [ ] H3 — `internal/usecase`: `identify.go` (identify/identifyFaces/verify + review capture + log), `dataset.go` (enroll/rename/hapus/vektor), `training.go` (next/decide/promote), `settings.go` (validasi + `SetSettings`), `stream.go` (match + capture review + log dari pipeline, tanpa pion/net/http); `cctv.go` dibuat F4/F5 dan `audit.go` dibuat F8a di struktur baru; handler tinggal parse/validate/render
